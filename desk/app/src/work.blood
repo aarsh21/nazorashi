@@ -1,0 +1,72 @@
+namespace desk
+
+pub fn data_dir() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !base.is_empty() { return "$base/nazorashi" }
+    "${std.sys.Env.var("HOME") ?? ""}/.local/share/nazorashi"
+}
+
+pub fn read_note(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+
+pub fn system_is_dark() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("gsettings")
+    for a in ["get", "org.gnome.desktop.interface", "color-scheme"] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Null
+    std.sys.timeout(mut cmd, 200000000)
+    let out = (try std.sys.Process.run_status(cmd)).ok()
+    let .Some(said) = move out else { return true }
+    !said.stdout.contains("default") && !said.stdout.contains("light")
+}
+
+priv fn cut(source: image.Image, w: u32, h: u32) -> image.Image {
+    let sw = source.w.to_u64()
+    let sh = source.h.to_u64()
+    let wide = sw * h.to_u64() > sh * w.to_u64()
+    let cw = if wide { sh * w.to_u64() / h.to_u64() } else { sw }
+    let ch = if wide { sh } else { sw * h.to_u64() / w.to_u64() }
+    if cw == sw && ch == sh { return image.Image { w: source.w, h: source.h, pixels: source.pixels.clone() } }
+    let x = (sw - cw) / 2
+    let y = (sh - ch) / 2
+    let out = std.bytes.Bytes.with_capacity(cw * ch * 4)
+    for row in 0..ch {
+        let at = ((y + row) * sw + x) * 4
+        out.push_bytes(source.pixels.view_of()[at..at + cw * 4])
+    }
+    image.Image { w: cw.to_u32(), h: ch.to_u32(), pixels: std.bytes.Bytes.into_vec(move out) }
+}
+
+priv fn picture(key: str, path: str, w: u32, h: u32) -> Rep needs { std.sys.Fs } {
+    let none = Rep.Picture { key: key.clone(), w: 0, h: 0, pixels: [] }
+    let .Some(bytes) = (try std.sys.Fs.read(path)).ok() else { return none }
+    let .Some(whole) = (try image.decode(bytes, image.Caps.default())).ok() else { return none }
+    let part = cut(whole, w, h)
+    if part.w <= w { return .Picture { key: key.clone(), w: part.w, h: part.h, pixels: part.pixels.clone() } }
+    let .Some(small) = (try image.resample(part, w, h, .Lanczos)).ok() else { return none }
+    .Picture { key: key.clone(), w: small.w, h: small.h, pixels: small.pixels.clone() }
+}
+
+priv fn tool(dir: str, move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Process } {
+    let cmd = std.sys.command("$dir/nazorashi-${args[0]}")
+    for i in 1..args.len() { std.sys.arg(mut cmd, args[i]) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    let out = (try std.sys.Process.run_status(cmd)).ok()
+    let .Some(said) = move out else {
+        return .Said { tag: move tag, ok: false, out: "", wrong: "nazorashi-${args[0]} couldn't be started. It belongs in the same folder as this app." }
+    }
+    let ok = said.status is std.sys.Exit.Code { code } && code == 0
+    .Said { tag: move tag, ok, out: said.stdout.clone(), wrong: said.stderr.clone() }
+}
+
+pub fn work(dir: str, home: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>) -> () needs { std.sys.Process, std.sys.Fs } {
+    loop {
+        let req = inbox.recv() catch { std.sync.ChannelClosed {} => return }
+        let rep = match move req {
+            .Picture { key, path, w, h } => picture(key, path, w, h),
+            .Tool { tag, args } => tool(dir, move tag, args),
+            .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
+        }
+        let _ = outbox.try_send(move rep)
+    }
+}

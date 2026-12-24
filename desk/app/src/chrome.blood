@@ -1,0 +1,93 @@
+namespace desk
+
+pub const BAR: f32 = 60.0
+pub const GUTTER: f32 = 32.0
+
+pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
+    let id = v.style(style)
+    v.text(key, text, id)
+}
+
+pub fn press(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32, style: ui.Style, move msg: Msg) {
+    let look = v.style(ui.Style { font: ui.Font {}, color: .None, hover_color: .None, pressed_color: .None, ..style })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.on_click(move msg)
+        let said = v.style(ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true })
+        v.text_box("text", text, .Hug, .Hug, said)
+    }
+}
+
+priv fn mark(mut v: ui.View<Msg>, dark: bool) {
+    let sun = ui.Color.from_rgb(if dark { 0xE5452F } else { 0xD63A26 }, 1.0)
+    let hill = ui.Color.from_rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }, 1.0)
+    let round = v.style(ui.Style { bg: .Some(sun), corners: .Circle, clip_children: true })
+    v.stack("mark", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: round }) { mut v =>
+        let low = v.style(ui.Style { bg: .Some(hill) })
+        v.col("sky", ui.Box { h: .Fixed(24.0) }) { mut v =>
+            v.spacer("air", .Fill, .Fixed(15.0))
+            v.rect("hill", ui.Box { h: .Fixed(9.0), style: low })
+        }
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, to: Tab, c: Ink) {
+    let base = quiet_style(c)
+    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..base } }
+    press(mut v, key, text, w, 34.0, style, .Go { tab: to })
+}
+
+pub fn bar(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 6.0, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+        mark(mut v, s.dark())
+        v.spacer("a", .Fixed(4.0), .Fixed(1.0))
+        label(mut v, "name", "Nazorashi", words(15.0, SEMIBOLD, c.ink))
+        v.spacer("b", .Fixed(14.0), .Fixed(1.0))
+        tab(mut v, "library", "Library", 78.0, s.tab == .Library || s.tab == .Page, .Library, c)
+        tab(mut v, "install", "Add games", 98.0, s.tab == .Install, .Install, c)
+        tab(mut v, "settings", "Settings", 84.0, s.tab == .Settings, .Settings, c)
+        v.space()
+        if s.tab == .Library && !s.games.is_empty() {
+            let field = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(c.sheet, 0.82)), color: .Some(c.ink), border: .Some(c.rule), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, REGULAR) })
+            v.field("search", "Search your games", s.query, ui.FieldSpec { w: .Fixed(260.0), h: .Fixed(36.0), style: field }) { move text => .Search { text: move text } }
+        }
+    }
+}
+
+pub fn toast(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if s.toast.is_empty() { return }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("toast-layer", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.all(28.0), style: layer }) { mut v =>
+        let look = v.style(ui.Style {
+            bg: .Some(c.ink), radius: 12.0, squircle: true, pad: ui.Insets.xy(18.0, 12.0), fade_enter: true, fade_exit: true, enter_dy: 14.0,
+            shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, transition: .Curve(ui.motion.GLIDE.enter), overlay: true, blocks_input: false,
+        })
+        v.row("toast", ui.Box { w: .Hug, max_w: 620.0, gap: 14.0, align: .Center, style: look }) { mut v =>
+            label(mut v, "said", s.toast, ui.Style { overlay: true, ..words(14.0, MEDIUM, c.paper) })
+        }
+    }
+}
+
+const STEPS: u64 = 12
+
+priv fn shaped(t: f32, dark: bool) -> f32 {
+    let far = 1.0 - t
+    if dark { 1.0 - (1.0 - far * far) * (1.0 - far * far) } else { far * far * far }
+}
+
+pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, dark: bool, c: Ink, flip: bool) {
+    let each = size / STEPS.to_f32()
+    let box = if vertical { ui.Box { h: .Fixed(size) } } else { ui.Box { w: .Fixed(size), h: .Fill } }
+    if vertical { v.col(key, box) { mut v => veil_steps(mut v, each, most, vertical, dark, c, flip) } } else { v.row(key, box) { mut v => veil_steps(mut v, each, most, vertical, dark, c, flip) } }
+}
+
+priv fn veil_steps(mut v: ui.View<Msg>, each: f32, most: f32, vertical: bool, dark: bool, c: Ink, flip: bool) {
+    for i in 0..STEPS {
+        let a = i.to_f32() / STEPS.to_f32()
+        let b = (i + 1).to_f32() / STEPS.to_f32()
+        let from = most * shaped(if flip { 1.0 - a } else { a }, dark)
+        let to = most * shaped(if flip { 1.0 - b } else { b }, dark)
+        let id = v.style(wash(ui.Color.with_alpha(c.paper, from), ui.Color.with_alpha(c.paper, to), vertical))
+        let box = if vertical { ui.Box { h: .Fixed(each), style: id } } else { ui.Box { w: .Fixed(each), h: .Fill, style: id } }
+        if vertical { v.col_ix(i, box) { mut _v => {} } } else { v.row_ix(i, box) { mut _v => {} } }
+    }
+}

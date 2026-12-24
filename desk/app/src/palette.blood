@@ -1,0 +1,75 @@
+namespace desk
+
+pub const REGULAR: u8 = 16
+pub const MEDIUM: u8 = 17
+pub const SEMIBOLD: u8 = 18
+pub const BOLD: u8 = 19
+
+@derive(Copy)
+pub struct Ink {
+    pub paper: ui.Color
+    pub sheet: ui.Color
+    pub raise: ui.Color
+    pub ink: ui.Color
+    pub soft: ui.Color
+    pub rule: ui.Color
+    pub trace: ui.Color
+    pub trace_near: ui.Color
+    pub trace_low: ui.Color
+    pub on_trace: ui.Color
+    pub hover: ui.Color
+    pub press: ui.Color
+    pub focus: ui.Color
+    pub bad: ui.Color
+}
+
+priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+pub fn ink_of(dark: bool) -> Ink {
+    if dark {
+        return Ink {
+            paper: rgb(0x131210), sheet: rgb(0x1C1A18), raise: rgb(0x23211E), ink: rgb(0xF4F1EC), soft: rgb(0xA39C92),
+            rule: ui.Color.from_rgb(0xFFF6E8, 0.10), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
+            hover: ui.Color.from_rgb(0xFFF6E8, 0.07), press: ui.Color.from_rgb(0xFFF6E8, 0.12), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
+        }
+    }
+    Ink {
+        paper: rgb(0xFBFAF8), sheet: rgb(0xFFFFFF), raise: rgb(0xFFFFFF), ink: rgb(0x1B1916), soft: rgb(0x6D675F),
+        rule: ui.Color.from_rgb(0x281E12, 0.10), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
+        hover: ui.Color.from_rgb(0x281E12, 0.05), press: ui.Color.from_rgb(0x281E12, 0.09), focus: rgb(0x2F5288), bad: rgb(0xB3261A),
+    }
+}
+
+pub fn sky_of(title: str) -> ui.Color {
+    let all: [u32; 6] = [0x7F93AE, 0x86A596, 0xA8839A, 0x475C82, 0xB9805A, 0x7FA0AB]
+    rgb(all[tint(title)])
+}
+
+pub fn ground_of(title: str) -> ui.Color {
+    let all: [u32; 6] = [0x1D2F50, 0x1C3F3B, 0x3A2340, 0x0F182B, 0x43261F, 0x17394A]
+    rgb(all[tint(title)])
+}
+
+pub fn wash(from: ui.Color, to: ui.Color, vertical: bool) -> ui.Style {
+    ui.Style { gradient: .Some(ui.Gradient { from, to, vertical }) }
+}
+
+pub fn words(size: f32, face: u8, color: ui.Color) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
+}
+
+pub fn go_style(c: Ink) -> ui.Style {
+    ui.Style {
+        bg: .Some(c.trace), hover_bg: .Some(c.trace_near), pressed_bg: .Some(c.trace_low), color: .Some(c.on_trace),
+        radius: 12.0, squircle: true, font: ui.Font.aligned(16.0, SEMIBOLD, .Center), transition: .Curve(ui.motion.SWIFT.enter),
+    }
+}
+
+pub fn quiet_style(c: Ink) -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), color: .Some(c.ink),
+        radius: 9.0, font: ui.Font.aligned(14.0, MEDIUM, .Center), transition: .Curve(ui.motion.SWIFT.enter),
+    }
+}
+
+pub fn line_style(c: Ink) -> ui.Style { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.rule), ..quiet_style(c) } }

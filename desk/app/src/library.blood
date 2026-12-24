@@ -1,0 +1,147 @@
+namespace desk
+
+const GAP: f32 = 22.0
+
+pub fn cover_width(name: str) -> f32 { if name == "small" { 124.0 } else if name == "large" { 196.0 } else { 156.0 } }
+
+pub fn columns_for(wide: f32, card: f32) -> u64 {
+    let n = ((wide - GUTTER * 2.0 + GAP) / (card + GAP)).to_u64()
+    if n == 0 { 1 } else { n }
+}
+
+pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32, h: f32, radius: f32) {
+    let frame = v.style(ui.Style { radius, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(title), to: ground_of(title), vertical: true }) })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+        if image.is_none() {
+            v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
+                label(mut v, "on", title, words(15.0, SEMIBOLD, ui.Color.from_rgb(0xFFFFFF, 0.94)))
+            }
+        } else {
+            let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(ui.motion.SETTLE.enter) })
+            v.image_styled("art", ui.Size { w, h }, image, fade)
+        }
+    }
+}
+
+pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
+    let wide = s.wide
+    let image = s.picture("hero-${g.id}")
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("hero-art", ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
+        let move_in: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.REFLOW.enter) }
+        if image.is_none() {
+            let sky = v.style(ui.Style { opacity: 0.55, ..wash(sky_of(g.title), ground_of(g.title), true) })
+            v.rect("sky", ui.Box { h: .Fill, style: sky })
+        } else {
+            let aspect: f32 = 516.0 / 1600.0
+            let h = if wide * aspect > tall { wide * aspect } else { tall }
+            let w = h / aspect
+            let fade = v.style(ui.Style { fade_enter: true, fade_exit: true, transition: move_in })
+            v.image_styled("hero-${g.id}", ui.Size { w, h }, image, fade)
+        }
+        veil(mut v, "side", wide * 0.72, 0.92, false, s.dark(), c, false)
+        veil(mut v, "top", 150.0, 0.80, true, s.dark(), c, false)
+        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.55, 1.0, true, s.dark(), c, true) }
+    }
+}
+
+pub fn play_button(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    if s.is_running(g.id) {
+        press(mut v, "play", "Stop", 148.0, 48.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.soft), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..go_style(c) }, .Stop)
+    } else {
+        press(mut v, "play", "Play", 148.0, 48.0, go_style(c), .Play)
+    }
+}
+
+pub fn meta_of(s: S, g: Game) -> str {
+    let parts: Vec<str> = []
+    if s.is_running(g.id) { parts.push("Playing now") }
+    parts.push(played(g.play_seconds))
+    if !g.source.is_empty() { parts.push(g.source.clone()) }
+    std.text.join(parts, "  ·  ")
+}
+
+priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
+    v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
+        hero(s, g, mut v, c, tall)
+        v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
+            label(mut v, "title", g.title, words(46.0, BOLD, c.ink))
+            label(mut v, "meta", meta_of(s, g), words(14.5, MEDIUM, c.ink))
+            v.spacer("air", .Fill, .Fixed(6.0))
+            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                play_button(s, g, mut v, c)
+                press(mut v, "details", "Details", 104.0, 48.0, line_style(c), .Open { id: g.id.clone() })
+                press(mut v, "fav", if g.favorite { "★" } else { "☆" }, 48.0, 48.0, ui.Style { font: ui.Font.aligned(20.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..line_style(c) }, .Favorite)
+            }
+        }
+    }
+}
+
+priv fn card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
+    let on = g.id == s.selected
+    let h = w * 1.5
+    let ring = v.style(ui.Style {
+        radius: 13.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }),
+        pad: ui.Insets.all(5.0), transition: if s.by_key { .Snap } else { .Curve(ui.motion.SWIFT.enter) },
+    })
+    v.col(g.id, ui.Box { w: .Fixed(w + 10.0), gap: 8.0, style: ring }) { mut v =>
+        v.on_click(if on { Msg.Open { id: g.id.clone() } } else { Msg.Pick { id: g.id.clone() } })
+        art(mut v, "cover", g.title, s.picture("cover-${g.id}"), w, h, 9.0)
+        let name = v.style(ui.Style { font: ui.Font.sized(13.5, MEDIUM), color: .Some(if on { c.ink } else { c.soft }) })
+        v.text_box("name", g.title, .Fixed(w), .Fixed(20.0), name)
+    }
+}
+
+priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let w = cover_width(s.settings.cover_size)
+    let rows = (s.order.len() + s.columns - 1) / s.columns
+    v.col("grid", ui.Box { gap: 14.0, pad: ui.Insets { left: GUTTER - 7.0, top: 4.0, right: GUTTER - 7.0, bottom: 40.0 } }) { mut v =>
+        for r in 0..rows {
+            v.row_ix(r, ui.Box { gap: GAP - 10.0 }) { mut v =>
+                for k in 0..s.columns {
+                    let at = r * s.columns + k
+                    if at < s.order.len() { card(s, s.games[s.order[at]], mut v, c, w) }
+                }
+            }
+        }
+    }
+}
+
+priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.row("head", ui.Box { h: .Fixed(52.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+        let on = ui.Style { bg: .Some(c.press), ..quiet_style(c) }
+        let off = ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }
+        press(mut v, "all", "All games", 98.0, 32.0, if s.only_favorites { off } else { on }, .Favorites { only: false })
+        press(mut v, "favorites", "Favorites", 96.0, 32.0, if s.only_favorites { on } else { off }, .Favorites { only: true })
+        v.space()
+        label(mut v, "count", count(s.order.len(), "game", "games"), words(13.5, REGULAR, c.soft))
+    }
+}
+
+priv fn empty(mut v: ui.View<Msg>, c: Ink, title: str, text: str, act: str, move msg: Msg) {
+    v.col("empty", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 12.0, pad: ui.Insets.all(48.0) }) { mut v =>
+        label(mut v, "title", title, words(30.0, BOLD, c.ink))
+        label(mut v, "text", text, words(15.0, REGULAR, c.soft))
+        v.spacer("air", .Fixed(1.0), .Fixed(8.0))
+        press(mut v, "act", act, 164.0, 48.0, go_style(c), move msg)
+    }
+}
+
+pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if !s.fail.is_empty() {
+        empty(mut v, c, "Your library couldn't be read", s.fail, "Try again", .Go { tab: .Library })
+        return
+    }
+    if s.loaded && s.games.is_empty() {
+        empty(mut v, c, "Your library is empty", "Find the games already on this computer, or install a new one.", "Add games", .Go { tab: .Install })
+        return
+    }
+    v.scroll("library", ui.Box { h: .Fill }) { mut v =>
+        if s.game() is .Some(g) && !s.order.is_empty() { lead(s, g, mut v, c, 430.0) } else { v.spacer("under-bar", .Fill, .Fixed(BAR)) }
+        shelf_head(s, mut v, c)
+        if s.order.is_empty() {
+            let none = if s.query.is_empty() { "No favorites yet" } else { "Nothing matches “${s.query}”" }
+            empty(mut v, c, none, "", "Show all games", .Favorites { only: false })
+        } else { grid(s, mut v, c) }
+    }
+}

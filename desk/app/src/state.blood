@@ -1,0 +1,136 @@
+namespace desk
+
+@derive(Copy, Eq)
+pub enum Tab { Library, Page, Install, Settings }
+
+pub enum Msg {
+    Pump
+    Go { tab: Tab }
+    Pick { id: str }
+    Open { id: str }
+    Step { by: i64 }
+    Enter
+    Back
+    Play
+    Stop
+    Favorite
+    Favorites { only: bool }
+    Search { text: str }
+    Hush { turn: u64 }
+    Theme { name: str }
+    CoverSize { name: str }
+    AfterLaunch { name: str }
+    UseRunner { path: str }
+    Flag { name: str }
+    Page { msg: PageMsg }
+    Install { msg: InstallMsg }
+}
+
+pub enum Tag {
+    List
+    Doctor
+    Play { id: str, title: str }
+    Quiet { why: str }
+    Page { tag: PageTag }
+    Install { tag: InstallTag }
+}
+
+pub enum Req {
+    Picture { key: str, path: str, w: u32, h: u32 }
+    Tool { tag: Tag, args: Vec<str> }
+    Save { settings: Settings }
+}
+
+pub enum Rep {
+    Picture { key: str, w: u32, h: u32, pixels: Vec<u8> }
+    Said { tag: Tag, ok: bool, out: str, wrong: str }
+    Saved { ok: bool }
+}
+
+pub struct S {
+    pub tab: Tab = .Library
+    pub back: Tab = .Library
+    pub games: Vec<Game> = []
+    pub order: Vec<u64> = []
+    pub loaded: bool = false
+    pub fail: str = ""
+    pub selected: str = ""
+    pub query: str = ""
+    pub only_favorites: bool = false
+    pub settings: Settings = Settings {}
+    pub system_dark: bool = true
+    pub doctor: Doctor = Doctor {}
+    pub doctor_known: bool = false
+    pub pictures: Map<str, ui.ImageId> = Map.new()
+    pub asked: Set<str> = Set.new()
+    pub running: Vec<str> = []
+    pub toast: str = ""
+    pub toast_bad: bool = false
+    pub toast_turn: u64 = 0
+    pub toast_new: bool = false
+    pub by_key: bool = false
+    pub columns: u64 = 6
+    pub wide: f32 = 1280.0
+    pub busy: u64 = 0
+    pub out: Vec<Req> = []
+    pub page: PageState = PageState {}
+    pub install: InstallState = InstallState {}
+}
+
+pub fn S.dark(s: S) -> bool { if s.settings.theme == "system" { s.system_dark } else { s.settings.theme == "dark" } }
+
+pub fn S.game(s: S) -> Option<Game> {
+    for g in s.games { if g.id == s.selected { return .Some(g.clone()) } }
+    .None
+}
+
+pub fn S.is_running(s: S, id: str) -> bool { s.running.contains(id) }
+
+pub fn S.picture(s: S, key: str) -> ui.ImageId { s.pictures.lookup(key) ?? ui.ImageId.none() }
+
+pub fn S.ask(mut s: S, move req: Req) {
+    s.busy += 1
+    s.out.push(move req)
+}
+
+pub fn S.tool(mut s: S, move tag: Tag, move args: Vec<str>) { s.ask(.Tool { tag: move tag, args: move args }) }
+
+pub fn S.want(mut s: S, key: str, path: str, w: u32, h: u32) {
+    if path.is_empty() || s.asked.contains(key) { return }
+    let _ = s.asked.insert(key.clone())
+    s.ask(.Picture { key: key.clone(), path: path.clone(), w, h })
+}
+
+pub fn S.say(mut s: S, text: str, bad: bool) {
+    s.toast = text.clone()
+    s.toast_bad = bad
+    s.toast_turn += 1
+    s.toast_new = true
+}
+
+pub fn S.sort(mut s: S) {
+    s.order = shelf(s.games, s.query, s.only_favorites)
+    let kept = false
+    for i in s.order { if s.games[i].id == s.selected { kept = true } }
+    if !kept && !s.order.is_empty() { s.selected = s.games[s.order[0]].id.clone() }
+    s.want_hero()
+}
+
+pub fn S.want_hero(mut s: S) {
+    let .Some(g) = s.game() else { return }
+    s.want("hero-${g.id}", g.hero, 1600, 516)
+}
+
+pub fn S.take_games(mut s: S, move games: Vec<Game>) {
+    s.games = move games
+    s.loaded = true
+    s.fail = ""
+    s.sort()
+    let small = s.games.len() > 100
+    for i in s.order.clone() {
+        let g = s.games[i].clone()
+        s.want("cover-${g.id}", g.cover, if small { 150 } else { 300 }, if small { 225 } else { 450 })
+    }
+}
+
+pub fn S.keep_settings(mut s: S) { s.ask(.Save { settings: s.settings.clone() }) }

@@ -1,0 +1,17 @@
+namespace desk
+
+pub enum PageMsg { Refresh }
+pub enum PageTag { Details { appid: str } }
+pub struct PageState { pub open: str = "" }
+
+pub fn page_open(mut s: S) {}
+pub fn page_update(mut s: S, move msg: PageMsg) {}
+pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) {}
+
+pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let .Some(g) = s.game() else { return }
+    v.scroll("page", ui.Box { h: .Fill }) { mut v =>
+        hero(s, g, mut v, c, 480.0)
+        label(mut v, "title", g.title, words(52.0, BOLD, c.ink))
+    }
+}

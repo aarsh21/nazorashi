@@ -1,0 +1,13 @@
+namespace desk
+
+pub enum InstallMsg { Path { text: str } }
+pub enum InstallTag { Scan }
+pub struct InstallState { pub path: str = "" }
+
+pub fn install_open(mut s: S) {}
+pub fn install_update(mut s: S, move msg: InstallMsg) {}
+pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong: str) {}
+
+pub fn install(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.scroll("install", ui.Box { h: .Fill, pad: ui.Insets.xy(GUTTER, BAR) }) { mut v => label(mut v, "title", "Add games", words(34.0, BOLD, c.ink)) }
+}

@@ -1,0 +1,136 @@
+namespace desk
+
+priv fn go(mut s: S, to: Tab) {
+    if to == .Page { s.back = s.tab }
+    s.tab = to
+    if to == .Page { page_open(mut s) }
+    if to == .Install { install_open(mut s) }
+    if to == .Library { s.tool(.List, ["engine", "list"]) }
+}
+
+priv fn pick(mut s: S, id: str) {
+    s.selected = id.clone()
+    s.want_hero()
+}
+
+priv fn step(mut s: S, by: i64) {
+    if s.tab != .Library || s.order.is_empty() { return }
+    let at: i64 = 0
+    for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { at = i.to_i64() } }
+    let to = at + by
+    if to < 0 || to >= s.order.len().to_i64() { return }
+    s.by_key = true
+    pick(mut s, s.games[s.order[to.to_u64()]].id.clone())
+}
+
+priv fn play(mut s: S) {
+    let .Some(g) = s.game() else { return }
+    if s.is_running(g.id) { return }
+    s.running.push(g.id.clone())
+    s.tool(.Play { id: g.id.clone(), title: g.title.clone() }, ["engine", "play", g.id.clone()])
+}
+
+priv fn flag(mut s: S, name: str) {
+    match name {
+        "online_art" => s.settings.online_art = !s.settings.online_art,
+        "gamemode" => s.settings.gamemode = !s.settings.gamemode,
+        "mangohud" => s.settings.mangohud = !s.settings.mangohud,
+        "gamescope" => s.settings.gamescope = !s.settings.gamescope,
+        "own_prefix" => s.settings.own_prefix = !s.settings.own_prefix,
+        _ => {},
+    }
+    s.keep_settings()
+}
+
+pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let moved = !(msg is .Pump) && !(msg is .Hush { .. })
+    if moved { s.by_key = false }
+    match move msg {
+        .Pump => {},
+        .Go { tab } => go(mut s, tab),
+        .Pick { id } => pick(mut s, id),
+        .Open { id } => {
+            pick(mut s, id)
+            go(mut s, .Page)
+        },
+        .Step { by } => step(mut s, by),
+        .Enter => if s.tab == .Library && s.game().is_some() { play(mut s) },
+        .Back => {
+            if s.tab == .Library && !s.query.is_empty() {
+                s.query = ""
+                s.sort()
+            } else if s.tab != .Library { s.tab = .Library }
+        },
+        .Play => play(mut s),
+        .Stop => s.tool(.Quiet { why: "The game couldn't be stopped" }, ["engine", "stop", s.selected.clone()]),
+        .Favorite => {
+            for i in 0..s.games.len() { if s.games[i].id == s.selected { s.games[i].favorite = !s.games[i].favorite } }
+            s.tool(.Quiet { why: "The favorite couldn't be saved" }, ["engine", "favorite", s.selected.clone()])
+        },
+        .Favorites { only } => {
+            s.only_favorites = only
+            if !only { s.query = "" }
+            s.sort()
+        },
+        .Search { text } => {
+            s.query = move text
+            s.sort()
+        },
+        .Hush { turn } => if turn == s.toast_turn { s.toast = "" },
+        .Theme { name } => {
+            s.settings.theme = move name
+            s.keep_settings()
+        },
+        .CoverSize { name } => {
+            s.settings.cover_size = move name
+            s.keep_settings()
+        },
+        .AfterLaunch { name } => {
+            s.settings.after_launch = move name
+            s.keep_settings()
+        },
+        .UseRunner { path } => {
+            s.settings.runner = move path
+            s.keep_settings()
+        },
+        .Flag { name } => flag(mut s, name),
+        .Page { msg } => page_update(mut s, move msg),
+        .Install { msg } => install_update(mut s, move msg),
+    }
+    if s.toast_new {
+        s.toast_new = false
+        cmds.after(std.time.millis(5000), .Hush { turn: s.toast_turn })
+    }
+}
+
+pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
+    match move tag {
+        .List => {
+            let games = if ok { parse_games(out) } else { Option<Vec<Game>>.None }
+            if move games is .Some(all) { s.take_games(move all) } else if s.loaded && !s.games.is_empty() { s.say("Your library couldn't be refreshed", true) } else {
+                s.fail = last_line(wrong)
+                if s.fail.is_empty() { s.fail = "The library file couldn't be understood." }
+            }
+        },
+        .Doctor => {
+            if ok { s.doctor = parse_doctor(out) }
+            s.doctor_known = true
+        },
+        .Play { id, title } => {
+            let left: Vec<str> = []
+            for r in s.running { if r != id { left.push(r.clone()) } }
+            s.running = move left
+            if !ok {
+                let why = last_line(wrong)
+                s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $why" }, true)
+            }
+            s.tool(.List, ["engine", "list"])
+        },
+        .Quiet { why } => if !ok {
+            s.say("$why. ${last_line(wrong)}", true)
+            s.tool(.List, ["engine", "list"])
+        },
+        .Page { tag } => page_answer(mut s, move tag, ok, out, wrong),
+        .Install { tag } => install_answer(mut s, move tag, ok, out, wrong),
+    }
+}

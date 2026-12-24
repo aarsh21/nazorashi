@@ -1,0 +1,129 @@
+namespace desk
+
+@derive(std.Json, Eq)
+pub struct Game {
+    pub id: str
+    pub title: str
+    pub path: str
+    pub prefix: str
+    pub favorite: bool
+    pub last_played: u64
+    pub play_seconds: u64
+    pub cover: str
+    pub launch: str = ""
+    pub cwd: str = ""
+    pub source: str = ""
+    pub appid: str = ""
+    pub hero: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Settings {
+    pub theme: str = "system"
+    pub cover_size: str = "medium"
+    pub online_art: bool = true
+    pub after_launch: str = "keep"
+    pub runner: str = ""
+    pub gamemode: bool = false
+    pub mangohud: bool = false
+    pub gamescope: bool = false
+    pub own_prefix: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct Runner {
+    pub name: str
+    pub path: str
+    pub kind: str
+}
+
+@derive(std.Json, Eq)
+pub struct Doctor {
+    pub wine: str = ""
+    pub prefix: str = ""
+    pub library: str = ""
+    pub runners: Vec<Runner> = []
+}
+
+pub fn parse_games(s: str) -> Option<Vec<Game>> { (try std.json.decode<Vec<Game>>(s)).ok() }
+pub fn parse_settings(s: str) -> Settings { (try std.json.decode<Settings>(s)).ok() ?? Settings {} }
+pub fn parse_doctor(s: str) -> Doctor { (try std.json.decode<Doctor>(s)).ok() ?? Doctor {} }
+
+pub fn fold(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    out.to_str() ?? s.clone()
+}
+
+pub fn matches(title: str, query: str) -> bool {
+    let t = fold(title)
+    for w in fold(query).split(" ") {
+        if !w.is_empty() && !t.contains(w) { return false }
+    }
+    true
+}
+
+pub fn shelf(games: Vec<Game>, query: str, favorites: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..games.len() {
+        if favorites && !games[i].favorite { continue }
+        if matches(games[i].title, query) { out.push(i) }
+    }
+    out.sort_by { a, b =>
+        let first = games[b].last_played.cmp(games[a].last_played)
+        if first is .Equal { fold(games[a].title).cmp(fold(games[b].title)) } else { first }
+    }
+    out
+}
+
+pub fn played(secs: u64) -> str {
+    if secs == 0 { return "Not played yet" }
+    if secs < 60 { return "Under a minute played" }
+    let m = secs / 60
+    let h = m / 60
+    if h == 0 { return "$m min played" }
+    if h >= 100 || m % 60 == 0 { return "$h h played" }
+    "$h h ${m % 60} min played"
+}
+
+pub fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+pub fn base_name(path: str) -> str {
+    let parts = path.split("/")
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if !parts[i].is_empty() { return parts[i].clone() }
+    }
+    ""
+}
+
+pub fn last_line(s: str) -> str {
+    let lines = s.trim().split("\n")
+    lines[lines.len() - 1].trim()
+}
+
+@overflow(wrap)
+pub fn tint(title: str) -> u64 {
+    let h: u64 = 1469598103934665603
+    for i in 0..title.len() { h = (h ^ title.byte(i).to_u64()) * 1099511628211 }
+    (h >> 32) % 6
+}
+
+test "the shelf puts recent games first and searches by every word" {
+    let one = Game { id: "1", title: "Dead Cells", path: "", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" }
+    let two = Game { id: "2", title: "Celeste", path: "", prefix: "", favorite: true, last_played: 0, play_seconds: 0, cover: "" }
+    let three = Game { id: "3", title: "Hades", path: "", prefix: "", favorite: false, last_played: 9, play_seconds: 0, cover: "" }
+    let all: Vec<Game> = [move one, move two, move three]
+    assert shelf(all, "", false) == [2, 1, 0]
+    assert shelf(all, "cells DEAD", false) == [0]
+    assert shelf(all, "", true) == [1]
+}
+
+test "playtime reads naturally at its boundaries" {
+    assert played(0) == "Not played yet" && played(59) == "Under a minute played"
+    assert played(60) == "1 min played" && played(3660) == "1 h 1 min played" && played(7200) == "2 h played"
+}

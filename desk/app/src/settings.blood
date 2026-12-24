@@ -1,0 +1,5 @@
+namespace desk
+
+pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(GUTTER, BAR) }) { mut v => label(mut v, "title", "Settings", words(34.0, BOLD, c.ink)) }
+}

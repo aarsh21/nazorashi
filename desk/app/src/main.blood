@@ -1,0 +1,144 @@
+namespace desk
+
+@derive(Copy, Eq)
+priv enum Win { Main }
+
+const FACE: str = "Adwaita Sans"
+
+priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
+    let c = ink_of(s.dark())
+    let root = v.style(ui.Style { bg: .Some(c.paper) })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        match s.tab {
+            .Library => library(s, mut v, c),
+            .Page => page(s, mut v, c),
+            .Install => install(s, mut v, c),
+            .Settings => settings(s, mut v, c),
+        }
+        bar(s, mut v, c)
+        toast(s, mut v, c)
+    }
+    keys(s, mut v)
+}
+
+priv fn keys(s: S, mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Char { ch: '1' }, ctrl, .Go { tab: .Library })
+    v.key(.Char { ch: '2' }, ctrl, .Go { tab: .Install })
+    v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
+    v.key(.Char { ch: 'd' }, ctrl, .Favorite)
+    if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
+    if s.tab == .Library {
+        v.key(.Down, ui.Mods {}, .Step { by: s.columns.to_i64() })
+        v.key(.Up, ui.Mods {}, .Step { by: 0 - s.columns.to_i64() })
+        if s.query.is_empty() {
+            v.key(.Left, ui.Mods {}, .Step { by: 0 - 1 })
+            v.key(.Right, ui.Mods {}, .Step { by: 1 })
+        }
+        v.key(.Enter, ui.Mods {}, .Enter)
+    }
+}
+
+priv fn shell(s: S, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Main, "Nazorashi", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }) }
+        theme: if s.dark() { .Dark } else { .Light }
+        capacity: 4096
+    })
+    if s.busy > 0 { sh.every("pump", std.time.millis(16), .Pump) }
+}
+
+priv fn slow(req: Req) -> bool {
+    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install") }
+    false
+}
+
+priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let s = S {}
+    s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
+    if s.settings.theme == "system" { s.system_dark = system_is_dark() }
+    if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
+    s.tool(.List, ["engine", "list"])
+    s.tool(.Doctor, ["engine", "doctor"])
+    s
+}
+
+priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui.WindowHost } {
+    if s.busy > 0 { s.busy -= 1 }
+    match move rep {
+        .Picture { key, w, h, pixels } => {
+            if w == 0 { return }
+            let id = ui.ImageId.none()
+            let _ = r.with_window(.Main, { mut sh => id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()) })
+            if !id.is_none() { s.pictures.insert(key.clone(), id) }
+        },
+        .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
+        .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
+    }
+}
+
+priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let s = open_state()
+    let r = ui.app.Runner.open<Win, Msg>()
+    defer r.close()
+    r.font(REGULAR, FACE, 0)
+    r.font(MEDIUM, FACE, 1)
+    r.font(SEMIBOLD, FACE, 2)
+    r.font(BOLD, FACE, 3)
+    while r.next(mut s, shell, draw, update) {
+        if r.has_open_error(.Main) { return 2 }
+        for req in std.mem.take(mut s.out) {
+            if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
+        }
+        let fresh = false
+        loop {
+            let got = done.try_recv()
+            let .Ok(rep) = move got else { break }
+            take(mut s, mut r, move rep)
+            fresh = true
+        }
+        if r.window(.Main) is .Some(info) {
+            let columns = columns_for(info.w, cover_width(s.settings.cover_size))
+            if info.w != s.wide || columns != s.columns {
+                s.wide = info.w
+                s.columns = columns
+                fresh = true
+            }
+        }
+        if fresh { r.invalidate_all() }
+    }
+    0
+}
+
+priv fn home_dir() -> str needs { std.sys.Fs, std.sys.Env } {
+    let set = std.sys.Env.var("NAZORASHI_BIN") ?? ""
+    if !set.is_empty() { return set }
+    let exe = (try std.sys.Fs.read_link("/proc/self/exe")).ok() ?? ""
+    std.path.parent(exe) ?? "."
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let dir = home_dir()
+        let home = data_dir()
+        let quick = std.sync.Channel.new<Req>(0)
+        let long = std.sync.Channel.new<Req>(0)
+        let done = std.sync.Channel.new<Rep>(0)
+        let code = scope {
+            let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, quick, done) }) }
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, long, done) }) }
+            let code = window(quick, long, done)
+            std.sync.Channel.close(quick)
+            std.sync.Channel.close(long)
+            Vec.drain_with(move crew) { move one => one.join_ok() }
+            code
+        }
+        std.sync.Channel.release(move quick)
+        std.sync.Channel.release(move long)
+        std.sync.Channel.release(move done)
+        code
+    }
+}
