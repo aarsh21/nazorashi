@@ -49,7 +49,7 @@ priv fn window_picture(root: u64, dark: bool) -> u64 needs { Gtk } {
 pub fn set_theme(next: Settings, which: u64) needs { Gtk, Cb } {
     let root = ui().root
     let was = is_dark()
-    let rich = by_pointer() && Gtk.adw_animations(root) != 0
+    let rich = set_by_pointer() && Gtk.adw_animations(root) != 0
     let old = if rich { window_picture(root, was) } else { 0 }
     if !set_keep(next) || is_dark() == was {
         if old != 0 { Gtk.surf_free(old) }

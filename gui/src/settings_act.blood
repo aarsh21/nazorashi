@@ -95,7 +95,7 @@ pub fn set_ui() -> SetUi needs { Gtk } { std.hot.with_box_mut<S, SetUi>(st()) { 
 
 pub fn set_showing() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == TAB_SETTINGS } }
 
-priv fn by_pointer() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.set.pointer } }
+pub fn set_by_pointer() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.set.pointer } }
 
 priv fn mark_pointer(yes: bool) needs { Gtk } { std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.pointer = yes } }
 
@@ -124,7 +124,7 @@ pub fn set_back() needs { Gtk, Cb } {
 
 priv fn set_visit(at: u64) needs { Gtk } {
     let p = set_ui()
-    let rich = by_pointer()
+    let rich = set_by_pointer()
     let even = std.hot.with_box_mut<S, bool>(st()) { mut s =>
         s.set.at = at
         s.set.even = !s.set.even

@@ -1,8 +1,8 @@
 namespace naz
 
-pub const T_PHASE: u64 = 810
-pub const T_LOOKED: u64 = 811
-pub const T_LANDED: u64 = 812
+pub const T_PHASE: u64 = 816
+pub const T_LOOKED: u64 = 817
+pub const T_LANDED: u64 = 818
 const SETTLE_MS: u32 = 520
 pub const PHASE_MS: u32 = 300
 const LOOK_MS: u32 = 250
