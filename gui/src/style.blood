@@ -184,4 +184,24 @@ button.plain.rt-link { margin: 0 -12px; min-height: 40px; }
 .wine-dot { min-width: 7px; min-height: 7px; border-radius: 4px; background: var(--rule); }
 .wine-dot.ok { background: #3E9B6C; }
 .wine-dot.off { background: var(--trace); }
+
+.hero.on {
+  --ink: #FFFFFF; --soft: rgba(255,255,255,.84); --trace-ink: #FF8E7B; --focus: #A9C6F5;
+  --hover: rgba(255,255,255,.13); --press: rgba(255,255,255,.2);
+  background: #15120F; color: var(--ink);
+}
+.hero-pic { opacity: 0; }
+.hero-pic.in { opacity: 1; transition: opacity 180ms ease-out; }
+.hero-veil { opacity: 0; }
+.hero.on > .hero-veil {
+  opacity: 1;
+  background:
+    linear-gradient(to right, rgba(16,13,10,.78), rgba(16,13,10,.66) 34%, rgba(16,13,10,.34) 62%, rgba(16,13,10,0) 88%),
+    linear-gradient(to top, rgba(16,13,10,.5), rgba(16,13,10,0) 70%);
+}
+.hero.on > .hero-veil:dir(rtl) {
+  background:
+    linear-gradient(to left, rgba(16,13,10,.78), rgba(16,13,10,.66) 34%, rgba(16,13,10,.34) 62%, rgba(16,13,10,0) 88%),
+    linear-gradient(to top, rgba(16,13,10,.5), rgba(16,13,10,0) 70%);
+}
 "#
