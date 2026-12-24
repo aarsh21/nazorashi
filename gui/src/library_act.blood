@@ -186,6 +186,7 @@ priv fn lib_forget(o: u64) needs { Gtk } {
         s.lib.dlg = LibDlg {}
         s.lib.auto.dlg = AutoDlg {}
         s.lib.checks = []
+        s.lib.thumbs = []
     }
 }
 
@@ -265,6 +266,7 @@ priv fn lib_close() needs { Gtk } {
         s.lib.dlg = LibDlg {}
         s.lib.auto.dlg = AutoDlg {}
         s.lib.checks = []
+        s.lib.thumbs = []
     }
     let _ = Gtk.dlg_close(d.win)
 }

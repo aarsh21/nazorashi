@@ -34,6 +34,9 @@ Discover also needs `curl`, found on `PATH`.
 | `src/download_view.blood` | the Downloads list, direct links, file choice and settings |
 | `src/download_clean.blood` | moving a reviewed installer to Trash after its game is added |
 | `src/state.blood` | the window's state, only ever borrowed between GTK calls |
+| `src/hero.blood` | the wide artwork behind the chosen game, its crop, scrim and header |
+| `src/hunt.blood` | covers and wide artwork found on Steam by ID or exact title, with tests |
+| `src/motion.blood` | cover tilt, the import wave and the launch look |
 | `src/art.blood` | the mark, the glow behind the chosen game and covers for games without one |
 | `src/style.blood` | the style sheet: colours by job, then widgets |
 | `src/view.blood` | builds the window |
