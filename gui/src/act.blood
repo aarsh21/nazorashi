@@ -1082,6 +1082,10 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
         return 0
     }
     if what == T_UP_TICK || what == T_UP_OPEN || what == T_UP_NEWS { return up_timer(what) }
+    if what == T_DC_GROW {
+        dc_grown()
+        return 0
+    }
     if what == T_GP_RISE {
         gp_risen()
         return 0

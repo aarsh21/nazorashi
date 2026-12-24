@@ -118,6 +118,7 @@ pub fn hero_bar() needs { Gtk } {
     Gtk.m_top(u.pages, if shown { 0 } else { BAR_PX })
     swap_class(u.bar, c"clear", shown)
     swap_class(u.bar, c"over", lit)
+    gp_light(lit)
 }
 
 priv fn hero_lit(path: str) -> bool needs { Gtk } {

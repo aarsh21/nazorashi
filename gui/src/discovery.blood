@@ -13,6 +13,7 @@ pub const E_DC_HIDDEN: u64 = 450
 pub const K_DC_PAGE: u64 = 460
 pub const K_DC_VIEW: u64 = 461
 pub const T_DC_CENTER: u64 = 470
+pub const T_DC_GROW: u64 = 471
 
 const DC_THUMB_W: i32 = 300
 const DC_THUMB_H: i32 = 169
@@ -84,6 +85,7 @@ pub struct Dc {
     pub more: bool = false
     pub parked: u64 = 0
     pub online: bool = true
+    pub sheet: u64 = 0
 }
 
 priv fn dc_ui() -> DcUi needs { Gtk } { std.hot.with_box_mut<S, DcUi>(st()) { mut s => s.dc.ui } }
@@ -612,7 +614,35 @@ priv fn dc_view(at: u64) needs { Gtk, Cb } {
     dc_viewer()
     dc_turn_to(at)
     Gtk.dlg_present(dc_ui().win, ui().win)
+    dc_grow(at)
 }
+
+priv fn dc_grow(at: u64) needs { Gtk, Cb } {
+    let win = ui().win
+    let from = std.hot.with_box_mut<S, u64>(st()) { mut s => if at < s.dc.shots.len() { s.dc.shots[at].button } else { 0 } }
+    if from == 0 || Gtk.gp_by_keys(win) != 0 || Gtk.adw_animations(win) == 0 { return }
+    let w = Gtk.width(win).to_f64()
+    let h = Gtk.gp_tall(win).to_f64()
+    let wide = Gtk.width(from).to_f64()
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let found = Gtk.gp_place(from, win, wide / 2.0, Gtk.gp_tall(from).to_f64() / 2.0, mut x, mut y)
+    if found == 0 || w < 1.0 { return }
+    let full = if (h - 90.0) * 16.0 / 9.0 < w { (h - 90.0) * 16.0 / 9.0 } else { w }
+    let percent = (wide * 100.0 / full).to_i64()
+    let rule = ".viewer-stage.from { transform: translate(${(x - w / 2.0).to_i64()}px, ${(y - h / 2.0).to_i64()}px) scale(${percent}%); transition: none; }"
+    let sheet = std.hot.with_box_mut<S, u64>(st()) { mut s => s.dc.sheet }
+    if sheet == 0 {
+        sheet = Gtk.css_new()
+        Gtk.css_use(Gtk.display(), sheet, 701)
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.dc.sheet = sheet }
+    }
+    provide { std.mem.Arena } { Gtk.css_load(sheet, cs(rule)) }
+    Gtk.css(dc_ui().stage, c"from")
+    let _ = Gtk.g_timeout(24, Cb.timer(), T_DC_GROW)
+}
+
+pub fn dc_grown() needs { Gtk } { swap_class(dc_ui().stage, c"from", false) }
 
 priv fn dc_viewer() needs { Gtk, Cb } {
     let d = dc_ui()
@@ -628,6 +658,7 @@ priv fn dc_viewer() needs { Gtk, Cb } {
 
     let col = vbox(0, c"viewer")
     d.stage = Gtk.stack()
+    Gtk.css(d.stage, c"viewer-stage")
     Gtk.vexpand(d.stage, 1)
     d.pan = Gtk.scroll()
     d.pic = Gtk.picture()

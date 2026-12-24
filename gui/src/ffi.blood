@@ -288,6 +288,9 @@ extern service Gtk {
     fn launch_file_done(l: u64, r: u64, mut err: u64) -> i32 = "gtk_file_launcher_launch_finish";
     fn launcher_folder_done(l: u64, r: u64, mut err: u64) -> i32 = "gtk_file_launcher_open_containing_folder_finish";
 
+    fn gp_place(w: u64, inside: u64, x: f64, y: f64, mut at: f64, mut down: f64) -> i32 = "gtk_widget_translate_coordinates";
+    fn gp_by_keys(win: u64) -> i32 = "gtk_window_get_focus_visible";
+    fn gp_tall(w: u64) -> i32 = "gtk_widget_get_height";
     fn gp_flow() -> u64 = "gtk_flow_box_new";
     fn gp_flow_cell() -> u64 = "gtk_flow_box_child_new";
     fn gp_flow_cell_child(c: u64, w: u64) = "gtk_flow_box_child_set_child";

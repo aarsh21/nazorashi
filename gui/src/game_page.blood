@@ -263,7 +263,10 @@ pub fn gp_open(pointer: bool) needs { Gtk, Cb } {
     if pointer { let _ = Gtk.g_timeout(20, Cb.timer(), T_GP_RISE) }
 }
 
-pub fn gp_risen() needs { Gtk } { Gtk.css(gp_ui().rise, c"in") }
+pub fn gp_risen() needs { Gtk } {
+    let d = gp_ui()
+    Gtk.css(d.rise, c"in")
+}
 
 pub fn gp_leave() needs { Gtk } {
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
@@ -535,8 +538,9 @@ priv fn gp_wear(g: Game) needs { Gtk, Cb } {
     let worn = g.clone()
     if !is_file(g.hero) { worn.hero = std.hot.with_box_mut<S, str>(st()) { mut s => s.gp.heroes.lookup(g.appid) ?? "" } }
     hero_wear(d.hero, worn)
-    swap_class(d.head, c"lit", !worn.hero.is_empty())
 }
+
+pub fn gp_light(lit: bool) needs { Gtk } { swap_class(gp_ui().head, c"lit", lit) }
 
 pub fn gp_again() needs { Gtk, Cb } {
     let again = gp_showing() && std.hot.with_box_mut<S, bool>(st()) { mut s => !s.dc.busy && s.dc.info.is_none() && !s.dc.id.is_empty() }
@@ -558,7 +562,7 @@ priv fn gp_more() needs { Gtk, Cb } {
 
 pub fn gp_action(code: u64) needs { Gtk, Cb } {
     match code {
-        A_GP_OPEN => gp_open(true),
+        A_GP_OPEN => gp_open(Gtk.gp_by_keys(ui().win) == 0 && Gtk.adw_animations(ui().win) != 0),
         A_DC_OPEN => gp_open(false),
         A_GP_CLOSE => gp_close(),
         A_GP_MORE => if gp_showing() { gp_more() },
