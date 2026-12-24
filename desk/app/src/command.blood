@@ -80,6 +80,7 @@ priv fn actions(s: S) -> Vec<Command> {
     if s.games.len() > 1 {
         if s.settings.sort != "recent" { all.push(sorting("recent", "recently played")) }
         if s.settings.sort != "title" { all.push(sorting("title", "title")) }
+        if s.settings.sort != "rating" && s.settings.proton_ratings { all.push(sorting("rating", "ProtonDB rating")) }
         if s.settings.sort != "played" { all.push(sorting("played", "most played")) }
     }
     if !s.games.is_empty() {

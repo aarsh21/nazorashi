@@ -95,7 +95,7 @@ priv fn shell(s: S, mut sh: ui.app.Shell<Win, Msg>) {
         theme: if s.dark() { .Dark } else { .Light }
         capacity: 4096
     })
-    if s.busy > 0 { sh.every("pump", std.time.millis(16), .Pump) }
+    if s.busy > 0 { sh.every("pump", std.time.millis(if s.busy > s.proton.asking.len() { 16 } else { 250 }), .Pump) }
     if s.prefs.build.on || s.prefs.fetch.on { sh.every("downloads", std.time.millis(400), .Settings { msg: .Watch }) }
 }
 
@@ -130,6 +130,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
         },
         .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
         .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
+        .Ratings { online, all } => s.take_ratings(online, move all),
         .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
     }
 }

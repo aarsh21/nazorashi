@@ -3,8 +3,8 @@ namespace desk
 const THUMBS: u64 = 10
 const SHOT_GAP: f32 = 8.0
 
-pub enum PageMsg { Refresh, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
-pub enum PageTag { Details { appid: str }, Manage { tag: ManageTag } }
+pub enum PageMsg { Refresh, Rate, Ratings, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
+pub enum PageTag { Opened, Details { appid: str }, Manage { tag: ManageTag } }
 
 pub struct PageState {
     pub open: str = ""
@@ -48,6 +48,7 @@ priv fn page_show(mut s: S, at: u64) {
 pub fn page_open(mut s: S) {
     s.page = PageState { open: s.selected.clone() }
     let .Some(g) = s.game() else { return }
+    s.check_rating(g)
     if (std.num.parse_u64(g.appid) ?? 0) == 0 { return }
     s.page.appid = g.appid.clone()
     page_load(mut s)
@@ -56,6 +57,10 @@ pub fn page_open(mut s: S) {
 pub fn page_update(mut s: S, move msg: PageMsg) {
     match move msg {
         .Refresh => if !s.page.waiting && !s.page.appid.is_empty() { page_load(mut s) },
+        .Rate => if s.game() is .Some(g) { s.check_rating(g) },
+        .Ratings => if s.game() is .Some(g) && !proton_id(g.appid).is_empty() {
+            s.ask(.Open { tag: .Page { tag: .Opened }, args: ["xdg-open", "https://www.protondb.com/app/${proton_id(g.appid)}"] })
+        },
         .Shot { at } => page_show(mut s, at),
         .Turn { by } => {
             let to = s.page.shot.to_i64() + by
@@ -69,6 +74,7 @@ pub fn page_update(mut s: S, move msg: PageMsg) {
 
 pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) {
     match move tag {
+        .Opened => if !ok { s.say("ProtonDB couldn't be opened", true) },
         .Manage { tag } => manage_answer(mut s, move tag, ok, out, wrong),
         .Details { appid } => {
             if s.tab != .Page || s.page.appid != appid { return }
@@ -225,6 +231,25 @@ priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     }
 }
 
+priv fn rating(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let standing = s.standing(g)
+    if standing is .Hidden { return }
+    v.row("rating", ui.Box { min_h: 32.0, max_w: 1028.0, gap: 14.0, align: .Center }) { mut v =>
+        let name = standing_name(standing)
+        if !name.is_empty() {
+            v.row("tier", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
+                standing_mark(standing, mut v, s.dark(), 11.0)
+                label(mut v, "name", name, words(18.0, SEMIBOLD, c.ink))
+            }
+        }
+        let look = v.style(words(13.5, REGULAR, c.soft))
+        v.text_box("text", standing_text(standing), .Fill, .Hug, look)
+        if standing is .Known { verdict } {
+            if verdict == .Failed { tap(mut v, c, "again", "Try again", 88.0, 32.0, line_style(c), .Page { msg: .Rate }) } else { tap(mut v, c, "open", "Open ProtonDB", 124.0, 32.0, line_style(c), .Page { msg: .Ratings }) }
+        }
+    }
+}
+
 priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, w: ui.Sizing) {
     v.col("about", ui.Box { w, gap: 12.0 }) { mut v =>
         if info is .Some(d) {
@@ -256,6 +281,7 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
         page_lead(s, g, mut v, c, if s.tall > 1000.0 { 520.0 } else { 420.0 })
         if mine { v.col("tools", ui.Box { pad: ui.Insets { left: GUTTER - 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => manage_row(s, g, mut v, c) } }
         v.col("sheet", ui.Box { gap: 28.0, pad: ui.Insets { left: GUTTER, top: 18.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
+            rating(s, g, mut v, c)
             let known = own_facts(s, g)
             if info is .Some(d) { for f in steam_facts(d) { known.push(f.clone()) } }
             let expecting = mine && (s.page.waiting || info.is_some())

@@ -47,6 +47,18 @@ pub fn ink_of(dark: bool) -> Ink {
     }
 }
 
+pub fn tier_color(tier: Tier, dark: bool) -> ui.Color {
+    match tier {
+        .Platinum => rgb(if dark { 0x8FC1EA } else { 0x3F7CAE }),
+        .Gold => rgb(if dark { 0xE0AE3C } else { 0xA97908 }),
+        .Silver => rgb(if dark { 0xB3B8BF } else { 0x7C838B }),
+        .Bronze => rgb(if dark { 0xB9794A } else { 0x8C5126 }),
+        .Borked => rgb(if dark { 0xC07FD0 } else { 0x87409A }),
+    }
+}
+
+pub fn native_color(dark: bool) -> ui.Color { rgb(if dark { 0x6DBB8A } else { 0x2C7F4E }) }
+
 pub fn sky_of(title: str) -> ui.Color {
     let all: [u32; 6] = [0x7F93AE, 0x86A596, 0xA8839A, 0x475C82, 0xB9805A, 0x7FA0AB]
     rgb(all[tint(title)])

@@ -1,0 +1,376 @@
+namespace desk
+
+const RATED_AGE: u64 = 604_800
+const BARE_AGE: u64 = 259_200
+const MOST_ASKED: u64 = 2
+const MOST_MISSES: u64 = 3
+const ANSWER_SIZE: u64 = 65_536
+
+@derive(Copy, Eq)
+pub enum Tier { Platinum, Gold, Silver, Bronze, Borked }
+
+@derive(Eq)
+pub enum Verdict {
+    Rated { tier: Tier, trending: Option<Tier>, confidence: str, total: u64 }
+    Pending { total: u64 }
+    Missing
+    Failed
+}
+
+pub enum Standing { Hidden, Native, Waiting, Known { verdict: Verdict } }
+
+pub struct RatingNote {
+    pub appid: str
+    pub verdict: Option<Verdict> = .None
+    pub stale: bool = true
+}
+
+pub struct ProtonState {
+    pub known: Map<str, Verdict> = Map.new()
+    pub seen: Set<str> = Set.new()
+    pub asking: Set<str> = Set.new()
+    pub left: Vec<str> = []
+    pub misses: u64 = 0
+}
+
+pub fn tier_name(tier: Tier) -> str {
+    match tier {
+        .Platinum => "Platinum",
+        .Gold => "Gold",
+        .Silver => "Silver",
+        .Bronze => "Bronze",
+        .Borked => "Borked",
+    }
+}
+
+priv fn tier_of(name: str) -> Option<Tier> {
+    for tier in [Tier.Platinum, Tier.Gold, Tier.Silver, Tier.Bronze, Tier.Borked] {
+        if fold(tier_name(tier)) == name { return .Some(tier) }
+    }
+    .None
+}
+
+priv fn read_summary(body: str) -> Option<Verdict> fails { std.json.Bad } {
+    let one = std.json.Cursor.new(body)
+    let rest = one
+    rest.skip_value()?
+    if rest.next_doc()?.is_some() { return .None }
+    let name = one.str_or("tier", "")?
+    let total = one.u64_or("total", 0)?
+    if name == "pending" { return .Some(.Pending { total }) }
+    let .Some(tier) = tier_of(name) else { return .None }
+    if total == 0 { return .None }
+    let trending = tier_of(one.str_or("trendingTier", "")?)
+    let said = one.str_or("confidence", "")?
+    let confidence = ""
+    for known in ["strong", "good", "moderate", "low", "inadequate"] { if said == known { confidence = known.clone() } }
+    .Some(.Rated { tier, trending, confidence, total })
+}
+
+pub fn parse_rating(body: str) -> Option<Verdict> {
+    if body.len() > ANSWER_SIZE { return .None }
+    (try read_summary(body)).ok() ?? Option<Verdict>.None
+}
+
+pub fn rating_body(said: str) -> str {
+    let code = last_line(said)
+    let end = said.trim().len()
+    if code == "404" { return "none" }
+    if code != "200" || end <= code.len() { return "" }
+    said.trim()[0..end - code.len()].trim().clone()
+}
+
+pub fn rating_kept(text: str, now: u64) -> (Option<Verdict>, bool) {
+    let at = text.find("\n") ?? 0
+    if at == 0 { return (.None, true) }
+    let .Some(when) = (try std.num.parse_u64(text[0..at])).ok() else { return (.None, true) }
+    let body: str = text[at + 1..].clone()
+    let verdict = if body == "none" { Option<Verdict>.Some(.Missing) } else { parse_rating(body) }
+    if verdict.is_none() { return (.None, true) }
+    let age = if verdict is .Some(.Rated { .. }) { RATED_AGE } else { BARE_AGE }
+    (move verdict, when > now || now - when > age)
+}
+
+pub fn proton_id(appid: str) -> str {
+    if appid.is_empty() || appid.len() > 10 || appid.byte(0) == '0' { return "" }
+    for i in 0..appid.len() { if !std.text.is_ascii_digit(appid.byte(i)) { return "" } }
+    appid.clone()
+}
+
+pub fn ratings(cache: str, appids: Vec<str>, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+    let all: Vec<RatingNote> = []
+    for appid in appids {
+        let path = "$cache/proton-$appid"
+        let (verdict, stale) = rating_kept(read_note(path), now)
+        if online && stale {
+            let cmd = std.sys.command("curl")
+            for a in ["-q", "--proto", "=https", "--globoff", "--silent", "--compressed", "--connect-timeout", "8", "--max-time", "15", "--max-filesize", "$ANSWER_SIZE", "--write-out", "\n%{http_code}", "--", "https://www.protondb.com/api/v1/reports/summaries/$appid.json"] { std.sys.arg(mut cmd, a) }
+            cmd.stdout = std.sys.Stream.Capture
+            cmd.stderr = std.sys.Stream.Null
+            let got = (try std.sys.Process.run_status(cmd)).ok()
+            if move got is .Some(said) {
+                let fresh = "$now\n${if said.status is std.sys.Exit.Code { code } && code == 0 { rating_body(said.stdout) } else { "" }}"
+                let (found, _) = rating_kept(fresh, now)
+                if found.is_some() {
+                    let _ = try std.sys.Fs.make_dir_all(cache)
+                    let _ = try std.sys.Fs.write_atomic(path, std.bytes.of_str(fresh))
+                    verdict = move found
+                    stale = false
+                }
+            }
+            if verdict.is_none() { verdict = .Some(.Failed) }
+        }
+        all.push(RatingNote { appid: appid.clone(), verdict, stale })
+    }
+    .Ratings { online, all }
+}
+
+pub fn runs_windows(g: Game) -> bool { fold(g.path).ends_with(".exe") || !g.prefix.is_empty() }
+
+pub fn runs_natively(g: Game) -> bool {
+    if runs_windows(g) || g.path.is_empty() { return false }
+    let name = fold(base_name(g.path))
+    if g.source == "Steam" || !name.contains(".") { return true }
+    for end in [".x86_64", ".x86", ".sh", ".appimage"] { if name.ends_with(end) { return true } }
+    false
+}
+
+priv fn rated_id(g: Game) -> str { if runs_windows(g) { proton_id(g.appid) } else { "" } }
+
+pub fn S.standing(s: S, g: Game) -> Standing {
+    if !s.settings.proton_ratings { return .Hidden }
+    if runs_natively(g) { return .Native }
+    let id = rated_id(g)
+    if id.is_empty() { return .Hidden }
+    if s.proton.known.lookup(id) is .Some(verdict) { .Known { verdict } } else { .Waiting }
+}
+
+pub fn S.rate(mut s: S) {
+    if !s.settings.proton_ratings { return }
+    let fresh: Vec<str> = []
+    for i in s.recent {
+        let id = rated_id(s.games[i])
+        if !id.is_empty() && s.proton.seen.insert(id.clone()) { fresh.push(id) }
+    }
+    if !fresh.is_empty() { s.ask(.Ratings { appids: move fresh, online: false }) }
+    s.ask_ratings()
+}
+
+priv fn S.ask_rating(mut s: S, id: str) {
+    if s.proton.asking.insert(id.clone()) { s.ask(.Ratings { appids: [id.clone()], online: true }) }
+}
+
+priv fn S.ask_ratings(mut s: S) {
+    while s.settings.proton_ratings && s.proton.asking.len() < MOST_ASKED && s.proton.misses < MOST_MISSES && !s.proton.left.is_empty() {
+        let id = s.proton.left[0].clone()
+        let _ = try s.proton.left.remove(0)
+        s.ask_rating(id)
+    }
+}
+
+pub fn S.check_rating(mut s: S, g: Game) {
+    let id = rated_id(g)
+    if id.is_empty() || !s.settings.proton_ratings { return }
+    if s.proton.known.lookup(id) is .Some(verdict) && verdict != .Failed { return }
+    let _ = s.proton.known.remove(id)
+    let _ = s.proton.seen.insert(id.clone())
+    s.ask_rating(id)
+}
+
+pub fn S.take_ratings(mut s: S, online: bool, move all: Vec<RatingNote>) {
+    for note in all {
+        if online {
+            let _ = s.proton.asking.remove(note.appid)
+            s.proton.misses = if note.stale { s.proton.misses + 1 } else { 0 }
+        } else if note.stale { s.proton.left.push(note.appid.clone()) }
+        if note.verdict is .Some(verdict) { s.proton.known.insert(note.appid.clone(), verdict.clone()) }
+    }
+    s.ask_ratings()
+    if s.settings.sort == "rating" && (!online || s.proton.asking.is_empty()) { s.sort() }
+}
+
+pub fn standing_rank(standing: Standing) -> u64 {
+    match standing {
+        .Native => 0,
+        .Known { verdict: .Rated { tier, .. } } => match tier {
+            .Platinum => 1,
+            .Gold => 2,
+            .Silver => 3,
+            .Bronze => 4,
+            .Borked => 5,
+        },
+        .Known { verdict: .Pending { .. } } => 6,
+        _ => 7,
+    }
+}
+
+pub fn S.best_first(s: S) -> Vec<u64> {
+    let ranks = [standing_rank(s.standing(s.games[i])) for i in s.order]
+    let out: Vec<u64> = []
+    for rank in 0..8 {
+        for at in 0..ranks.len() { if ranks[at] == rank { out.push(s.order[at]) } }
+    }
+    out
+}
+
+pub fn standing_name(standing: Standing) -> str {
+    match standing {
+        .Native => "Native",
+        .Known { verdict: .Rated { tier, .. } } => tier_name(tier),
+        .Known { verdict: .Pending { .. } } => "Pending",
+        .Known { verdict: .Missing } => "No rating",
+        _ => "",
+    }
+}
+
+pub fn standing_text(standing: Standing) -> str {
+    match standing {
+        .Hidden => "",
+        .Native => "Runs on Linux without Proton",
+        .Waiting => "Checking ProtonDB",
+        .Known { verdict: .Missing } => "ProtonDB has no reports for this game",
+        .Known { verdict: .Failed } => "The ProtonDB rating couldn't be loaded",
+        .Known { verdict: .Pending { total } } => if total == 0 { "Too few ProtonDB reports for a rating" } else { "${report_count(total)}, too few for a rating" },
+        .Known { verdict: .Rated { tier, trending, confidence, total } } => {
+            let parts: Vec<str> = [report_count(total)]
+            if !confidence.is_empty() { parts.push("$confidence confidence") }
+            if trending is .Some(now) && now != tier { parts.push("trending ${tier_name(now)}") }
+            std.text.join(parts, "  ·  ")
+        },
+    }
+}
+
+priv fn report_count(n: u64) -> str { if n == 1 { "1 ProtonDB report" } else { "${grouped(n)} ProtonDB reports" } }
+
+pub fn standing_mark(standing: Standing, mut v: ui.View<Msg>, dark: bool, size: f32) {
+    let color = match standing {
+        .Native => native_color(dark),
+        .Known { verdict: .Rated { tier, .. } } => tier_color(tier, dark),
+        _ => return,
+    }
+    let look = v.style(ui.Style { bg: .Some(color), corners: .Circle })
+    v.rect("mark", ui.Box { w: .Fixed(size), h: .Fixed(size), style: look })
+}
+
+test "ratings keep the tier, reports, confidence and trend" {
+    let gold = parse_rating("{\"bestReportedTier\":\"platinum\",\"confidence\":\"strong\",\"score\":0.77,\"tier\":\"gold\",\"total\":2833,\"trendingTier\":\"platinum\"}")
+    assert gold == .Some(.Rated { tier: .Gold, trending: .Some(.Platinum), confidence: "strong", total: 2833 })
+    let .Some(verdict) = gold else { return }
+    assert standing_text(.Known { verdict }) == "2,833 ProtonDB reports  ·  strong confidence  ·  trending Platinum"
+    let steady = Verdict.Rated { tier: .Borked, trending: .Some(.Borked), confidence: "", total: 1 }
+    assert standing_text(.Known { verdict: steady }) == "1 ProtonDB report"
+    let pending = "{\"bestReportedTier\":\"platinum\",\"confidence\":\"inadequate\",\"provisionalTier\":\"platinum\",\"score\":0.21,\"tier\":\"pending\",\"total\":1,\"trendingTier\":\"pending\"}"
+    assert parse_rating(pending) == .Some(.Pending { total: 1 })
+}
+
+test "damaged and hostile answers never become a rating" {
+    let deep = ""
+    for _ in 0..20_000 { deep.push("[") }
+    let long = "{\"tier\":\"gold\",\"total\":5,\"x\":\""
+    for _ in 0..7_000 { long.push("0123456789") }
+    long.push("\"}")
+    for bad in [
+        "", "null", "[]", "\"gold\"", "<html>", "{", "{}", "{\"tier\":\"gold\"}", "{\"total\":9}", "{\"tier\":\"gold\",\"total\":0}",
+        "{\"tier\":\"gold\",\"total\":-4}", "{\"tier\":\"gold\",\"total\":1e99}", "{\"tier\":\"gold\",\"total\":99999999999999999999}", "{\"tier\":\"gold\",\"total\":\"9\"}",
+        "{\"tier\":\"Gold\",\"total\":9}", "{\"tier\":\"mythril\",\"total\":9}", "{\"tier\":[\"gold\"],\"total\":9}", "{\"tier\":null,\"total\":9}",
+        "{\"tier\":\"gold\",\"total\":9", "{\"tier\":\"gold\",\"total\":9} {\"tier\":\"borked\",\"total\":9}", "{\"tier\":\"gold\",\"total\":9}x", "{\"tier\":\"gold\",\"total\":9,\"x\":$deep", deep, long,
+    ] { assert parse_rating(bad).is_none() }
+    assert parse_rating("{\"tier\":\"gold\",\"total\":9,\"confidence\":\"<b>sure</b>\",\"trendingTier\":\"mythril\"}") == .Some(.Rated { tier: .Gold, trending: .None, confidence: "", total: 9 })
+}
+
+test "only a real 404 means ProtonDB has no reports" {
+    assert rating_body("<html>\nnot here\n</html>\n404") == "none"
+    assert rating_body("{\"tier\":\"gold\"}\n200") == "{\"tier\":\"gold\"}"
+    for bad in ["", "200", "404 \n500", "{\"tier\":\"gold\",\"total\":9}\n503", "\n000", "{\"tier\":\"gold\",\"total\":9}\n302"] { assert rating_body(bad).is_empty() }
+}
+
+test "kept ratings go stale after a week and missing or pending ones after three days" {
+    let gold = "1000\n{\"tier\":\"gold\",\"total\":9}"
+    let (fresh, old) = rating_kept(gold, 1000 + 604_800)
+    assert fresh.is_some() && !old
+    let (still, late) = rating_kept(gold, 1001 + 604_800)
+    assert still.is_some() && late
+    let (_, ahead) = rating_kept(gold, 999)
+    assert ahead
+    for bare in ["1000\nnone", "1000\n{\"tier\":\"pending\",\"total\":1}"] {
+        let (known, soon) = rating_kept(bare, 1000 + 259_200)
+        assert known.is_some() && !soon
+        let (_, then) = rating_kept(bare, 1001 + 259_200)
+        assert then
+    }
+    for bad in ["", "none", "\nnone", "x\nnone", "1000\n", "1000\n{\"tier\":\"go", "-5\nnone"] {
+        let (none, again) = rating_kept(bad, 1000)
+        assert none.is_none() && again
+    }
+}
+
+test "only plain Steam app IDs reach ProtonDB or the cache folder" {
+    assert proton_id("1145360") == "1145360"
+    for bad in ["", "0", "012", "../1", "1/2", "12a", "-1", " 1", "99999999999"] { assert proton_id(bad).is_empty() }
+}
+
+priv fn sample(id: str, path: str, source: str) -> Game {
+    Game { id: id.clone(), title: id.clone(), path: path.clone(), prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "", source: source.clone(), appid: id.clone() }
+}
+
+test "Linux games are native and console games get no Proton rating" {
+    assert runs_natively(sample("1", "/g/Celeste/Celeste.bin.x86_64", "")) && runs_natively(sample("1", "/g/factorio", "")) && runs_natively(sample("1", "/g/run.v2", "Steam"))
+    assert !runs_natively(sample("1", "/g/Hades.EXE", "Steam")) && !runs_natively(sample("1", "/g/Chrono Trigger.sfc", ""))
+    let s = S {}
+    assert s.standing(sample("1", "/g/Chrono Trigger.sfc", "")) is .Hidden
+    assert s.standing(sample("1", "/g/Hades.exe", "")) is .Waiting && s.standing(sample("1", "/g/hades", "")) is .Native
+    s.settings.proton_ratings = false
+    assert s.standing(sample("1", "/g/hades", "")) is .Hidden
+}
+
+priv fn asked_online(mut s: S) -> Vec<str> {
+    let ids: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Ratings { appids, online } && online { ids.push(appids[0].clone()) }
+    }
+    ids
+}
+
+test "a large library asks two at a time and stops when ProtonDB can't be reached" {
+    let games: Vec<Game> = [sample("9999", "/g/native", "")]
+    for i in 1..401 { games.push(sample("$i", "/g/$i.exe", "")) }
+    let s = S {}
+    s.settings.online_art = false
+    s.take_games(move games)
+    let first = std.mem.take(mut s.out)
+    assert first.len() == 1 && first[0] is .Ratings { appids, online } && appids.len() == 400 && !online
+    let absent: Vec<RatingNote> = [RatingNote { appid: "$i" } for i in 1..401]
+    s.take_ratings(false, move absent)
+    let ids = asked_online(mut s)
+    assert ids.len() == 2 && s.proton.left.len() == 398
+    s.take_ratings(true, [RatingNote { appid: ids[0].clone(), verdict: .Some(.Missing), stale: false }])
+    let waiting: Vec<str> = [ids[1].clone()]
+    for id in asked_online(mut s) { waiting.push(id.clone()) }
+    assert waiting.len() == 2
+    let at: u64 = 0
+    while at < waiting.len() {
+        s.take_ratings(true, [RatingNote { appid: waiting[at].clone(), verdict: .Some(.Failed) }])
+        for id in asked_online(mut s) { waiting.push(id.clone()) }
+        at += 1
+    }
+    assert waiting.len() == 4 && s.proton.asking.is_empty() && s.proton.left.len() == 395
+    let last = s.proton.left[380].clone()
+    s.check_rating(sample(last, "/g/$last.exe", ""))
+    assert s.standing(sample(last, "/g/$last.exe", "")) is .Waiting && asked_online(mut s) == [last.clone()]
+    s.take_ratings(true, [RatingNote { appid: last.clone(), verdict: .Some(.Pending { total: 1 }), stale: false }])
+    assert asked_online(mut s).len() == 2
+}
+
+test "sorting by rating puts native and better rated games first and unrated ones last" {
+    let s = S {}
+    s.settings.online_art = false
+    s.settings.sort = "rating"
+    s.take_games([sample("1", "/g/1.exe", ""), sample("2", "/g/2.exe", ""), sample("3", "/g/3.exe", ""), sample("4", "/g/4.exe", ""), sample("5", "/g/5", "")])
+    let rated = Verdict.Rated { tier: .Gold, trending: .None, confidence: "low", total: 4 }
+    s.take_ratings(false, [
+        RatingNote { appid: "1", verdict: .Some(.Missing), stale: false }, RatingNote { appid: "2", verdict: .Some(.Pending { total: 1 }), stale: false },
+        RatingNote { appid: "3", verdict: .Some(.Rated { tier: .Borked, trending: .None, confidence: "low", total: 4 }), stale: false }, RatingNote { appid: "4", verdict: .Some(rated), stale: false },
+    ])
+    assert s.order == [4, 3, 2, 1, 0]
+}

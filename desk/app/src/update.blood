@@ -27,7 +27,7 @@ priv fn scroll_goal(s: S) -> f32 {
     let at: u64 = 0
     for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { at = i } }
     if at < s.columns { return 0.0 }
-    let row = row_height(fitted_width(s.wide, s.columns))
+    let row = row_height(fitted_width(s.wide, s.columns), s.settings.proton_ratings)
     let top = LEAD + SHELF_HEAD + (at / s.columns).to_f32() * (row + ROW_GAP)
     let to = top - (s.tall - row) / 2.0
     if to > 0.0 { to } else { 0.0 }
@@ -43,6 +43,11 @@ priv fn play(mut s: S) {
 priv fn flag(mut s: S, name: str) {
     match name {
         "online_art" => s.settings.online_art = !s.settings.online_art,
+        "proton_ratings" => {
+            s.settings.proton_ratings = !s.settings.proton_ratings
+            s.rate()
+            s.sort()
+        },
         "gamemode" => s.settings.gamemode = !s.settings.gamemode,
         "mangohud" => s.settings.mangohud = !s.settings.mangohud,
         "gamescope" => s.settings.gamescope = !s.settings.gamescope,

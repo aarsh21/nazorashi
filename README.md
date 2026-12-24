@@ -49,9 +49,13 @@ Open a game to see its description, screenshots, playtime, size on disk and fact
 
 Windows games use the runner chosen in Settings, unless the game has its own. With **Automatic**, Nazorashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
 
-Sort the library by **Recent**, **Title** or **Most played**.
+Sort the library by **Recent**, **Title**, **Most played** or **Rating**.
 
-Covers and wide artwork arrive by themselves. Nazorashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this.
+Windows games with a Steam ID show their [ProtonDB](https://www.protondb.com) rating under the cover: Platinum, Gold, Silver, Bronze or Borked. **Pending** means ProtonDB has too few reports. Linux games show **Native**. Open a game to see how many reports there are, how confident ProtonDB is and where the rating is heading. **Open ProtonDB** shows the reports in your browser.
+
+Ratings arrive in the background, at most two at a time, so a library of several hundred games can take a few minutes the first time. They are kept for a week, and missing or pending ones for three days. Older ones still show when you’re offline.
+
+Covers and wide artwork arrive by themselves. Nazorashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this. Ratings send only the Steam IDs of your Windows games to ProtonDB. Turn off **Ratings from ProtonDB** to stop that and hide them. If you had already turned Steam artwork off, ratings start off too.
 
 ## Manage a game
 
@@ -65,7 +69,7 @@ Open a game to find these actions. The last three are hidden while it runs.
 
 ## Settings
 
-Press **Ctrl+,** to choose the theme, cover size, Steam artwork, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
+Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
 
