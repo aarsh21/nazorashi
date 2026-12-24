@@ -40,6 +40,7 @@ pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
     Save { settings: Settings }
+    Hunt { id: str, title: str, appid: str }
     Details { appid: str, online: bool }
     Shot { name: str, large: bool, online: bool }
 }
@@ -48,6 +49,7 @@ pub enum Rep {
     Picture { key: str, w: u32, h: u32, pixels: Vec<u8> }
     Said { tag: Tag, ok: bool, out: str, wrong: str }
     Saved { ok: bool }
+    Art { id: str, cover: str, hero: str, appid: str }
 }
 
 pub struct S {
@@ -66,6 +68,7 @@ pub struct S {
     pub doctor_known: bool = false
     pub pictures: Map<str, ui.ImageId> = Map.new()
     pub asked: Set<str> = Set.new()
+    pub hunted: Set<str> = Set.new()
     pub running: Vec<str> = []
     pub toast: str = ""
     pub toast_bad: bool = false
@@ -138,6 +141,32 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
         let g = s.games[i].clone()
         s.want("cover-${g.id}", g.cover, if small { 150 } else { 300 }, if small { 225 } else { 450 })
     }
+    s.hunt()
+}
+
+pub fn S.hunt(mut s: S) {
+    if !s.settings.online_art { return }
+    for i in s.order.clone() {
+        let g = s.games[i].clone()
+        if (!g.cover.is_empty() && !g.hero.is_empty()) || !s.hunted.insert(g.id.clone()) { continue }
+        s.ask(.Hunt { id: g.id.clone(), title: g.title.clone(), appid: g.appid.clone() })
+    }
+}
+
+pub fn S.dress(mut s: S, id: str, cover: str, hero: str, appid: str) {
+    if cover.is_empty() && hero.is_empty() { return }
+    for i in 0..s.games.len() {
+        if s.games[i].id != id { continue }
+        let art = if s.games[i].cover.is_empty() { cover.clone() } else { "" }
+        let wide = if s.games[i].hero.is_empty() { hero.clone() } else { "" }
+        if art.is_empty() && wide.is_empty() { return }
+        if !art.is_empty() { s.games[i].cover = art.clone() }
+        if !wide.is_empty() { s.games[i].hero = wide.clone() }
+        s.games[i].appid = appid.clone()
+        s.tool(.Quiet { why: "The artwork couldn't be saved" }, ["engine", "art", id.clone(), art.clone(), wide.clone(), appid.clone()])
+        s.want("cover-$id", art, 300, 450)
+    }
+    s.want_hero()
 }
 
 pub fn S.keep_settings(mut s: S) { s.ask(.Save { settings: s.settings.clone() }) }

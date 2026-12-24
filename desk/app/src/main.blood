@@ -85,6 +85,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
             if !id.is_none() { s.pictures.insert(key.clone(), id) }
         },
         .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
+        .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
         .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
     }
 }
@@ -120,7 +121,7 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     }
 }
 
-priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+priv fn window(quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let s = open_state()
     let r = ui.app.Runner.open<Win, Msg>()
@@ -132,7 +133,7 @@ priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: 
     while r.next(mut s, shell, draw, update) {
         if r.has_open_error(.Main) { return 2 }
         for req in std.mem.take(mut s.out) {
-            if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
+            if req is .Hunt { .. } { let _ = far.try_send(req.clone()) } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
         }
         let fresh = false
         loop {
@@ -180,19 +181,24 @@ pub fn main() -> u8 {
         let cache = cache_dir()
         let quick = std.sync.Channel.new<Req>(0)
         let long = std.sync.Channel.new<Req>(0)
+        let far = std.sync.Channel.new<Req>(0)
         let done = std.sync.Channel.new<Rep>(0)
         let code = scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done) }) }
             for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, long, done) }) }
-            let code = window(quick, long, done)
+            for _ in 0..3 { crew.push_linear(fork { work(dir, home, cache, far, done) }) }
+            let code = window(quick, far, long, done)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)
+            while far.try_recv() is .Ok(_) {}
+            std.sync.Channel.close(far)
             Vec.drain_with(move crew) { move one => one.join_ok() }
             code
         }
         std.sync.Channel.release(move quick)
         std.sync.Channel.release(move long)
+        std.sync.Channel.release(move far)
         std.sync.Channel.release(move done)
         code
     }

@@ -1,0 +1,116 @@
+namespace desk
+
+const MISS_AGE: u64 = 1_209_600
+
+pub struct Match {
+    pub id: str
+    pub title: str
+    pub cover: str = ""
+    pub hero: str = ""
+}
+
+pub fn hunt_url(title: str, appid: str) -> str {
+    let want = "\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{\"include_assets\":true}"
+    let known = !appid.is_empty()
+    let ask = if known { "{\"ids\":[{\"appid\":$appid}],$want}" } else {
+        "{\"query_name\":\"search\",\"search_term\":${std.json.encode(title)},\"max_results\":24,\"filters\":{\"type_filters\":{\"include_games\":true}},$want}"
+    }
+    let url = if known { "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=" } else { "https://api.steampowered.com/IStoreQueryService/SearchSuggestions/v1/?input_json=" }
+    std.url.encode_component(mut url, ask)
+    url
+}
+
+priv fn safe_name(s: str) -> str {
+    if s.len() > 160 || s.contains("..") || s.starts_with("/") || !s.ends_with(".jpg") { return "" }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != '-' && c != '/' { return "" }
+    }
+    s.clone()
+}
+
+pub fn parse_matches(said: str) -> Vec<Match> fails { std.json.Bad } {
+    let out: Vec<Match> = []
+    let .Some(items) = std.json.Cursor.new(said).field("response")?.opt_field("store_items")? else { return out }
+    while items.next_elem()? is .Some(item) {
+        let id = item.u64_or("appid", 0)?
+        if id == 0 || !item.bool_or("visible", true)? { continue }
+        let one = Match { id: "$id", title: plain(item.str_or("name", "")?) }
+        if item.opt_field("assets")? is .Some(a) {
+            one.cover = safe_name(a.str_or("library_capsule", "")?)
+            one.hero = safe_name(a.str_or("library_hero", "")?)
+        }
+        out.push(move one)
+    }
+    out
+}
+
+priv fn title_key(s: str) -> str {
+    let out = ""
+    for c in fold(s.replace("™", "").replace("®", "").replace("’", "'")).chars() {
+        if c >= 128 || std.text.is_ascii_alnum(c.to_u8()) { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+pub fn searched_title(title: str) -> str {
+    let at = title.find(" (") ?? 0
+    if at > 0 && title.ends_with(")") { title[0..at].clone() } else { title.clone() }
+}
+
+pub fn exact_match(all: Vec<Match>, title: str) -> Option<Match> {
+    let key = title_key(title)
+    for m in all { if !key.is_empty() && title_key(m.title) == key { return .Some(m.clone()) } }
+    .None
+}
+
+priv fn curl(url: str, to: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--compressed", "--connect-timeout", "8", "--max-time", "25", "--max-filesize", "4194304"] { std.sys.arg(mut cmd, a) }
+    if !to.is_empty() { for a in ["--remove-on-error", "--output", to.clone()] { std.sys.arg(mut cmd, a) } }
+    for a in ["--", url.clone()] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Null
+    let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return .None }
+    if said.status is std.sys.Exit.Code { code } && code == 0 { .Some(said.stdout.clone()) } else { .None }
+}
+
+priv fn keep(home: str, id: str, appid: str, name: str, end: str) -> str needs { std.sys.Process, std.sys.Fs } {
+    if name.is_empty() { return "" }
+    let path = "$home/covers/steam-$appid$end.jpg"
+    if (try std.sys.Fs.exists(path)).ok() ?? false { return path }
+    let _ = try std.sys.Fs.make_dir_all("$home/covers")
+    let part = "$path.$id.part"
+    if curl("https://shared.steamstatic.com/store_item_assets/steam/apps/$appid/$name", part).is_none() { return "" }
+    if (try std.sys.Fs.rename(part, path)).is_ok() { path } else { "" }
+}
+
+pub fn hunt(home: str, cache: str, id: str, title: str, appid: str) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let nothing = Rep.Art { id: id.clone(), cover: "", hero: "", appid: "" }
+    let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+    let missed = "$cache/miss-$id"
+    let last = std.num.parse_u64(read_note(missed).trim()) ?? 0
+    if last <= now && now - last < MISS_AGE { return nothing }
+    let name = searched_title(title)
+    let .Some(said) = curl(hunt_url(name, appid), "") else { return nothing }
+    let all = (try parse_matches(said)).ok() ?? []
+    let found = if appid.is_empty() { exact_match(all, name) } else if all.is_empty() { Option<Match>.None } else { Option<Match>.Some(all[0].clone()) }
+    let .Some(m) = found else {
+        let _ = try std.sys.Fs.make_dir_all(cache)
+        let _ = try std.sys.write_text(missed, "$now")
+        return nothing
+    }
+    .Art { id: id.clone(), cover: keep(home, id, m.id, m.cover, ""), hero: keep(home, id, m.id, m.hero, "-hero"), appid: m.id.clone() }
+}
+
+test "artwork needs the exact title, whatever the case and marks" {
+    let all: Vec<Match> = [Match { id: "2", title: "Hades II" }, Match { id: "1", title: "HADES®" }]
+    assert exact_match(all, "Hades") is .Some(m) && m.id == "1"
+    assert exact_match(all, "Hade") is .None && exact_match(all, "") is .None
+    assert searched_title("Chrono Trigger (USA)") == "Chrono Trigger" && searched_title("(USA)") == "(USA)"
+}
+
+test "artwork names can't leave Steam's folder" {
+    let all = (try parse_matches("{\"response\":{\"store_items\":[{\"appid\":7,\"name\":\"Summit\",\"assets\":{\"library_capsule\":\"../x.jpg\",\"library_hero\":\"a1/hero.jpg\"}}]}}")).ok() ?? []
+    assert all.len() == 1 && all[0].cover == "" && all[0].hero == "a1/hero.jpg"
+}
