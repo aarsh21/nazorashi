@@ -128,7 +128,7 @@ The archive includes the four compiled executables, original illustrations, lice
 | Library, Install, Discover | Ctrl+1, Ctrl+2, Ctrl+3 |
 | Refresh | F5 |
 | Downloads | Ctrl+J |
-| Steam game details | Alt+Enter, then Esc to go back |
+| Game page, or Steam details in Discover | Alt+Enter, then Esc to go back |
 | Screenshots | Left and Right to step, + and - to zoom, arrow keys to pan while zoomed |
 | Quit | Ctrl+Q |
 
@@ -139,6 +139,7 @@ The archive includes the four compiled executables, original illustrations, lice
 - Select an installer and use **Find cover** to match the game on Steam, or choose **Match an installer** on a Discover result. An ambiguous match lets you choose from the scanned files.
 - Choose a Wine prefix and run setup. A prefix is a directory containing a Windows environment. It is not a security sandbox. After setup finishes, select the game executable from the suggested files or browse for it. Review the title, cover and prefix before adding the game. The suggestions use file names and sizes, so verify which program starts the game.
 - Discover sends searches only to the selected source and fetches artwork from its image servers. Find cover in Install and Look up title and cover in Library use Steam.
+- Choose **Details** on a game in your library to see what it is, its screenshots, playtime, size on disk and facts from Steam. The page is kept, so it opens offline later.
 - On Steam, choose a genre beside the search field to narrow a search or the popular games. **View details** shows the full description, release, genres, systems, review score and screenshots. Select a screenshot to enlarge it, step through the rest and zoom in. Screenshots Steam marks as mature are left out. Nothing is fetched until you open the details.
 - The FitGirl catalog contacts fitgirl-repacks.site. Cover requests go to ImageBan and are cached under `$XDG_CACHE_HOME/nazorashi/covers` or `~/.cache/nazorashi/covers`. The catalog returns one page at a time and skips entries tagged Adult. Site markup and network availability can change.
 - Windows game compatibility depends on Wine, drivers and the game. Wine may need extra components for particular titles. Run Nazorashi as your regular desktop user.
