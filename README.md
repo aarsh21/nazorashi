@@ -35,9 +35,19 @@ The search also looks beyond game folders. It checks nearby installs, visible fo
 
 ## Install a game from a setup file
 
-1. Open **Add games** and choose **From a setup file**. Nazorashi lists the setup programs in your Downloads folder. You can also enter the path to another one. Keep the setup program beside its BIN files.
-2. Choose **Install** only if you trust the file, then follow the setup window. **Stop** closes a setup that is stuck.
-3. When setup closes, the game joins your library. If several programs could start it, Nazorashi asks which one.
+This is for installers you got from the shop or publisher, such as GOG’s offline installers and ordinary Windows setup programs. Install a file only if you trust it.
+
+1. Open **Add games** and choose **From a setup file**. Nazorashi lists the setup files in your Downloads folder. You can also enter the path to another one. Keep a setup program beside its BIN files.
+2. Check the game’s title, the setup size, the folder and the free space there, then choose **Install**. Nazorashi names a part that is missing or cut short, and says when Wine isn’t installed or the game won’t fit.
+3. When setup finishes, the game joins your library with **Play** ready. If several programs could start it, Nazorashi asks which one.
+
+| Setup file | What happens |
+| --- | --- |
+| GOG for Linux, `.sh` | Installs without questions into a folder you can change. The default is `~/Games/TITLE`. Choosing **Install** accepts the installer’s license terms. **Use its own window** shows the installer instead, so you can read them or change its options. |
+| GOG for Windows, `setup_*.exe` with its `.bin` parts | Checks every part first, then opens the setup window in Wine. The game starts with the program, options and folder GOG set for it. |
+| Other Windows setup programs | Opens the setup window in Wine. |
+
+While a setup runs, you see its current stage, how much it has written and how long it has taken. A percentage appears only for Linux installers that list their full size. **Stop** closes the setup and says what it left behind and where. After a failure, Nazorashi names the step and offers the log and another try.
 
 By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes`. A prefix is a folder that holds a Windows environment. It is not a security sandbox. Setup output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log`.
 
@@ -159,6 +169,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 ./build/nazorashi-engine doctor
 ./build/nazorashi-engine scan "$HOME/Downloads"
 ./build/nazorashi-engine inspect "$HOME/Downloads/My Game/setup.exe"
+./build/nazorashi-engine install "$HOME/Downloads/my_game.sh" "" '{"folder":"'"$HOME"'/Games/My Game"}'
 ./build/nazorashi-catalog search "game title"
 ```
 
@@ -178,6 +189,6 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `sh tests/package.sh` | Extract, verify, install and remove the archive |
 | `sh tests/debian.sh` | Install, open and purge the Debian package in a clean Docker container |
 
-Tests use jq and bsdtar. The window test needs cage, grim and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled.
+Tests use jq and bsdtar. The window test needs cage, grim and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).
