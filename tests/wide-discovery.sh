@@ -91,3 +91,17 @@ check 'Lake/Lake.x86_64' Unity
 "$engine" discovery scan |jq -e --arg dir "$dir" 'all(.games[]; .path|startswith($dir+"/Lake/")|not)' >/dev/null
 test ! -e "$HOME/started"
 echo 'Unusual locations, game signatures, nearby installs, exclusions, settings and review-only discovery passed.'
+export HOME="$root/other" XDG_DATA_HOME="$root/other-data"
+mkdir -p "$HOME/Collection"
+for n in $(seq 125); do
+    : > "$HOME/Collection/Island$n.exe"
+    : > "$HOME/Collection/Island$n.pck"
+done
+"$engine" discovery scan | jq -e --arg dir "$HOME/Collection/" '[.games[] | select(.path | startswith($dir))] | length == 125' >/dev/null
+for n in $(seq 550); do : > "$HOME/Collection/Game$n.nes"; done
+"$engine" discovery scan >"$root/first"
+jq -e '.games | length == 512' "$root/first" >/dev/null
+owned=$(jq -er '[.games[] | select(.source == "ROM")][0].path' "$root/first")
+"$engine" add "$owned" Example '' ''
+"$engine" discovery scan | jq -e --arg owned "$owned" '(.games | length == 512) and all(.games[]; .path != $owned)' >/dev/null
+echo 'Large collections offer more matches after import.'

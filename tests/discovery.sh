@@ -286,6 +286,13 @@ expect_fail "$engine" discovery add "$HOME"
 expect_fail "$engine" discovery add "$root/missing"
 ln -s "$custom" "$root/linked-custom"
 expect_fail "$engine" discovery add "$root/linked-custom"
+ln -s /usr "$root/linked-usr"
+expect_fail "$engine" discovery add "$root/linked-usr/share"
+mkdir -p "$root/disk/Shelf"
+ln -s "$root/disk" "$root/current"
+expect_ok "$engine" discovery add "$root/current/Shelf"
+jq -e --arg dir "$root/disk/Shelf" '.folders | index($dir) != null' "$root/out" >/dev/null
+expect_ok "$engine" discovery remove "$root/current/Shelf"
 expect_fail "$engine" discovery remove "$root/not-listed"
 expect_fail "$engine" discovery
 expect_fail "$engine" discovery nope

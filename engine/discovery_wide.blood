@@ -71,12 +71,12 @@ priv fn wide_candidate(name: str) -> bool {
 
 priv fn wide_file(mut files: WideFiles, raw: str, name: str) {
     if name.ends_with(".nes") || name.ends_with(".sfc") || name.ends_with(".gba") || name.ends_with(".gbc") || name.ends_with(".n64") || name.ends_with(".z64") || name.ends_with(".nds") || name.ends_with(".rvz") || name.ends_with(".wbfs") {
-        if files.roms.len() < DISCOVERY_MAX_RESULTS { files.roms.push(raw.clone()) }
+        files.roms.push(raw.clone())
         return
     }
     if name.starts_with("goggame-") && name.ends_with(".info") { files.has_gog = true }
     if name.ends_with(".pak") || name.ends_with(".utoc") { files.has_pak = true }
-    if files.candidates.len() < 96 && wide_candidate(name) { files.candidates.push(raw.clone()) }
+    if wide_candidate(name) { files.candidates.push(raw.clone()) }
 }
 
 priv fn wide_evidence(files: WideFiles, dir: str, name: str, library: bool) -> str {
@@ -137,12 +137,13 @@ priv fn wide_offer(mut s: DiscoveryScan, folder: WideFolder, files: WideFiles, n
         if source_has_control(raw) || source_canonical(path) != path { continue }
         discovery_add(mut s, SourceEntry { source: "ROM", title: source_default_title(path), path, prefix: "", cover: "" }, "")
     }
-    if files.candidates.is_empty() { return false }
+    if s.out.len() == DISCOVERY_MAX_RESULTS || files.candidates.is_empty() { return false }
     let install = discovery_install_dir("/", folder.path)
     let library = folder.library || nearby.contains(parent_dir(install)) || discovery_library_name(base_name(parent_dir(install)))
     let hits = wide_matches(files, folder, install, library)
     let key = if folder.depth == 0 || hits.len() > 1 { "" } else { install.clone() }
     for hit in hits {
+        if s.out.len() == DISCOVERY_MAX_RESULTS { break }
         let path = source_canonical(hit.path)
         if path != hit.path || source_protected(path) { continue }
         let prefix = if folder.prefix.is_empty() { discovery_guess_prefix("/", path) } else { folder.prefix.clone() }

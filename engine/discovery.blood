@@ -95,11 +95,12 @@ priv fn discovery_folder_check(raw: str) -> str needs { std.sys.Env, std.sys.Fs 
     let resolved = std.sys.Fs.resolve(abs) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "That folder can't be read: ${kind.message()}" },
     }
+    if discovery_forbidden_folder(resolved) { fail EngineError { text: "Choose a folder inside your home or a drive." } }
     let rst = std.sys.Fs.stat(resolved) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "That folder can't be read: ${kind.message()}" },
     }
     if !(rst.kind is std.sys.FileKind.Dir) { fail EngineError { text: "That isn't a folder." } }
-    abs
+    resolved
 }
 
 priv fn discovery_settings_path(storage: Storage) -> str {
@@ -493,8 +494,8 @@ priv fn discovery_scan_custom(mut s: DiscoveryScan, folders: Vec<str>) needs { s
     for folder in folders {
         if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
         if folder.is_empty() || discovery_forbidden_folder(folder) { continue }
-        if !source_dir_exists(folder) { continue }
-        let norm = std.path.normalize(folder)
+        let norm = discovery_real_dir(folder)
+        if norm != folder { continue }
         if base_name(norm) == "drive_c" {
             discovery_scan_drive(mut s, parent_dir(norm))
             continue
