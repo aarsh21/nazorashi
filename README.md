@@ -47,7 +47,7 @@ This is for installers you got from the shop or publisher, such as GOG’s offli
 | GOG for Windows, `setup_*.exe` with its `.bin` parts | Checks every part first, then opens the setup window in Wine. The game starts with the program, options and folder GOG set for it. |
 | Other Windows setup programs | Opens the setup window in Wine. |
 
-While a setup runs, you see its current stage, how much it has written and how long it has taken. A percentage appears only for Linux installers that list their full size. **Stop** closes the setup and says what it left behind and where. After a failure, Nazorashi names the step and offers the log and another try.
+While a setup runs, you see its current stage, how much it has written and how long it has taken. A percentage appears only for Linux installers that list their full size. **Stop** closes the setup and says what it left behind and where. After a failure, Nazorashi names the step and offers the log and another try. If the installed game can’t be added to your library, you see why and can choose its program again.
 
 If Nazorashi closes while a setup runs, the setup carries on. The next time you open Nazorashi, it waits for the setup and adds the game. If the setup was cut off too, for example by a crash, Nazorashi shows the programs it finds and asks which one starts the game, or says what was left behind and offers another try.
 
@@ -205,7 +205,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `make check` | Blood checks, lint and desktop file validation |
 | `make test` | Blood unit tests |
 | `make smoke` | Offline engine and catalog tests |
-| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver, then runs six games at once and checks that the window stays idle |
+| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver, runs six games at once and checks that the window stays idle, then checks on X11 that a finished setup’s game is added at once |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |
 | `make transfer-test` | Isolated metadata, file selection, rate limits, pause, resume and shutdown |
 | `make package` | Linux archive, installer and SHA-256 checksums under `dist/` |
@@ -214,6 +214,6 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `sh tests/package.sh` | Extract, verify, install and remove the archive |
 | `sh tests/debian.sh` | Install, open and purge the Debian package in a clean Docker container |
 
-Tests use jq and bsdtar. The window test needs cage, grim, wtype and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
+Tests use jq and bsdtar. The window test needs cage, grim, wtype, Xwayland and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).

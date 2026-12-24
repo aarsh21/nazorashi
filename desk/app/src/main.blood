@@ -194,9 +194,6 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
     let shown: (i64, i64) = (0, 0)
     while r.next(mut s, { s, mut sh => shell(s, bell, mut sh) }, draw, update) {
         if r.has_open_error(.Main) { return 2 }
-        for req in std.mem.take(mut s.out) {
-            if req is .Hunt { .. } || (req is .Shot { .. } && speed_limit(s.settings.download_limit) > 0) { let _ = far.try_send(req.clone()) } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
-        }
         let fresh = false
         hush_bell(bell)
         loop {
@@ -240,6 +237,9 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
         if near != shown {
             shown = near
             fresh = true
+        }
+        for req in std.mem.take(mut s.out) {
+            if req is .Hunt { .. } || (req is .Shot { .. } && speed_limit(s.settings.download_limit) > 0) { let _ = far.try_send(req.clone()) } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
         }
         if fresh { r.invalidate_all() }
     }
