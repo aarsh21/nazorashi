@@ -29,6 +29,10 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
     if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
+    if s.tab == .Page {
+        v.key(.Left, ui.Mods {}, .Page { msg: .Turn { by: 0 - 1 } })
+        v.key(.Right, ui.Mods {}, .Page { msg: .Turn { by: 1 } })
+    }
     if s.tab == .Library {
         v.key(.Down, ui.Mods {}, .Step { by: s.columns.to_i64() })
         v.key(.Up, ui.Mods {}, .Step { by: 0 - s.columns.to_i64() })
@@ -68,7 +72,10 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
     if s.busy > 0 { s.busy -= 1 }
     match move rep {
         .Picture { key, w, h, pixels } => {
-            if w == 0 { return }
+            if w == 0 {
+                if key.starts_with("shot-") { let _ = s.asked.remove(key) }
+                return
+            }
             let id = ui.ImageId.none()
             let _ = r.with_window(.Main, { mut sh => id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()) })
             if !id.is_none() { s.pictures.insert(key.clone(), id) }
@@ -159,16 +166,17 @@ priv fn home_dir() -> str needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
         let dir = home_dir()
         let home = data_dir()
+        let cache = cache_dir()
         let quick = std.sync.Channel.new<Req>(0)
         let long = std.sync.Channel.new<Req>(0)
         let done = std.sync.Channel.new<Rep>(0)
         let code = scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, quick, done) }) }
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, long, done) }) }
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done) }) }
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, long, done) }) }
             let code = window(quick, long, done)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)

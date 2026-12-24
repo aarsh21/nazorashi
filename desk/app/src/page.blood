@@ -1,17 +1,219 @@
 namespace desk
 
-pub enum PageMsg { Refresh }
-pub enum PageTag { Details { appid: str } }
-pub struct PageState { pub open: str = "" }
+const THUMBS: u64 = 10
 
-pub fn page_open(mut s: S) {}
-pub fn page_update(mut s: S, move msg: PageMsg) {}
-pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) {}
+pub enum PageMsg { Refresh, Shot { at: u64 }, Turn { by: i64 } }
+pub enum PageTag { Details { appid: str } }
+
+pub struct PageState {
+    pub open: str = ""
+    pub appid: str = ""
+    pub info: Option<DcInfo> = .None
+    pub waiting: bool = false
+    pub failed: bool = false
+    pub shot: u64 = 0
+}
+
+priv fn page_load(mut s: S) {
+    s.page.failed = false
+    s.page.waiting = true
+    s.ask(.Details { appid: s.page.appid.clone(), online: s.settings.online_art })
+}
+
+priv fn page_shot(mut s: S, name: str, large: bool) {
+    let key = dc_shot_file(name, large)
+    if s.asked.contains(key) { return }
+    let _ = s.asked.insert(key)
+    s.ask(.Shot { name: name.clone(), large, online: s.settings.online_art })
+}
+
+priv fn page_shots(s: S) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(info) = s.page.info.clone() else { return out }
+    for name in info.shots {
+        if out.len() < THUMBS && s.asked.contains(dc_shot_file(name, false)) { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn page_show(mut s: S, at: u64) {
+    let shots = page_shots(s)
+    if at >= shots.len() { return }
+    s.page.shot = at
+    page_shot(mut s, shots[at], true)
+}
+
+pub fn page_open(mut s: S) {
+    s.page = PageState { open: s.selected.clone() }
+    let .Some(g) = s.game() else { return }
+    if (std.num.parse_u64(g.appid) ?? 0) == 0 { return }
+    s.page.appid = g.appid.clone()
+    page_load(mut s)
+}
+
+pub fn page_update(mut s: S, move msg: PageMsg) {
+    match move msg {
+        .Refresh => if !s.page.waiting && !s.page.appid.is_empty() { page_load(mut s) },
+        .Shot { at } => page_show(mut s, at),
+        .Turn { by } => {
+            let to = s.page.shot.to_i64() + by
+            if to < 0 { return }
+            s.by_key = true
+            page_show(mut s, to.to_u64())
+        },
+    }
+}
+
+pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, _wrong: str) {
+    match move tag {
+        .Details { appid } => {
+            if s.tab != .Page || s.page.appid != appid { return }
+            s.page.waiting = false
+            let (_, info) = dc_kept(out, appid)
+            if !ok || info.is_none() {
+                s.page.failed = s.settings.online_art
+                return
+            }
+            s.page.info = move info
+            let .Some(known) = s.page.info.clone() else { return }
+            for i in 0..known.shots.len() { if i < THUMBS { page_shot(mut s, known.shots[i], false) } }
+            page_show(mut s, 0)
+        },
+    }
+}
+
+struct Fact {
+    name: str
+    text: str
+}
+
+priv fn facts_of(g: Game, info: Option<DcInfo>) -> Vec<Fact> {
+    let all: Vec<Fact> = []
+    if info is .Some(d) {
+        all.push(Fact { name: "Developer", text: d.developer.clone() })
+        if d.publisher != d.developer { all.push(Fact { name: "Publisher", text: d.publisher.clone() }) }
+        if d.coming || d.released > 0 { all.push(Fact { name: "Released", text: if d.coming { "Not released yet" } else { day_of(d.released) } }) }
+        all.push(Fact { name: "Genres", text: d.genres.clone() })
+        all.push(Fact { name: "Players", text: d.players.clone() })
+        all.push(Fact { name: "Controller", text: d.controller.clone() })
+        all.push(Fact { name: "Reviews", text: d.reviews.clone() })
+    } else {
+        all.push(Fact { name: "Playtime", text: played(g.play_seconds) })
+        all.push(Fact { name: "Source", text: g.source.clone() })
+    }
+    let out: Vec<Fact> = []
+    for f in all { if !f.text.is_empty() { out.push(f.clone()) } }
+    out
+}
+
+priv fn fact(mut v: ui.View<Msg>, c: Ink, f: Fact, w: ui.Sizing) {
+    v.col(f.name, ui.Box { w, gap: 4.0 }) { mut v =>
+        label(mut v, "name", f.name, words(13.0, REGULAR, c.soft))
+        let look = v.style(words(15.0, MEDIUM, c.ink))
+        v.text_box("text", f.text, .Fill, .Hug, look)
+    }
+}
+
+priv fn facts(mut v: ui.View<Msg>, c: Ink, all: Vec<Fact>, wide: f32) {
+    let per: u64 = if wide < 900.0 { 2 } else { 4 }
+    let w = (wide - 24.0 * (per - 1).to_f32()) / per.to_f32()
+    v.col("facts", ui.Box { gap: 22.0 }) { mut v =>
+        for r in 0..(all.len() + per - 1) / per {
+            v.row_ix(r, ui.Box { gap: 24.0 }) { mut v =>
+                for k in 0..per { if r * per + k < all.len() { fact(mut v, c, all[r * per + k], .Fixed(w)) } }
+            }
+        }
+    }
+}
+
+priv fn shot_frame(mut v: ui.View<Msg>, c: Ink, radius: f32) -> ui.StyleId { v.style(ui.Style { bg: .Some(c.press), radius, clip_children: true }) }
+
+priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, full: f32) {
+    let wide = if full > 1400.0 { 1400.0 } else { full }
+    let gap: f32 = 8.0
+    let lanes: u64 = if all.len() > 5 { 2 } else { 1 }
+    let n = lanes.to_f32()
+    let ratio: f32 = 16.0 / 9.0
+    let h = std.f32.floor(((wide - 12.0 - gap * (n - 1.0)) / ratio + n * 4.0 * gap / 5.0) / (1.0 + n / 5.0))
+    let small = (h - 4.0 * gap) / 5.0
+    let w = h * ratio
+    let on = if s.page.shot < all.len() { s.page.shot } else { 0 }
+    let snap: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.REFLOW.enter) }
+    v.row("shots", ui.Box { gap: 12.0 }) { mut v =>
+        let frame = shot_frame(mut v, c, 12.0)
+        v.stack("big", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+            let name = all[on].clone()
+            for large in [false, true] {
+                let key = dc_shot_file(name, large)
+                let image = s.picture(key)
+                let fade = v.style(ui.Style { fade_enter: true, radius: 12.0, transition: snap })
+                if !image.is_none() { v.image_styled(key, ui.Size { w, h }, image, fade) }
+            }
+        }
+        for lane in 0..lanes {
+            v.col_ix(lane, ui.Box { w: .Fixed(small * ratio), gap }) { mut v =>
+                for row in 0..5 {
+                    let at = row * lanes + lane
+                    if at >= all.len() { continue }
+                    let image = s.picture(dc_shot_file(all[at], false))
+                    let look = v.style(ui.Style {
+                        bg: .Some(c.press), radius: 7.0, clip_children: true, border_w: 2.5,
+                        border: .Some(if at == on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if at == on { c.trace } else { c.soft }),
+                        transition: snap,
+                    })
+                    v.stack(all[at], ui.Box { w: .Fixed(small * ratio), h: .Fixed(small), style: look }) { mut v =>
+                        v.on_click(.Page { msg: .Shot { at } })
+                        let fade = v.style(ui.Style { fade_enter: true, radius: 7.0, transition: .Curve(ui.motion.SETTLE.enter) })
+                        if !image.is_none() { v.image_styled("art", ui.Size { w: small * ratio, h: small }, image, fade) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
+    v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
+        hero(s, g, mut v, c, tall)
+        v.col("words", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR + 6.0, right: GUTTER, bottom: 26.0 } }) { mut v =>
+            v.row("leave", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                press(mut v, "back", "← Library", 98.0, 34.0, line_style(c), .Back)
+            }
+            v.space()
+            let name = v.style(words(if s.wide < 1000.0 { 44.0 } else { 58.0 }, BOLD, c.ink))
+            v.text_box("title", g.title, .Fill, .Hug, name)
+            label(mut v, "meta", meta_of(s, g), words(14.5, MEDIUM, c.ink))
+            v.spacer("air", .Fill, .Fixed(6.0))
+            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                play_button(s, g, mut v, c)
+                press(mut v, "fav", if g.favorite { "★  Favorite" } else { "☆  Favorite" }, 122.0, 48.0, ui.Style { color: .Some(if g.favorite { c.trace } else { c.ink }), ..line_style(c) }, .Favorite)
+            }
+        }
+    }
+}
 
 pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
     let .Some(g) = s.game() else { return }
+    let mine = s.page.open == g.id
+    let info = if mine { s.page.info.clone() } else { Option<DcInfo>.None }
+    let wide = s.wide - GUTTER * 2.0
     v.scroll("page", ui.Box { h: .Fill }) { mut v =>
-        hero(s, g, mut v, c, 480.0)
-        label(mut v, "title", g.title, words(52.0, BOLD, c.ink))
+        page_lead(s, g, mut v, c, 470.0)
+        v.col("sheet", ui.Box { gap: 30.0, pad: ui.Insets { left: GUTTER, top: 10.0, right: GUTTER, bottom: 48.0 } }) { mut v =>
+            if info is .Some(d) && !d.about.is_empty() {
+                let look = v.style(words(17.0, REGULAR, c.ink))
+                v.text_box("about", d.about, .Fixed(if wide > 760.0 { 760.0 } else { wide }), .Hug, look)
+            }
+            if mine && s.page.failed {
+                v.row("failed", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    label(mut v, "said", "Steam's details for this game couldn't be loaded.", words(14.5, REGULAR, c.soft))
+                    press(mut v, "again", "Try again", 90.0, 34.0, line_style(c), .Page { msg: .Refresh })
+                }
+            }
+            facts(mut v, c, facts_of(g, info), wide)
+            let all = if mine { page_shots(s) } else { Vec<str>.new() }
+            if !all.is_empty() { shots(s, mut v, c, all, wide) }
+            fact(mut v, c, Fact { name: "Install folder", text: install_root(g.path) }, .Fill)
+        }
     }
 }
