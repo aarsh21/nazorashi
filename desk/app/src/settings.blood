@@ -200,8 +200,10 @@ priv fn row_width(s: S) -> f32 {
     std.num.min(free, ROWS) + SIDE * 2.0
 }
 
+pub fn ringed(c: Ink, style: ui.Style) -> ui.Style { ui.Style { border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus), ..style } }
+
 priv fn row_style(c: Ink) -> ui.Style {
-    ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: .Curve(ui.motion.SWIFT.enter) }
+    ringed(c, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: .Curve(ui.motion.SWIFT.enter) })
 }
 
 priv fn named(mut v: ui.View<Msg>, text: str, note: str, face: u8, c: Ink) {
@@ -228,7 +230,8 @@ priv fn group_line(mut v: ui.View<Msg>, key: str, c: Ink) {
 
 priv fn theme_tile(mut v: ui.View<Msg>, c: Ink, name: str, text: str, on: bool, w: f32) {
     let h = std.f32.floor(w * 0.62)
-    v.col(name, ui.Box { w: .Fixed(w + 8.0), gap: 6.0, align: .Center }) { mut v =>
+    let look = v.style(ringed(c, ui.Style { radius: 10.0 }))
+    v.col(name, ui.Box { w: .Fixed(w + 8.0), gap: 6.0, align: .Center, style: look }) { mut v =>
         v.on_click(.Theme { name: name.clone() })
         let ring = v.style(ui.Style { radius: 10.0, border_w: 2.0, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }) })
         v.col("ring", ui.Box { pad: ui.Insets.all(4.0), style: ring }) { mut v =>
@@ -272,7 +275,7 @@ pub fn segments(mut v: ui.View<Msg>, key: str, dark: bool, c: Ink, parts: Vec<Pa
             let on = if dark { c.rule } else { c.raise }
             let base = ui.Style { radius: 6.0, ..quiet_style(c) }
             let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), hover_bg: .Some(ui.Color.clear()), ..base } }
-            press(mut v, p.key, p.text, p.w, 28.0, style, p.msg.clone())
+            press(mut v, p.key, p.text, p.w, 28.0, ringed(c, style), p.msg.clone())
             v.on_key(.Enter, ui.Mods {}, p.msg.clone())
             v.on_key(.Space, ui.Mods {}, p.msg.clone())
         }
@@ -370,7 +373,7 @@ priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
     let wait = if r.ready && !r.managed { held(s) } else { "" }
     plain_row(mut v, "state", if p.known { "Nazorashi ${r.current}" } else { "Nazorashi" }, up_state(p), REGULAR, c) { mut v =>
         if p.known && wait.is_empty() {
-            press(mut v, "go", up_word(p), 152.0, 32.0, if r.latest.is_empty() || busy { line_style(c) } else { go_style(c) }, .Settings { msg: .Renew })
+            press(mut v, "go", up_word(p), 152.0, 32.0, ringed(c, if r.latest.is_empty() || busy { line_style(c) } else { go_style(c) }), .Settings { msg: .Renew })
         }
     }
     let said = if !p.wrong.is_empty() && p.step == .Idle { p.wrong.clone() } else if !wait.is_empty() { wait } else if r.managed && !r.latest.is_empty() { "Update with your package manager, or get this version from the release page." } else { "" }
@@ -443,7 +446,7 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
 priv fn shelf_link(s: S, mut v: ui.View<Msg>, c: Ink, shelf: Shelf, wide: bool) {
     let on = s.prefs.shelf == shelf
     let name = shelf_name(shelf)
-    let look = v.style(ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    let look = v.style(ringed(c, ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 }))
     v.row(name, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(if wide { SIDE } else { 9.0 }, 0.0), style: look }) { mut v =>
         v.on_click(.Settings { msg: .Show { shelf } })
         let said = v.style(ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })

@@ -378,8 +378,8 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
     }
 }
 
-priv fn act(mut v: ui.View<Msg>, key: str, text: str, w: f32, style: ui.Style, move msg: InstallMsg) {
-    press(mut v, key, text, w, 32.0, style, .Install { msg: msg.clone() })
+priv fn act(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, style: ui.Style, move msg: InstallMsg) {
+    press(mut v, key, text, w, 32.0, ringed(c, style), .Install { msg: msg.clone() })
     v.on_key(.Enter, ui.Mods {}, .Install { msg: msg.clone() })
     v.on_key(.Space, ui.Mods {}, .Install { msg: move msg })
 }
@@ -414,7 +414,7 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink) {
     let here = s.install.by_key && s.install.at == at
     let look = v.style(ui.Style {
         radius: 8.0, bg: .Some(if here { c.hover } else { ui.Color.clear() }), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press),
-        border_w: 1.5, border: .Some(if here { c.focus } else { ui.Color.clear() }),
+        border_w: 1.5, border: .Some(if here { c.focus } else { ui.Color.clear() }), pressed_border: .Some(c.focus),
     })
     v.row(f.path, ui.Box { h: .Fixed(FIND_ROW), gap: 14.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Install { msg: .Tick { path: f.path.clone() } })
@@ -449,7 +449,7 @@ priv fn computer(s: S, mut v: ui.View<Msg>, c: Ink) {
             let look = v.style(words(14.0, REGULAR, c.soft))
             v.text_box("why", s.install.fail, .Fill, .Hug, look)
         }
-        act(mut v, "again", if s.install.fail.is_empty() { "Look again" } else { "Try again" }, 112.0, line_style(c), .Look)
+        act(mut v, c, "again", if s.install.fail.is_empty() { "Look again" } else { "Try again" }, 112.0, line_style(c), .Look)
     }
 }
 
@@ -465,7 +465,7 @@ priv fn file_row(s: S, path: str, title: str, word: str, mut v: ui.View<Msg>, c:
             v.text_box("path", short(s, path), .Fill, .Fixed(17.0), from)
         }
         if s.install.sizes.lookup(path) is .Some(n) { if n > 0 { label(mut v, "size", size_words(n), words(12.0, MONO, c.soft)) } }
-        act(mut v, "act", word, 84.0, line_style(c), move msg)
+        act(mut v, c, "act", word, 84.0, line_style(c), move msg)
     }
 }
 
@@ -478,15 +478,15 @@ priv fn setup_going(s: S, mut v: ui.View<Msg>, c: Ink) {
     if s.install.stopping { return }
     setup_note(mut v, "text", if s.install.begun { "Follow the setup window. The game joins your library when setup finishes." } else { "Checking the setup file" }, REGULAR, c.soft)
     setup_note(mut v, "path", short(s, s.install.running), MONO, c.soft)
-    v.row("stop", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => act(mut v, "halt", "Stop", 84.0, line_style(c), .Halt) }
+    v.row("stop", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => act(mut v, c, "halt", "Stop", 84.0, line_style(c), .Halt) }
 }
 
 priv fn setup_partial(s: S, mut v: ui.View<Msg>, c: Ink) {
     setup_note(mut v, "text", "Some of the files next to this setup are missing or still downloading, so it may fail.", REGULAR, c.soft)
     setup_note(mut v, "path", short(s, s.install.partial), MONO, c.soft)
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
-        act(mut v, "forget", "Cancel", 84.0, line_style(c), .Forget)
-        act(mut v, "anyway", "Install anyway", 124.0, line_style(c), .Anyway)
+        act(mut v, c, "forget", "Cancel", 84.0, line_style(c), .Forget)
+        act(mut v, c, "anyway", "Install anyway", 124.0, line_style(c), .Anyway)
     }
 }
 
@@ -495,12 +495,12 @@ priv fn setup_pick(s: S, mut v: ui.View<Msg>, c: Ink) {
         let empty = s.install.path.is_empty()
         let field = v.style(ui.Style { bg: .Some(c.sheet), color: .Some(if empty { c.soft } else { c.ink }), border: .Some(c.rule), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 9.0), font: ui.Font.sized(12.5, MONO) })
         v.field("path", "Path to a Windows setup file", s.install.path, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Path { text: move text } } }
-        if !s.install.path.trim().is_empty() { act(mut v, "go", "Install", 92.0, go_style(c), .Setup { path: s.install.path.clone() }) }
+        if !s.install.path.trim().is_empty() { act(mut v, c, "go", "Install", 92.0, go_style(c), .Setup { path: s.install.path.clone() }) }
     }
     v.row("where", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         label(mut v, "text", if s.install.setups.is_empty() { "No setup files in Downloads" } else { "In Downloads" }, words(13.5, MEDIUM, if s.install.setups.is_empty() { c.soft } else { c.ink }))
         v.space()
-        act(mut v, "again", "Look again", 96.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .Downloads)
+        act(mut v, c, "again", "Look again", 96.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .Downloads)
     }
     for p in s.install.setups { file_row(s, p, setup_title(p), "Install", mut v, c, .Setup { path: p.clone() }) }
 }
@@ -513,7 +513,7 @@ priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
             else if !s.install.programs.is_empty() {
                 if !s.install.problem.is_empty() { setup_note(mut v, "text", "Setup reported a problem, so the game may be incomplete.", REGULAR, c.bad) }
                 for p in s.install.programs { file_row(s, p, base_name(p), "Choose", mut v, c, .Choose { path: p.clone() }) }
-                v.row("acts", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => act(mut v, "forget", "Cancel", 84.0, line_style(c), .Forget) }
+                v.row("acts", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => act(mut v, c, "forget", "Cancel", 84.0, line_style(c), .Forget) }
             } else { setup_pick(s, mut v, c) }
         }
     }
@@ -540,7 +540,7 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("head", ui.Box { h: .Fixed(64.0), gap: 24.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
         let big = v.style(words(if s.wide >= SPLIT { 44.0 } else { 34.0 }, SERIF, c.ink))
         v.text_box("title", step_title(s), .Fill, .Fixed(58.0), big)
-        if here && s.install.total == 0 && n > 0 { act(mut v, "add", "Add ${count(n, "game", "games")}", 132.0, go_style(c), .Add) }
+        if here && s.install.total == 0 && n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", 132.0, go_style(c), .Add) }
     }
     v.row("places", ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
         segments(mut v, "modes", s.dark(), c, [
@@ -549,7 +549,7 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
         ])
         v.space()
         if here && !s.install.found.is_empty() && s.install.total == 0 {
-            act(mut v, "all", if n == 0 { "Select all" } else { "Clear selection" }, 120.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .TickAll)
+            act(mut v, c, "all", if n == 0 { "Select all" } else { "Clear selection" }, 120.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .TickAll)
         }
     }
 }
