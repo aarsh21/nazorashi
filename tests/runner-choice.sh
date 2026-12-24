@@ -38,6 +38,8 @@ grep -qx tested "$log"
 grep -qx diagnostic "$log"
 run add "$root/Games/Example/Game.exe" Example "$prefix" ''
 id=$(run list | jq -er '.[0].id')
+run play "$id"
+test "$(tail -1 "$HOME/wine-run")" = "$root/Games/Example/Game.exe"
 cfg=$(run runtime-list "$id" | jq -c --arg runner "$wine" '.config | .runner = $runner')
 run runtime-save "$id" "$cfg"
 run play "$id"
@@ -64,3 +66,18 @@ ln -s "$steam" "$root/linked"
 refuse install "$root/Setup/setup.exe" "$root/linked/new"
 test ! -e "$HOME/wine-run" && test ! -e "$HOME/deps" && test ! -e "$steam/new"
 echo 'Wine-GE and Proton selection, component tools, installer diagnostics and Steam prefix protection passed.'
+rm -f "$HOME/wine-run"
+cat >"$root/tools/winetricks" <<'RUN'
+#!/bin/sh
+echo "$$" > "$HOME/preparing"
+/bin/sleep 20
+RUN
+run install "$root/Setup/setup.exe" "$prefix" '{"directx":true}' &
+setup=$!
+timeout 6 sh -c 'until test -s "$HOME/preparing"; do sleep .05; done'
+run stop installer
+code=0
+wait "$setup" || code=$?
+test "$code" = 3
+test ! -e "$HOME/wine-run"
+echo 'Stopping while Winetricks prepares the prefix skips setup.'

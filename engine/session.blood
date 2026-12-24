@@ -1,0 +1,526 @@
+namespace engine
+
+pub const STOPPED: str = "\u{1}nazorashi-stopped"
+
+const SESSION_SIGTERM: i32 = 15
+const SESSION_SIGKILL: i32 = 9
+const SESSION_STEP_NS: u64 = 100000000
+const SESSION_GRACE_STEPS: u64 = 20
+const SESSION_STOP_RETRIES: u64 = 80
+const SESSION_STOP_PAUSE_NS: u64 = 25000000
+const SESSION_KILL_PAUSE_NS: u64 = 10000000
+const SESSION_KILL_STEPS: u64 = 50
+
+pub enum RunOutcome {
+    Stopped
+    Finished { output: std.sys.Output }
+}
+
+struct ProcStat {
+    state: str
+    parent: u64
+    pgrp: u64
+    start_ticks: u64
+}
+
+@derive(std.Json)
+struct SessionRecord {
+    token: str
+    kind: str
+    target: str
+    pid: u64
+    start_ticks: u64
+    boot_id: str
+    started: u64 = 0
+}
+
+priv fn session_dir(root: str) -> str {
+    std.path.join(root, "sessions")
+}
+
+priv fn session_lock_path(root: str) -> str {
+    std.path.join(session_dir(root), "registry.lock")
+}
+
+priv fn session_record_path(root: str, token: str) -> str {
+    std.path.join(session_dir(root), "run-$token.json")
+}
+
+priv fn session_stop_path(root: str, token: str) -> str {
+    std.path.join(session_dir(root), "stop-$token")
+}
+
+priv fn session_hex(text: str) -> bool {
+    if text.is_empty() { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let digit = c >= '0' && c <= '9'
+        let lower = c >= 'a' && c <= 'f'
+        let upper = c >= 'A' && c <= 'F'
+        if !digit && !lower && !upper { return false }
+    }
+    true
+}
+
+priv fn session_boot_id() -> str needs { std.sys.Fs } {
+    match session_read_text("/proc/sys/kernel/random/boot_id") {
+        .Some(text) => text.trim().clone(),
+        .None => "unavailable-boot-id",
+    }
+}
+
+priv fn session_proc(pid: u64) -> Option<ProcStat> needs { std.sys.Fs } {
+    if pid == 0u64 { return .None }
+    let text = std.sys.Fs.read_text("/proc/$pid/stat") catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let close_at = std.u64.MAX
+    for i in 0..text.len() {
+        if text.byte(i) == ')' { close_at = i }
+    }
+    if close_at == std.u64.MAX || close_at + 1u64 >= text.len() { return .None }
+    let rest = text[close_at + 1u64..text.len()].trim()
+    let tokens: Vec<str> = []
+    for piece in rest.split(" ") {
+        if !piece.is_empty() { tokens.push(piece.clone()) }
+    }
+    if tokens.len() < 20u64 { return .None }
+    let state = tokens[0].clone()
+    let parent = std.num.parse_u64(tokens[1]) ?? 0u64
+    let pgrp = std.num.parse_u64(tokens[2]) ?? 0u64
+    let start_ticks = std.num.parse_u64(tokens[19]) ?? 0u64
+    if pgrp == 0u64 || start_ticks == 0u64 { return .None }
+    .Some(ProcStat { state, parent, pgrp, start_ticks })
+}
+
+priv fn session_new_token() -> str needs { std.sys.Fs, std.sys.Process } {
+    let raw = session_read_text("/proc/sys/kernel/random/uuid")
+    if raw is .Some(text) {
+        let token = text.trim().replace("-", "")
+        if token.len() == 32u64 && session_hex(token) { return token }
+    }
+    let pid = std.sys.Process.pid().to_u64()
+    let ticks = match session_proc(pid) {
+        .Some(info) => info.start_ticks,
+        .None => 0u64,
+    }
+    std.enc.hex_32(std.hash.blake3("nazorashi-session:${pid}:${ticks}"))
+}
+
+priv fn session_ensure_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let made: Result<bool, std.sys.IoError> = try {
+        std.sys.Fs.create_dir_mode(dir, 448u32)?
+        true
+    }
+    let created = match made {
+        .Ok(value) => value,
+        .Err(std.sys.IoError { kind: std.sys.IoKind.Exists, .. }) => false,
+        .Err(e) => fail e,
+    }
+    let _ = created
+    let st = std.sys.Fs.stat(dir)?
+    if !(st.kind is std.sys.FileKind.Dir) {
+        fail std.sys.io(std.sys.IoKind.Invalid, dir)
+    }
+}
+
+priv fn session_open_lock(root: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = session_lock_path(root)
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 384u32)?
+    let checked: Result<(), std.sys.IoError> = try {
+        let info = std.sys.Fs.stat_fd(fd)?
+        if !(info.kind is std.sys.FileKind.File) {
+            fail std.sys.io(std.sys.IoKind.Invalid, path)
+        }
+    }
+    match checked {
+        .Ok => (),
+        .Err(e) => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        },
+    }
+    let locked: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.lock(fd, .Exclusive)?
+    }
+    match locked {
+        .Ok => (),
+        .Err(e) => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        },
+    }
+    move fd
+}
+
+priv fn session_remove_file(path: str) -> bool needs { std.sys.Fs } {
+    let removed: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.remove(path)?
+    }
+    match removed {
+        .Ok => true,
+        .Err(std.sys.IoError { kind: std.sys.IoKind.NotFound, .. }) => false,
+        .Err(std.sys.IoError { .. }) => false,
+    }
+}
+
+priv fn session_read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+priv fn session_decode_record(text: str) -> Option<SessionRecord> {
+    let record = std.json.decode<SessionRecord>(text) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    .Some(record)
+}
+
+priv fn session_live(record: SessionRecord, boot_id: str) -> bool needs { std.sys.Fs } {
+    if record.token.is_empty() || record.pid == 0u64 { return false }
+    if record.kind != "game" && record.kind != "installer" { return false }
+    if record.boot_id != boot_id { return false }
+    let .Some(info) = session_proc(record.pid) else { return false }
+    if info.state == "Z" || info.state == "X" { return false }
+    info.start_ticks == record.start_ticks
+}
+
+priv fn session_records(root: str) -> Vec<SessionRecord> needs { std.sys.Fs } {
+    let dir = session_dir(root)
+    let out: Vec<SessionRecord> = []
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return out,
+    }
+    let boot_id = session_boot_id()
+    for entry in entries {
+        if !(entry.kind is std.sys.FileKind.File) { continue }
+        let name = entry.name.clone()
+        if !name.starts_with("run-") || !name.ends_with(".json") { continue }
+        let path = std.path.join(dir, name)
+        let .Some(text) = session_read_text(path) else {
+            let _ = session_remove_file(path)
+            continue
+        }
+        let .Some(record) = session_decode_record(text) else {
+            let _ = session_remove_file(path)
+            continue
+        }
+        if !session_live(record, boot_id) {
+            let _ = session_remove_file(path)
+            let _ = session_remove_file(session_stop_path(root, record.token))
+            continue
+        }
+        out.push(record)
+    }
+    out
+}
+
+priv fn session_write_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let staged = std.sys.AtomicFile.create(path, 384u32)?
+    let bytes = std.bytes.of_str(text)
+    let written: Result<(), std.sys.IoError> = try {
+        std.sys.AtomicFile.write_all(staged, bytes)?
+    }
+    match written {
+        .Err(e) => {
+            std.sys.AtomicFile.abort(move staged)
+            fail e
+        },
+        .Ok => (),
+    }
+    std.sys.AtomicFile.commit_durable(move staged, std.os.SyncMode.Stable)?
+}
+
+priv fn session_register(root: str, kind: str, target: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = session_dir(root)
+    session_ensure_dir(dir)?
+    let lock = session_open_lock(root)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let pid = std.sys.Process.pid().to_u64()
+    let .Some(own) = session_proc(pid) else {
+        fail std.sys.io(std.sys.IoKind.Invalid, "/proc/self/stat")
+    }
+    let token = session_new_token()
+    let record = SessionRecord {
+        token: token.clone()
+        kind: kind.clone()
+        target: target.clone()
+        pid: pid
+        start_ticks: own.start_ticks
+        boot_id: session_boot_id()
+        started: std.sys.Clock.now()
+    }
+    session_write_file(session_record_path(root, token), std.json.encode(record))?
+    token
+}
+
+priv fn session_unregister(root: str, token: str) needs { std.sys.Fs } {
+    let locked: Result<std.os.Fd, std.sys.IoError> = try {
+        session_open_lock(root)?
+    }
+    match locked {
+        .Ok(fd) => {
+            defer std.sys.Fs.close_quiet(move fd)
+            let _ = session_remove_file(session_record_path(root, token))
+            let _ = session_remove_file(session_stop_path(root, token))
+        },
+        .Err(std.sys.IoError { .. }) => {
+            let _ = session_remove_file(session_record_path(root, token))
+            let _ = session_remove_file(session_stop_path(root, token))
+        },
+    }
+}
+
+priv fn session_write_stop(root: str, token: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    session_write_file(session_stop_path(root, token), token)?
+}
+
+priv fn session_try_stop(root: str, kind: str, target: str) -> bool
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = session_dir(root)
+    let present: Result<bool, std.sys.IoError> = try { std.sys.Fs.exists(dir)? }
+    let exists = match present {
+        .Ok(value) => value,
+        .Err(e) => fail e,
+    }
+    if !exists { return false }
+    let lock = session_open_lock(root)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let records = session_records(root)
+    let chosen = ""
+    let earliest = std.u64.MAX
+    let local = false
+    let .Some(caller) = session_proc(std.sys.Process.pid().to_u64()) else { return false }
+    for record in records {
+        let matches = if kind == "installer" {
+            record.kind == "installer"
+        } else {
+            record.kind == "game" && record.target == target
+        }
+        if !matches { continue }
+        let .Some(owner) = session_proc(record.pid) else { continue }
+        let same_launcher = owner.parent == caller.parent && caller.parent > 1
+        if chosen.is_empty() || (same_launcher && !local) || (same_launcher == local && record.started < earliest) {
+            local = same_launcher
+            chosen = record.token.clone()
+            earliest = record.started
+        }
+    }
+    if chosen.is_empty() { return false }
+    session_write_stop(root, chosen)?
+    true
+}
+
+pub fn stop(target: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { EngineError } {
+    if target.is_empty() { fail EngineError { text: "Choose a game ID or installer to stop." } }
+    let storage = storage_paths()?
+    let kind = if target == "installer" { "installer" } else { "game" }
+    let found: Result<bool, std.sys.IoError> = try {
+        loop (attempt: u64 = 0) {
+            if session_try_stop(storage.root, kind, target)? { break true }
+            if attempt >= SESSION_STOP_RETRIES { break false }
+            std.time.sleep(std.time.nanos(SESSION_STOP_PAUSE_NS))
+            continue(attempt + 1u64)
+        }
+    }
+    match found {
+        .Err(e) => fail EngineError { text: "The stop request couldn't be written: ${e.kind.message()}" },
+        .Ok(true) => (),
+        .Ok(false) => {
+            if kind == "installer" {
+                fail EngineError { text: "No installer is running." }
+            }
+            fail EngineError { text: "That game is not running." }
+        },
+    }
+}
+
+priv fn session_group_live(pgid: u64) -> bool needs { std.sys.Fs } {
+    if pgid == 0u64 { return false }
+    let entries = std.sys.Fs.list("/proc") catch {
+        std.sys.IoError { .. } => return false,
+    }
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? 0u64
+        if pid == 0u64 { continue }
+        let .Some(info) = session_proc(pid) else { continue }
+        if info.pgrp != pgid { continue }
+        if info.state == "Z" || info.state == "X" { continue }
+        return true
+    }
+    false
+}
+
+priv fn session_signal_group(pgid: u64, signal: i32)
+    needs { std.sys.Fs, std.sys.Process } {
+    if pgid == 0u64 { return }
+    let self_pid = std.sys.Process.pid().to_u64()
+    let entries = std.sys.Fs.list("/proc") catch {
+        std.sys.IoError { .. } => return,
+    }
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? 0u64
+        if pid == 0u64 || pid == self_pid { continue }
+        let .Some(info) = session_proc(pid) else { continue }
+        if info.pgrp != pgid { continue }
+        if info.state == "Z" || info.state == "X" { continue }
+        let sent: Result<(), std.os.Errno> = try {
+            std.sys.Process.kill(pid, signal)?
+        }
+        match sent {
+            .Ok => (),
+            .Err(std.os.Errno { .. }) => (),
+        }
+    }
+}
+
+priv fn session_wait_group_gone(pgid: u64) needs { std.sys.Fs, std.sys.Clock } {
+    loop (step: u64 = 0) {
+        if !session_group_live(pgid) { break }
+        if step >= SESSION_KILL_STEPS { break }
+        std.time.sleep(std.time.nanos(SESSION_KILL_PAUSE_NS))
+        continue(step + 1u64)
+    }
+}
+
+priv fn session_stop_child(move child: std.sys.IoChild, pgid: u64) -> ()
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let running = move child
+    session_signal_group(pgid, SESSION_SIGTERM)
+    let reaped = false
+    loop (step: u64 = 0) {
+        if !reaped {
+            let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try {
+                std.sys.IoChild.wait_within(mut running, SESSION_STEP_NS)?
+            }
+            let result = match waited {
+                .Ok(value) => value,
+                .Err(e) => {
+                    std.sys.IoChild.abort(move running)
+                    fail e
+                },
+            }
+            if result is .Some(_) { reaped = true }
+        } else {
+            if !session_group_live(pgid) { break }
+            std.time.sleep(std.time.nanos(SESSION_STEP_NS))
+        }
+        if reaped && !session_group_live(pgid) { break }
+        if step + 1u64 >= SESSION_GRACE_STEPS { break }
+        continue(step + 1u64)
+    }
+    if reaped && !session_group_live(pgid) {
+        let closed: Result<std.sys.Output, std.sys.IoError> = try {
+            std.sys.IoChild.close(move running)?
+        }
+        match closed {
+            .Ok(_) => (),
+            .Err(std.sys.IoError { .. }) => (),
+        }
+        return
+    }
+    std.sys.IoChild.abort(move running)
+    session_wait_group_gone(pgid)
+}
+
+priv fn session_stop_file(root: str, token: str) -> bool needs { std.sys.Fs } {
+    let asked: Result<bool, std.sys.IoError> = try {
+        let _ = std.sys.Fs.stat(session_stop_path(root, token))?
+        true
+    }
+    match asked {
+        .Ok(value) => value,
+        .Err(std.sys.IoError { .. }) => false,
+    }
+}
+
+priv fn session_stop_requested(root: str, token: str, watcher: std.sys.SignalWatcher) -> bool
+    needs { std.sys.Fs, std.sys.Signals } {
+    if session_stop_file(root, token) { return true }
+    let pending: Result<Option<std.sys.Signal>, std.sys.IoError> = try {
+        std.sys.Signals.try_recv(watcher)?
+    }
+    match pending {
+        .Ok(signal) => signal.is_some(),
+        .Err(std.sys.IoError { .. }) => false,
+    }
+}
+
+priv fn session_run_existing(root: str, token: str, move cmd: std.sys.Command) -> RunOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let settings = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Inherit
+        stdout: cmd.stdout.clone()
+        stderr: cmd.stderr.clone()
+        own_group: true
+        reset_sigpipe: true
+        detached: false
+    }
+    provide { std.sys.Signals.Live } {
+        let watcher = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit])?
+        defer {
+            let closed: Result<(), std.sys.IoError> = try {
+                std.sys.Signals.close(move watcher)?
+            }
+            match closed {
+                .Ok => (),
+                .Err(std.sys.IoError { .. }) => (),
+            }
+        }
+        if session_stop_requested(root, token, watcher) {
+            return .Stopped
+        }
+        let child = std.sys.spawn_io(cmd, settings)?
+        let pgid = std.sys.IoChild.pid(child).to_u64()
+        loop {
+            if session_stop_requested(root, token, watcher) {
+                session_stop_child(move child, pgid)?
+                return .Stopped
+            }
+            let waited_result: Result<Option<std.sys.Exit>, std.sys.IoError> = try {
+                std.sys.IoChild.wait_within(mut child, SESSION_STEP_NS)?
+            }
+            let waited = match waited_result {
+                .Ok(value) => value,
+                .Err(e) => {
+                    std.sys.IoChild.abort(move child)
+                    fail e
+                },
+            }
+            if waited is .Some(_) {
+                let output = std.sys.IoChild.close(move child)?
+                return .Finished { output }
+            }
+        }
+    }
+}
+
+pub fn run_game(root: str, id: str, move cmd: std.sys.Command) -> RunOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let token = session_register(root, "game", id)?
+    defer session_unregister(root, token)
+    session_run_existing(root, token, move cmd)?
+}
+
+pub fn begin_installer(root: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    session_register(root, "installer", "installer")?
+}
+
+pub fn installer_stop_requested(root: str, token: str) -> bool needs { std.sys.Fs } {
+    session_stop_file(root, token)
+}
+
+pub fn finish_installer(root: str, token: str) needs { std.sys.Fs } {
+    session_unregister(root, token)
+}
+
+pub fn run_installer_session(root: str, token: str, move cmd: std.sys.Command) -> RunOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    session_run_existing(root, token, move cmd)?
+}

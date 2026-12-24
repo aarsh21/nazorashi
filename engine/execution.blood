@@ -94,8 +94,8 @@ priv fn setup_settings(options: str) -> SetupOptions fails { EngineError } {
     config
 }
 
-priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, config: SetupOptions)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, config: SetupOptions, root: str, token: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let wine_env = if config.directx || config.vcredist { winetricks_environment(cmd, prefix)? } else { [] }
     for word in setup_words(config.arguments)? { std.sys.arg(mut cmd, word) }
     if config.memory {
@@ -120,10 +120,15 @@ priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, config: SetupOpti
         std.sys.arg(mut deps, "-q")
         if config.directx { std.sys.arg(mut deps, "d3dx9") }
         if config.vcredist { std.sys.arg(mut deps, "vcrun2022") }
-        let out = std.sys.Process.run_status(deps) catch {
+        let outcome = run_installer_session(root, token, move deps) catch {
             std.sys.IoError { .. } => fail EngineError { text: "Winetricks could not start." }
         }
-        if !(out.status is .Code(0)) { fail EngineError { text: "Winetricks failed. Setup has not started." } }
+        match outcome {
+            .Stopped => fail EngineError { text: STOPPED },
+            .Finished { output } => if !(output.status is .Code(0)) {
+                fail EngineError { text: "Winetricks failed. Setup has not started." }
+            },
+        }
     }
 }
 

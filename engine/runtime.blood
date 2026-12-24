@@ -834,10 +834,12 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
     if prefix.is_empty() { fail EngineError { text: "The game has no Wine prefix." } }
     protect_steam_prefix(prefix)?
     if config.runner.is_empty() {
-        let .Some(program) = find_wine() else {
-            fail EngineError { text: "Wine is not installed. Install Wine and try again." }
-        }
-        return direct_wine_command(program, prefix, target, dir)?
+        if find_wine() is .Some(program) { return direct_wine_command(program, prefix, target, dir)? }
+        let choices = setup_runners()
+        if choices.is_empty() { fail EngineError { text: "Wine is not installed. Install Wine or choose a compatible runner." } }
+        let first = choices[0]
+        if first.kind == "proton" { return umu_command(first.path, target, prefix, dir)? }
+        return direct_wine_command(first.path, prefix, target, dir)?
     }
     let runners = discover_runners()
     if std.path.is_abs(config.runner) {
