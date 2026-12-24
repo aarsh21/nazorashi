@@ -10,6 +10,8 @@ pub enum InstallMsg {
     TickHere
     TickAll
     Move { by: i64 }
+    Row { by: i64 }
+    RowHere
     Look
     Add
     Setup { path: str }
@@ -63,6 +65,7 @@ pub struct InstallState {
     pub flipped: Set<str> = Set.new()
     pub at: u64 = 0
     pub by_key: bool = false
+    pub row: u64 = 0
     pub queue: Vec<Find> = []
     pub total: u64 = 0
     pub done: u64 = 0
@@ -89,6 +92,8 @@ priv fn sure(f: Find) -> bool {
 }
 
 priv fn ticked(s: S, f: Find) -> bool { sure(f) != s.install.flipped.contains(f.path) }
+
+priv fn files(s: S) -> Vec<str> { if s.install.programs.is_empty() { s.install.setups.clone() } else { s.install.programs.clone() } }
 
 priv fn chosen(s: S) -> u64 {
     let n: u64 = 0
@@ -196,6 +201,18 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
             let to = s.install.at.to_i64() + by
             if s.install.by_key && to >= 0 && to < s.install.found.len().to_i64() { s.install.at = to.to_u64() }
         },
+        .Row { by } => {
+            by_key = true
+            let to = s.install.row.to_i64() + by
+            if s.install.by_key && to >= 0 && to < files(s).len().to_i64() { s.install.row = to.to_u64() }
+        },
+        .RowHere => {
+            let rows = files(s)
+            if s.install.by_key && s.install.row < rows.len() {
+                let path = rows[s.install.row].clone()
+                if s.install.programs.is_empty() { start_setup(mut s, path) } else { add_program(mut s, path) }
+            } else if s.install.programs.is_empty() { start_setup(mut s, s.install.path.clone()) }
+        },
         .Look => look(mut s),
         .Add => {
             let queue: Vec<Find> = []
@@ -217,11 +234,13 @@ priv fn take_finds(mut s: S, all: Vec<Find>) {
     let seen: Set<str> = Set.new()
     for g in s.games { let _ = seen.insert(g.path.clone()) }
     let sured: Vec<Find> = []
+    let bare: Vec<Find> = []
     let guesses: Vec<Find> = []
     for f in all {
         if f.path.is_empty() || !seen.insert(f.path.clone()) { continue }
-        if sure(f) { sured.push(f.clone()) } else { guesses.push(f.clone()) }
+        if !sure(f) { guesses.push(f.clone()) } else if f.cover.is_empty() { bare.push(f.clone()) } else { sured.push(f.clone()) }
     }
+    for f in bare { sured.push(f.clone()) }
     for f in guesses { sured.push(f.clone()) }
     for f in sured { s.want("find-${f.path}", f.cover, 300, 450) }
     s.install.found = move sured
@@ -284,6 +303,7 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
                 s.say("The setup finished without installing a game", true)
             } else {
                 s.install.programs = r.programs.clone()
+                s.install.row = 0
                 s.install.place = .Setup
                 s.tab = .Install
             }
@@ -367,7 +387,10 @@ priv fn computer(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn file_row(s: S, path: str, title: str, act: str, mut v: ui.View<Msg>, c: Ink, move msg: Msg) {
-    v.row(path, ui.Box { h: .Fixed(64.0), gap: 16.0, align: .Center }) { mut v =>
+    let rows = files(s)
+    let here = s.install.by_key && s.install.row < rows.len() && rows[s.install.row] == path
+    let look = v.style(ui.Style { bg: .Some(if here { c.hover } else { ui.Color.clear() }), radius: 10.0 })
+    v.row(path, ui.Box { h: .Fixed(64.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(if here { 12.0 } else { 0.0 }, 0.0), style: look }) { mut v =>
         v.col("words", ui.Box { gap: 3.0 }) { mut v =>
             label(mut v, "name", title, words(15.5, SEMIBOLD, c.ink))
             label(mut v, "path", short(s, path), words(13.0, REGULAR, c.soft))
@@ -391,7 +414,7 @@ priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
                 press(mut v, "forget", "Cancel", 96.0, 38.0, quiet_style(c), .Install { msg: .Forget })
             } else {
                 v.row("pick", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    let field = v.style(ui.Style { bg: .Some(c.sheet), color: .Some(c.ink), border: .Some(c.rule), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 12.0), font: ui.Font.sized(15.0, REGULAR) })
+                    let field = v.style(ui.Style { bg: .Some(c.sheet), color: .Some(if s.install.path.is_empty() { c.soft } else { c.ink }), border: .Some(c.rule), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 12.0), font: ui.Font.sized(15.0, REGULAR) })
                     v.field("path", "Path to a Windows setup file", s.install.path, ui.FieldSpec { h: .Fixed(44.0), style: field }) { move text => .Install { msg: .Path { text: move text } } }
                     if !s.install.path.trim().is_empty() { press(mut v, "go", "Install", 120.0, 44.0, go_style(c), .Install { msg: .Setup { path: s.install.path.clone() } }) }
                 }
@@ -435,7 +458,13 @@ pub fn install_keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'g' }, ctrl, .Install { msg: .From { place: .Computer } })
     v.key(.Char { ch: 'o' }, ctrl, .Install { msg: .From { place: .Setup } })
     if s.install.place == .Setup {
-        if s.install.running.is_empty() && s.install.programs.is_empty() && !s.install.path.is_empty() { v.key(.Enter, ui.Mods {}, .Install { msg: .Setup { path: s.install.path.clone() } }) }
+        if !s.install.running.is_empty() {
+            v.key(.Char { ch: '.' }, ctrl, .Install { msg: .Halt })
+            return
+        }
+        v.key(.Up, ui.Mods {}, .Install { msg: .Row { by: 0 - 1 } })
+        v.key(.Down, ui.Mods {}, .Install { msg: .Row { by: 1 } })
+        v.key(.Enter, ui.Mods {}, .Install { msg: .RowHere })
         return
     }
     v.key(.Left, ui.Mods {}, .Install { msg: .Move { by: 0 - 1 } })
