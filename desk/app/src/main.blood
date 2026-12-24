@@ -22,7 +22,7 @@ priv fn load_fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHo
 }
 
 priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
-    let c = ink_of(s.dark())
+    let c = Ink { held: if s.calm { ui.NO_KEY } else { s.held }, focused: s.focused, still: s.by_key || !s.focused.is_none(), ..ink_of(s.dark()) }
     let root = v.style(ui.Style { bg: .Some(c.canvas) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
         frame(s, mut v, c)
@@ -93,6 +93,7 @@ priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, "Nazorashi", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }) }
         theme: if s.dark() { .Dark } else { .Light }
+        motion: if s.calm { .Reduced } else { .Full }
         capacity: 4096
     })
     sh.fd(bell, .Pump)
@@ -105,12 +106,14 @@ priv fn slow(req: Req) -> bool {
     false
 }
 
-priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let s = S {}
+    s.zone = (try std.sys.Clock.zone_offset(std.sys.Clock.wall())).ok() ?? 0
     s.install.home = std.sys.Env.var("HOME") ?? ""
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
     if s.settings.theme == "system" { s.system_dark = system_is_dark() }
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
+    s.ask(.Calm)
     s.tool(.List, ["engine", "list"])
     s.tool(.Doctor, ["engine", "doctor"])
     look_for_unfinished(mut s)
@@ -124,15 +127,19 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
         .Picture { key, w, h, pixels } => {
             if w == 0 {
                 if key.starts_with("shot-") { let _ = s.asked.remove(key) }
+                if key.starts_with("hero-") { s.pictures.insert(key.clone(), ui.ImageId.none()) }
+                s.want_hero()
                 return
             }
             let id = ui.ImageId.none()
             let _ = r.with_window(.Main, { mut sh => id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()) })
             if !id.is_none() { s.pictures.insert(key.clone(), id) }
+            if key.starts_with("hero-") { s.want_hero() }
         },
         .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
         .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
         .Ratings { online, all } => s.take_ratings(online, move all),
+        .Calm { on } => s.calm = on,
         .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
     }
 }
@@ -157,6 +164,16 @@ priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, id: ui.Id) -> f32 {
     place
 }
 
+priv fn touched(mut r: ui.app.Runner<Win, Msg>) -> (ui.Id, ui.Id) {
+    let .Some(at) = r.find_slot(.Main) else { return (ui.NO_KEY, ui.NO_KEY) }
+    let out = (ui.NO_KEY, ui.NO_KEY)
+    if r.take_slot(at) is .Some(w) {
+        out = (w.session.scene.pressed(), if w.session.scene.focus_visible() { w.session.scene.focused() } else { ui.NO_KEY })
+        r.restore_slot(at, move w)
+    }
+    out
+}
+
 const FAR: f32 = 1000000.0
 
 priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
@@ -169,7 +186,7 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
 }
 
 priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.EpollSys } {
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
     let s = open_state()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
@@ -208,6 +225,13 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
         if s.scroll_to is .Some(to) {
             s.scroll_to = .None
             scroll(mut r, screen_id(s), to)
+            fresh = true
+        }
+        s.day = local_day((std.sys.Clock.wall().ns / 1000000000).to_u64(), s.zone)
+        let (held, focused) = touched(mut r)
+        if held != s.held || focused != s.focused {
+            s.held = held
+            s.focused = focused
             fresh = true
         }
         s.place = scroll_place(mut r, screen_id(s))

@@ -46,7 +46,7 @@ pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32,
             let sun = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.from_rgb(0xE5452F, 0.88)) })
             v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: h * 0.16, right: w * 0.18, bottom: 0.0 } }) { mut v => v.rect("sun", ui.Box { w: .Fixed(w * 0.26), h: .Fixed(w * 0.26), style: sun }) }
             v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
-                label(mut v, "on", title, words(19.0, SERIF, ui.Color.from_rgb(0xFFFFFF, 0.94)))
+                label(mut v, "on", brief(title, 96), words(if title.len() > 56 { 14.0 } else if title.len() > 24 { 16.0 } else { 19.0 }, SERIF, ui.Color.from_rgb(0xFFFFFF, 0.94)))
             }
         } else {
             let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(ui.motion.SETTLE.enter) })
@@ -55,40 +55,77 @@ pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32,
     }
 }
 
+pub fn title_size(title: str, wide: f32, most: f32) -> f32 {
+    let fit = (wide - GUTTER * 2.0) / (title.len().to_f32() * 0.5 + 1.0)
+    std.num.max(std.num.min(fit, most), std.num.min(44.0, most))
+}
+
+pub fn brief(text: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for ch in text.chars() {
+        if n == most { return "${out.trim()}…" }
+        out.push(std.text.from_scalar(ch))
+        n += 1
+    }
+    out
+}
+
+test "a long title is cut at a whole letter" {
+    assert brief("Ōkami", 5) == "Ōkami" && brief("Ōkami", 2) == "Ōk…" && brief("Dead Cells", 5) == "Dead…"
+}
+
+priv fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high: f32, ink: ui.Color) {
+    p.tri_solid(ui.canvas.Pt.new(left, h), ui.canvas.Pt.new(top, high), ui.canvas.Pt.new(right, h), ink, 0)
+}
+
+priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32) {
+    v.col("dawn", ui.Box { h: .Fill, pad: ui.Insets { left: wide * 0.70, top: tall * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let sun = v.style(ui.Style { corners: .Circle, bg: .Some(c.trace) })
+        v.rect("sun", ui.Box { w: .Fixed(tall * 0.36), h: .Fixed(tall * 0.36), style: sun })
+    }
+    let far = sky_of(g.title)
+    let near = ground_of(g.title)
+    v.canvas_static("hills", ui.Size { w: wide, h: tall }) { mut p =>
+        peak(mut p, tall, wide * 0.50, wide * 0.71, wide * 0.95, tall * 0.42, far)
+        peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, near)
+    }
+}
+
 pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     let wide = s.wide
-    let image = s.picture("hero-${g.id}")
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("hero-art", ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
-        let move_in: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.REFLOW.enter) }
-        if image.is_none() {
+        let move_in: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }
+        if s.scenes.len() < 2 {
             let sky = v.style(ui.Style { opacity: 0.55, ..wash(sky_of(g.title), ground_of(g.title), true) })
             v.rect("sky", ui.Box { h: .Fill, style: sky })
-        } else {
-            let aspect: f32 = 516.0 / 1600.0
-            let h = if wide * aspect > tall { wide * aspect } else { tall }
-            let w = h / aspect
-            let fade = v.style(ui.Style { fade_enter: true, fade_exit: true, transition: move_in })
-            v.image_styled("hero-${g.id}", ui.Size { w, h }, image, fade)
+            if g.hero.is_empty() { landscape(mut v, c, g, wide, tall) }
         }
-        veil(mut v, "side", wide * if s.dark() { 0.72 } else { 0.55 }, 0.92, false, s.dark(), c, false)
-        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.55, 1.0, true, s.dark(), c, true) }
+        let aspect: f32 = 516.0 / 1600.0
+        let h = if wide * aspect > tall { wide * aspect } else { tall }
+        let w = h / aspect
+        let fade = v.style(ui.Style { fade_enter: true, transition: move_in })
+        for one in s.scenes { v.image_styled("hero-${one.turn}", ui.Size { w, h }, one.image, fade) }
+        veil(mut v, "side", wide * 0.70, 0.94, false, c, false)
+        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.74, 1.0, true, c, true) }
     }
 }
 
 pub fn play_button(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
-    if s.is_running(g.id) {
-        press(mut v, "play", "Stop", 128.0, 44.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.soft), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..go_style(c) }, .Stop)
-    } else {
-        press(mut v, "play", "Play", 128.0, 44.0, go_style(c), .Play)
-    }
+    if s.is_running(g.id) { button_in(mut v, c, "play", "Stop", .Fixed(128.0), 44.0, main_style(c), .Stop) }
+    else { button_in(mut v, c, "play", "Play", .Fixed(128.0), 44.0, go_style(c), .Play) }
+}
+
+pub fn star_button(g: Game, mut v: ui.View<Msg>, c: Ink) {
+    button_in(mut v, c, "fav", if g.favorite { "★" } else { "☆" }, .Fixed(36.0), 36.0, ui.Style { font: ui.Font.aligned(17.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..line_style(c) }, .Favorite)
 }
 
 pub fn meta_of(s: S, g: Game) -> str {
     let parts: Vec<str> = []
     if s.is_running(g.id) { parts.push("Playing now") }
-    parts.push(played(g.play_seconds))
-    if !g.source.is_empty() { parts.push(g.source.clone()) }
+    parts.push(if g.play_seconds == 0 && g.last_played > 0 { played(1) } else { played(g.play_seconds) })
+    if !g.source.is_empty() && g.source != "Folder" { parts.push(g.source.clone()) }
     std.text.join(parts, "  ·  ")
 }
 
@@ -101,14 +138,14 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
         hero(s, g, mut v, c, tall)
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
-            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..words(if s.wide < 900.0 { 46.0 } else { 60.0 }, SERIF, c.ink) })
+            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..words(title_size(g.title, s.wide, if s.wide < 900.0 { 46.0 } else { 60.0 }), SERIF, c.ink) })
             v.text_box("title-${g.id}", g.title, .Fill, .Hug, settle)
             label(mut v, "meta", "${meta_of(s, g)}${rating_note(s.standing(g))}", words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(6.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                press(mut v, "details", "Details", 84.0, 36.0, float_style(c), .Open { id: g.id.clone() })
-                press(mut v, "fav", if g.favorite { "★" } else { "☆" }, 36.0, 36.0, ui.Style { font: ui.Font.aligned(17.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
+                button(mut v, c, "details", "Details", 36.0, line_style(c), .Open { id: g.id.clone() })
+                star_button(g, mut v, c)
             }
         }
     }
@@ -128,7 +165,7 @@ priv fn card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
     let h = w * 1.5
     let ring = v.style(ui.Style {
         radius: 13.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }),
-        pad: ui.Insets.all(5.0), transition: if s.by_key { .Snap } else { .Curve(ui.motion.SWIFT.enter) },
+        pad: ui.Insets.all(5.0), transition: if c.still { .Snap } else { .Curve(ui.motion.LEAD.enter) },
     })
     v.col(g.id, ui.Box { w: .Fixed(w + 10.0), gap: 8.0, style: ring }) { mut v =>
         v.on_click(if on { Msg.Open { id: g.id.clone() } } else { Msg.Pick { id: g.id.clone() } })
@@ -149,7 +186,8 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
         let (first, end) = seen(s.place - LEAD - SHELF_HEAD, s.tall, tall + ROW_GAP, rows, 2)
         if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (tall + ROW_GAP) - ROW_GAP)) }
         for r in first..end {
-            v.row_ix(r, ui.Box { h: .Fixed(tall), gap: GAP - 10.0 }) { mut v =>
+            let still = v.style(ui.Style { snap_children: true })
+            v.row_ix(r, ui.Box { h: .Fixed(tall), gap: GAP - 10.0, style: still }) { mut v =>
                 for k in 0..s.columns {
                     let at = r * s.columns + k
                     if at < s.order.len() { card(s, s.games[s.order[at]], mut v, c, w) }
@@ -162,23 +200,18 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("head", ui.Box { h: .Fixed(SHELF_HEAD), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
-        let on = ui.Style { bg: .Some(c.press), ..quiet_style(c) }
-        let off = ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }
-        press(mut v, "all", "All games", 88.0, 32.0, if s.only_favorites { off } else { on }, .Favorites { only: false })
-        press(mut v, "favorites", "Favorites", 84.0, 32.0, if s.only_favorites { on } else { off }, .Favorites { only: true })
+        button(mut v, c, "all", "All games", 32.0, pick_style(c, !s.only_favorites), .Favorites { only: false })
+        button(mut v, c, "favorites", "Favorites", 32.0, pick_style(c, s.only_favorites), .Favorites { only: true })
+        if s.order.len() < s.games.len() && s.wide >= 900.0 { label(mut v, "count", count(s.order.len(), "game", "games"), words(12.0, MONO, c.soft)) }
         v.space()
         let rated = s.settings.proton_ratings
-        for (name, text, w) in [("recent", "Recent", 68.0f32), ("title", "Title", 52.0), ("played", "Most played", 96.0), ("rating", "Rating", 64.0)] {
+        for (name, text) in [("recent", "Recent"), ("title", "Title"), ("played", "Most played"), ("rating", "Rating")] {
             if name == "rating" && !rated { continue }
             let chosen = s.settings.sort == name || (name == "recent" && s.settings.sort == "rating" && !rated)
-            press(mut v, "by-$name", text, w, 32.0, ui.Style { color: .Some(if chosen { c.ink } else { c.soft }), hover_color: .Some(c.ink), ..quiet_style(c) }, .Sort { name: name.clone() })
+            button(mut v, c, "by-$name", text, 32.0, if chosen { quiet_style(c) } else { soft_style(c) }, .Sort { name: name.clone() })
         }
-        let field = v.style(ui.Style { bg: .Some(c.hover), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0), font: ui.Font.sized(13.0, REGULAR) })
+        let field = v.style(field_style(c, s.query.is_empty(), REGULAR))
         v.field("filter", "Filter", s.query, ui.FieldSpec { w: .Fixed(if s.wide < 900.0 { 130.0 } else { 180.0 }), h: .Fixed(32.0), style: field }) { move text => .Search { text: move text } }
-        if s.order.len() < s.games.len() && s.wide >= 900.0 {
-            let many = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
-            v.text_box("count", "${s.order.len()}", .Fixed(36.0), .Fixed(16.0), many)
-        }
     }
 }
 
@@ -187,7 +220,7 @@ priv fn empty(mut v: ui.View<Msg>, c: Ink, title: str, text: str, act: str, move
         label(mut v, "title", title, words(44.0, SERIF, c.ink))
         if !text.is_empty() { label(mut v, "text", text, words(14.0, REGULAR, c.soft)) }
         v.spacer("air", .Fixed(1.0), .Fixed(8.0))
-        press(mut v, "act", act, 140.0, 44.0, go_style(c), move msg)
+        button(mut v, c, "act", act, 36.0, main_style(c), move msg)
     }
 }
 

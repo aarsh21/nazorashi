@@ -155,7 +155,7 @@ priv fn folder_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("to", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
         let left = v.style(words(13.5, REGULAR, c.soft))
         v.text_box("name", "Install to", .Fixed(NAMES_WIDE), .Hug, left)
-        let field = v.style(path_style(c, r.folder.is_empty()))
+        let field = v.style(field_style(c, r.folder.is_empty(), MONO))
         v.field("folder", short(s, r.facts.folder), r.folder, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Folder { text: move text } } }
     }
 }
@@ -182,10 +182,10 @@ pub fn setup_review(s: S, mut v: ui.View<Msg>, c: Ink) {
         setup_note(mut v, "terms", "Install accepts the license terms in this setup file.", REGULAR, c.soft)
     }
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
-        if wall.is_empty() { act(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { 92.0 } else { 124.0 }, if doubt.is_empty() { go_style(c) } else { line_style(c) }, .Run) }
-        else if !f.occupied && f.trouble.is_empty() { act(mut v, c, "check", "Check again", 108.0, line_style(c), .Again) }
-        if silent { act(mut v, c, "own", "Use its own window", 156.0, line_style(c), .Own) }
-        act(mut v, c, "forget", "Cancel", 84.0, line_style(c), .Forget)
+        if wall.is_empty() { act(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { main_style(c) } else { line_style(c) }, .Run) }
+        else if !f.occupied && f.trouble.is_empty() { act(mut v, c, "check", "Check again", line_style(c), .Again) }
+        if silent { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
+        act(mut v, c, "forget", "Cancel", soft_style(c), .Forget)
     }
 }
 
@@ -194,18 +194,11 @@ pub fn setup_going(s: S, mut v: ui.View<Msg>, c: Ink) {
     let p = r.progress
     setup_note(mut v, "stage", if s.install.stopping { "Waiting for the installer to close" } else { stage(r) }, REGULAR, c.soft)
     if p.total > 0 && p.step == "setup" {
-        let wide = std.num.min(s.wide - GUTTER * 2.0, 560.0)
-        v.row("bar", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
-            let ground = v.style(ui.Style { bg: .Some(c.press), corners: .Capsule, clip_children: true })
-            v.row("track", ui.Box { w: .Fixed(wide), h: .Fixed(4.0), style: ground }) { mut v =>
-                let fill = v.style(ui.Style { bg: .Some(c.trace), corners: .Capsule })
-                v.rect("fill", ui.Box { w: .Fixed(wide * done_part(p).to_f32() / 100.0), h: .Fixed(4.0), style: fill })
-            }
-        }
+        v.row("bar", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => meter(mut v, c, std.num.min(add_width(s), FORM_W), done_part(p).to_f32() / 100.0) }
     }
-    if !p.step.is_empty() { setup_note(mut v, "figures", figures(p), MONO, c.ink) }
+    if !p.step.is_empty() { setup_note(mut v, "figures", figures(p), MONO, c.soft) }
     if s.install.stopping { return }
-    v.row("stop", ui.Box { pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v => act(mut v, c, "halt", "Stop", 84.0, line_style(c), .Halt) }
+    v.row("stop", ui.Box { pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v => act(mut v, c, "halt", "Stop", line_style(c), .Halt) }
 }
 
 pub fn setup_ending(s: S, mut v: ui.View<Msg>, c: Ink) {
@@ -215,11 +208,11 @@ pub fn setup_ending(s: S, mut v: ui.View<Msg>, c: Ink) {
     else if !r.end.folder.is_empty() || r.stopped { setup_note(mut v, "left", "It left no new files behind.", REGULAR, c.soft) }
     setup_note(mut v, "path", short(s, r.path), MONO, c.soft)
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
-        act(mut v, c, "again", "Try again", 96.0, go_style(c), .Again)
-        if !r.end.log.is_empty() && !r.stopped { act(mut v, c, "log", "Open log", 88.0, line_style(c), .Show { path: r.end.log.clone() }) }
-        if r.end.left > 0 { act(mut v, c, "folder", "Open folder", 104.0, line_style(c), .Show { path: r.end.folder.clone() }) }
-        if r.facts.kind == "linux" && !r.window && !r.stopped { act(mut v, c, "own", "Use its own window", 156.0, line_style(c), .Own) }
-        act(mut v, c, "forget", "Choose another", 128.0, line_style(c), .Forget)
+        act(mut v, c, "again", "Try again", main_style(c), .Again)
+        if !r.end.log.is_empty() && !r.stopped { act(mut v, c, "log", "Open log", line_style(c), .Show { path: r.end.log.clone() }) }
+        if r.end.left > 0 { act(mut v, c, "folder", "Open folder", line_style(c), .Show { path: r.end.folder.clone() }) }
+        if r.facts.kind == "linux" && !r.window && !r.stopped { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
+        act(mut v, c, "forget", "Choose another", soft_style(c), .Forget)
     }
 }
 

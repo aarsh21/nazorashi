@@ -16,15 +16,19 @@ pub fn cache_dir() -> str needs { std.sys.Env } {
 
 pub fn read_note(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
 
-pub fn system_is_dark() -> bool needs { std.sys.Process } {
+priv fn desktop_says(key: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("gsettings")
-    for a in ["get", "org.gnome.desktop.interface", "color-scheme"] { std.sys.arg(mut cmd, a) }
+    for a in ["get", "org.gnome.desktop.interface", key.clone()] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Null
     std.sys.timeout(mut cmd, 200000000)
     let out = (try std.sys.Process.run_status(cmd)).ok()
-    let .Some(said) = move out else { return true }
-    !said.stdout.contains("default") && !said.stdout.contains("light")
+    if move out is .Some(said) { said.stdout.trim().clone() } else { "" }
+}
+
+pub fn system_is_dark() -> bool needs { std.sys.Process } {
+    let said = desktop_says("color-scheme")
+    !said.contains("default") && !said.contains("light")
 }
 
 priv fn cut(source: image.Image, w: u32, h: u32) -> image.Image {
@@ -168,6 +172,7 @@ priv fn perform(dir: str, home: str, cache: str, move req: Req) -> Rep needs { s
         .Details { appid, online } => details(cache, appid, online),
         .Shot { name, large, online } => shot(home, cache, name, large, online),
         .Ratings { appids, online } => ratings(cache, appids, online),
+        .Calm => Rep.Calm { on: desktop_says("enable-animations") == "false" },
         .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
         .Save { settings } => Rep.Saved { ok: (try std.sys.Fs.write_atomic("$home/settings.json", std.bytes.of_str(std.json.encode(settings)))).is_ok() },
     }

@@ -53,6 +53,7 @@ pub enum Req {
     Details { appid: str, online: bool }
     Shot { name: str, large: bool, online: bool }
     Ratings { appids: Vec<str>, online: bool }
+    Calm
 }
 
 pub enum Rep {
@@ -61,7 +62,10 @@ pub enum Rep {
     Saved { ok: bool }
     Art { id: str, cover: str, hero: str, appid: str }
     Ratings { online: bool, all: Vec<RatingNote> }
+    Calm { on: bool }
 }
+
+pub struct Backdrop { id: str, turn: u64, image: ui.ImageId }
 
 pub struct S {
     pub tab: Tab = .Library
@@ -81,6 +85,8 @@ pub struct S {
     pub pictures: Map<str, ui.ImageId> = Map.new()
     pub asked: Set<str> = Set.new()
     pub hunted: Set<str> = Set.new()
+    pub scenes: Vec<Backdrop> = []
+    pub scene_turn: u64 = 0
     pub running: Vec<str> = []
     pub stuck: Map<str, str> = Map.new()
     pub copy: str = ""
@@ -89,6 +95,11 @@ pub struct S {
     pub toast_turn: u64 = 0
     pub toast_new: bool = false
     pub by_key: bool = false
+    pub calm: bool = false
+    pub held: ui.Id = ui.NO_KEY
+    pub focused: ui.Id = ui.NO_KEY
+    pub zone: i64 = 0
+    pub day: i64 = 0
     pub columns: u64 = 6
     pub wide: f32 = 1022.0
     pub tall: f32 = 842.0
@@ -145,6 +156,25 @@ pub fn S.sort(mut s: S) {
 pub fn S.want_hero(mut s: S) {
     let .Some(g) = s.game() else { return }
     s.want("hero-${g.id}", g.hero, 1600, 516)
+    s.show_scene(g)
+}
+
+const SCENES: u64 = 3
+
+priv fn S.show_scene(mut s: S, g: Game) {
+    if g.hero.is_empty() {
+        s.scenes = []
+        return
+    }
+    let .Some(image) = s.pictures.lookup("hero-${g.id}") else { return }
+    if image.is_none() {
+        s.scenes = []
+        return
+    }
+    if !s.scenes.is_empty() && s.scenes[s.scenes.len() - 1].id == g.id { return }
+    s.scene_turn += 1
+    s.scenes.push(Backdrop { id: g.id.clone(), turn: s.scene_turn, image })
+    if s.scenes.len() > SCENES { let _ = try s.scenes.remove(0) }
 }
 
 pub fn S.take_games(mut s: S, move games: Vec<Game>) {
