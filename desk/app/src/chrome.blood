@@ -32,7 +32,7 @@ priv fn mark(mut v: ui.View<Msg>, dark: bool) {
 
 priv fn tab(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, to: Tab, c: Ink) {
     let base = quiet_style(c)
-    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..base } }
+    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(ui.Color.with_alpha(c.ink, 0.74)), hover_color: .Some(c.ink), ..base } }
     press(mut v, key, text, w, 34.0, style, .Go { tab: to })
 }
 
@@ -71,7 +71,7 @@ const STEPS: u64 = 12
 
 priv fn shaped(t: f32, dark: bool) -> f32 {
     let far = 1.0 - t
-    if dark { 1.0 - (1.0 - far * far) * (1.0 - far * far) } else { far * far * far }
+    if dark { 1.0 - t * t } else { far * far * far }
 }
 
 pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, dark: bool, c: Ink, flip: bool) {

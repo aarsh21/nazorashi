@@ -101,6 +101,7 @@ priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: 
         }
         if r.window(.Main) is .Some(info) {
             let columns = columns_for(info.w, cover_width(s.settings.cover_size))
+            s.tall = info.h
             if info.w != s.wide || columns != s.columns {
                 s.wide = info.w
                 s.columns = columns

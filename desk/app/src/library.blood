@@ -1,18 +1,36 @@
 namespace desk
 
 const GAP: f32 = 22.0
+pub const LEAD: f32 = 430.0
+pub const SHELF_HEAD: f32 = 52.0
+pub const ROW_GAP: f32 = 14.0
+
+pub fn row_height(cover: f32) -> f32 { cover * 1.5 + 38.0 }
 
 pub fn cover_width(name: str) -> f32 { if name == "small" { 124.0 } else if name == "large" { 196.0 } else { 156.0 } }
 
 pub fn columns_for(wide: f32, card: f32) -> u64 {
-    let n = ((wide - GUTTER * 2.0 + GAP) / (card + GAP)).to_u64()
+    let n = ((wide - GUTTER * 2.0 + GAP) / (card + GAP) + 0.5).to_u64()
     if n == 0 { 1 } else { n }
+}
+
+pub fn fitted_width(wide: f32, columns: u64) -> f32 { std.f32.floor((wide - GUTTER * 2.0 + GAP) / columns.to_f32() - GAP) }
+
+test "covers fill the row whatever the window's width" {
+    for wide in [760.0, 1280.0, 1920.0, 3840.0] {
+        let n = columns_for(wide, 156.0)
+        let used = (fitted_width(wide, n) + GAP) * n.to_f32() - GAP
+        assert used <= wide - GUTTER * 2.0 && used > wide - GUTTER * 2.0 - n.to_f32()
+    }
+    assert columns_for(100.0, 156.0) == 1
 }
 
 pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32, h: f32, radius: f32) {
     let frame = v.style(ui.Style { radius, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(title), to: ground_of(title), vertical: true }) })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
         if image.is_none() {
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.from_rgb(0xE5452F, 0.88)) })
+            v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: h * 0.16, right: w * 0.18, bottom: 0.0 } }) { mut v => v.rect("sun", ui.Box { w: .Fixed(w * 0.26), h: .Fixed(w * 0.26), style: sun }) }
             v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
                 label(mut v, "on", title, words(15.0, SEMIBOLD, ui.Color.from_rgb(0xFFFFFF, 0.94)))
             }
@@ -70,8 +88,8 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
             v.spacer("air", .Fill, .Fixed(6.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                press(mut v, "details", "Details", 104.0, 48.0, line_style(c), .Open { id: g.id.clone() })
-                press(mut v, "fav", if g.favorite { "★" } else { "☆" }, 48.0, 48.0, ui.Style { font: ui.Font.aligned(20.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..line_style(c) }, .Favorite)
+                press(mut v, "details", "Details", 104.0, 48.0, float_style(c), .Open { id: g.id.clone() })
+                press(mut v, "fav", if g.favorite { "★" } else { "☆" }, 48.0, 48.0, ui.Style { font: ui.Font.aligned(20.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
             }
         }
     }
@@ -93,9 +111,9 @@ priv fn card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
 }
 
 priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let w = cover_width(s.settings.cover_size)
+    let w = fitted_width(s.wide, s.columns)
     let rows = (s.order.len() + s.columns - 1) / s.columns
-    v.col("grid", ui.Box { gap: 14.0, pad: ui.Insets { left: GUTTER - 7.0, top: 4.0, right: GUTTER - 7.0, bottom: 40.0 } }) { mut v =>
+    v.col("grid", ui.Box { gap: ROW_GAP, pad: ui.Insets { left: GUTTER - 5.0, top: 4.0, right: GUTTER - 5.0, bottom: 40.0 } }) { mut v =>
         for r in 0..rows {
             v.row_ix(r, ui.Box { gap: GAP - 10.0 }) { mut v =>
                 for k in 0..s.columns {
@@ -108,7 +126,7 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
-    v.row("head", ui.Box { h: .Fixed(52.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+    v.row("head", ui.Box { h: .Fixed(SHELF_HEAD), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
         let on = ui.Style { bg: .Some(c.press), ..quiet_style(c) }
         let off = ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }
         press(mut v, "all", "All games", 98.0, 32.0, if s.only_favorites { off } else { on }, .Favorites { only: false })
@@ -137,7 +155,7 @@ pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
         return
     }
     v.scroll("library", ui.Box { h: .Fill }) { mut v =>
-        if s.game() is .Some(g) && !s.order.is_empty() { lead(s, g, mut v, c, 430.0) } else { v.spacer("under-bar", .Fill, .Fixed(BAR)) }
+        if s.game() is .Some(g) && !s.order.is_empty() { lead(s, g, mut v, c, LEAD) } else { v.spacer("under-bar", .Fill, .Fixed(BAR)) }
         shelf_head(s, mut v, c)
         if s.order.is_empty() {
             let none = if s.query.is_empty() { "No favorites yet" } else { "Nothing matches “${s.query}”" }

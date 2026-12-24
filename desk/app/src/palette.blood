@@ -73,3 +73,7 @@ pub fn quiet_style(c: Ink) -> ui.Style {
 }
 
 pub fn line_style(c: Ink) -> ui.Style { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.rule), ..quiet_style(c) } }
+
+pub fn float_style(c: Ink) -> ui.Style {
+    ui.Style { bg: .Some(ui.Color.with_alpha(c.raise, 0.80)), hover_bg: .Some(c.raise), pressed_bg: .Some(c.sheet), radius: 12.0, squircle: true, ..quiet_style(c) }
+}

@@ -71,6 +71,7 @@ pub struct S {
     pub by_key: bool = false
     pub columns: u64 = 6
     pub wide: f32 = 1280.0
+    pub tall: f32 = 860.0
     pub busy: u64 = 0
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}

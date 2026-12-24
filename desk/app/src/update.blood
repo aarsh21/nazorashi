@@ -23,6 +23,16 @@ priv fn step(mut s: S, by: i64) {
     pick(mut s, s.games[s.order[to.to_u64()]].id.clone())
 }
 
+priv fn scroll_goal(s: S) -> f32 {
+    let at: u64 = 0
+    for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { at = i } }
+    if at < s.columns { return 0.0 }
+    let row = row_height(fitted_width(s.wide, s.columns))
+    let top = LEAD + SHELF_HEAD + (at / s.columns).to_f32() * (row + ROW_GAP)
+    let to = top - (s.tall - row) / 2.0
+    if to > 0.0 { to } else { 0.0 }
+}
+
 priv fn play(mut s: S) {
     let .Some(g) = s.game() else { return }
     if s.is_running(g.id) { return }
@@ -53,7 +63,10 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             pick(mut s, id)
             go(mut s, .Page)
         },
-        .Step { by } => step(mut s, by),
+        .Step { by } => {
+            step(mut s, by)
+            if s.by_key { cmds.animate(ui.key("root").child("library"), .Scroll, scroll_goal(s), ui.motion.INSTANT) }
+        },
         .Enter => if s.tab == .Library && s.game().is_some() { play(mut s) },
         .Back => {
             if s.tab == .Library && !s.query.is_empty() {
