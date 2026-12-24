@@ -988,6 +988,7 @@ priv fn fold_window(narrow: bool, low: bool, tight: bool) needs { Gtk, Cb } {
     set_fold(narrow)
     show(u.add_label, !tight)
     show(u.wordmark, !narrow)
+    swap_class(u.win, c"narrow", narrow)
     show(u.shown, !narrow)
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.low = low
@@ -1092,6 +1093,10 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     }
     if what == T_LOOKED {
         looked()
+        return 0
+    }
+    if what == T_SET_SYNC {
+        set_sync()
         return 0
     }
     if what == T_STARTED {
