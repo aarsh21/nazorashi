@@ -42,3 +42,14 @@ test "paths split" {
     assert is_windows("/A/SETUP.EXE") && !is_windows("/a/run.sh") && !is_windows("/a/setup.msi")
     assert is_unsupported("/a/Setup.MSI") && is_unsupported("/a/play.bat") && !is_unsupported("/a/play.exe") && !is_unsupported("/a/play.sh")
 }
+
+test "a play error leads with the reason and one way forward" {
+    let rom = play_fault("Chrono Trigger", "This game is a ROM and needs an emulator. Choose one.", false)
+    assert rom.head == "Chrono Trigger needs an emulator" && rom.way == .Emulator
+    let ran = play_fault("Hades", "The game exited with code 1.\nerr: no device\nbye\n", true)
+    assert ran.head == "Hades stopped unexpectedly" && ran.why == "The game exited with code 1." && ran.log == "err: no device\nbye" && ran.way == .Compatibility
+    let native = play_fault("Balatro", "The game stopped with signal 11.", false)
+    assert native.way == .Log && native.log.is_empty()
+    let never = play_fault("Balatro", "The game file is not executable.", false)
+    assert never.head == "Balatro didn't start" && never.way == .None
+}

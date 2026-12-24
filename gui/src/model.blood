@@ -209,3 +209,30 @@ pub fn last_lines(s: str, max: u64) -> str {
     let nl = cut.find("\n") ?? 0
     "…${cut[nl..]}"
 }
+
+@derive(Copy, Eq)
+pub enum WayOut { None, Emulator, Compatibility, Log }
+
+@derive(Eq)
+pub struct Fault {
+    pub head: str
+    pub why: str
+    pub log: str
+    pub way: WayOut
+}
+
+pub fn play_fault(title: str, wrong: str, windows: bool) -> Fault {
+    let text: str = wrong.trim().clone()
+    let end = text.find("\n") ?? text.len()
+    let why: str = text[0..end].trim().clone()
+    let log: str = text[end..].trim().clone()
+    let ran = why.contains("exited with") || why.contains("stopped with") || why.contains("did not finish")
+    if why.contains("needs an emulator") {
+        return Fault { head: "$title needs an emulator", why: "It's a console game. Choose the emulator to play it with.", log: "", way: .Emulator }
+    }
+    if why.contains("Wine is not installed") {
+        return Fault { head: "$title needs a runner", why: "Wine isn't installed. Choose another runner in Compatibility, or install Wine.", log: "", way: .Compatibility }
+    }
+    let way = if windows { WayOut.Compatibility } else if ran || !log.is_empty() { WayOut.Log } else { WayOut.None }
+    Fault { head: if ran { "$title stopped unexpectedly" } else { "$title didn't start" }, why, log, way }
+}
