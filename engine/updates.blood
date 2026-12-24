@@ -31,7 +31,8 @@ struct UpdateReport {
 priv fn update_install_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let home = library_home()
     if home.is_empty() || home == "/" { return "" }
-    let dir = std.path.join(home, ".local/lib/nazorashi")
+    let real_home = std.sys.Fs.resolve(home) catch { std.sys.IoError { .. } => return "" }
+    let dir = std.path.join(real_home, ".local/lib/nazorashi")
     let engine = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "" }
     if engine != "$dir/nazorashi-engine" { return "" }
     for file in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer"] {
@@ -83,7 +84,7 @@ priv fn update_verify(archive: str, release: UpdateRelease) needs { std.sys.Env,
         fail EngineError { text: "The update is incomplete. Download it again." }
     }
     let expected = RunnerExpected { algorithm: "sha256", hex: release.digest.clone() }
-    ri_verify_hash(archive, "Nazorashi", expected, "/usr/bin/sha256sum")?
+    ri_verify_hash(archive, "Nazorashi", expected, ri_tool("sha256sum")?)?
 }
 
 priv fn update_download(archive: str, release: UpdateRelease) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { EngineError } {
@@ -100,25 +101,54 @@ priv fn update_download(archive: str, release: UpdateRelease) needs { std.sys.Fs
     }
 }
 
-priv fn update_unpack(archive: str, stage: str, version: str) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    ensure_private_dir("$stage/art")?
-    for name in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "art/cartridge.png", "art/disc.png", "art/lens.png"] {
+priv fn update_files(listing: str) -> Vec<str> fails { EngineError } {
+    let prefix = "nazorashi-linux-x86_64/build/"
+    let out: Vec<str> = []
+    for raw in listing.split("\n") {
+        if !raw.starts_with(prefix) || raw.ends_with("/") { continue }
+        let name = raw[prefix.len()..].clone()
+        if name.is_empty() || name.len() > 1024 || out.len() >= 128 || out.contains(name) {
+            fail EngineError { text: "The update contains an invalid file list." }
+        }
+        for part in name.split("/") {
+            if !ri_safe_asset_name(part) { fail EngineError { text: "The update contains an invalid file path." } }
+        }
+        out.push(name)
+    }
+    for required in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "art/cartridge.png", "art/disc.png", "art/lens.png"] {
+        if !out.contains(required) { fail EngineError { text: "The update is missing $required." } }
+    }
+    out
+}
+
+priv fn update_unpack(archive: str, stage: str, version: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { EngineError } {
+    let tar = ri_tool("tar")?
+    let search = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin:/bin"
+    let env: Vec<str> = ["PATH=$search", "LC_ALL=C"]
+    let list = std.sys.command(tar)
+    for arg in ["-tzf", archive.clone(), "--quoting-style=escape"] { std.sys.arg(mut list, arg) }
+    list.env = .Some(env.clone())
+    std.sys.timeout(mut list, 30000000000)
+    let entries = ri_run_checked(list, "Reading the update file list")?
+    let files = update_files(entries.stdout)?
+    for name in files {
         let path = std.path.join(stage, name)
-        let extract = std.sys.command("/usr/bin/tar")
+        ensure_private_dir(parent_dir(path))?
+        let extract = std.sys.command(tar)
         for arg in ["-xOzf", archive.clone(), "--no-recursion", "--", "nazorashi-linux-x86_64/build/$name"] { std.sys.arg(mut extract, arg) }
-        extract.env = .Some(["PATH=/usr/bin:/bin", "LC_ALL=C"])
+        extract.env = .Some(env.clone())
         extract.stdout = .File { path: path.clone() }
         std.sys.timeout(mut extract, 30000000000)
         let _ = ri_run_checked(extract, "Extracting $name")?
         let entry = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail EngineError { text: "The update is missing $name." } }
         if !(entry.kind is .File) || entry.len == 0 { fail EngineError { text: "The update has an invalid $name." } }
-        if name.starts_with("art/") { continue }
-        let mode = std.sys.command("/usr/bin/chmod")
+        if name.contains("/") || !name.starts_with("nazorashi") { continue }
+        let mode = std.sys.command(ri_tool("chmod")?)
         std.sys.arg(mut mode, "755")
         std.sys.arg(mut mode, path)
         let _ = ri_run_checked(mode, "Setting permissions for $name")?
-        let deps = std.sys.command("/usr/bin/ldd")
-        deps.env = .Some(["PATH=/usr/bin:/bin", "LC_ALL=C"])
+        let deps = std.sys.command(ri_tool("ldd")?)
+        deps.env = .Some(env.clone())
         std.sys.arg(mut deps, "-r")
         std.sys.arg(mut deps, path)
         std.sys.timeout(mut deps, 10000000000)
@@ -147,7 +177,19 @@ priv fn update_apply(storage: Storage, dir: str, archive: str, release: UpdateRe
         }
     }
     let parent = parent_dir(dir)
-    let stage = ri_make_staging(parent)?
+    let previous = "$parent/.nazorashi-previous-$UPDATE_VERSION"
+    let stage = previous.clone()
+    std.sys.Fs.create_dir_mode(previous, 448u32) catch {
+        std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => {
+            let suffix = std.sys.Random.bytes(8) catch { std.os.Errno { .. } => fail EngineError { text: "Cannot prepare a backup folder." } }
+            let fallback = "$previous-${std.enc.hex_str(suffix)}"
+            std.sys.Fs.create_dir_mode(fallback, 448u32) catch {
+                std.sys.IoError { .. } => fail EngineError { text: "Cannot prepare a backup folder." }
+            }
+            stage = fallback
+        },
+        std.sys.IoError { .. } => fail EngineError { text: "Cannot prepare a backup folder." }
+    }
     update_unpack(archive, stage, release.version) catch {
         EngineError { text } => {
             let _ = ri_cleanup_quiet(stage)
@@ -164,7 +206,6 @@ priv fn update_apply(storage: Storage, dir: str, archive: str, release: UpdateRe
             fail EngineError { text: "Cannot switch versions on this drive. Your current version is unchanged." }
         }
     }
-    let _ = try std.sys.Fs.rename(stage, "$parent/.nazorashi-previous-$UPDATE_VERSION")
     let _ = try std.sys.Fs.remove(archive)
 }
 

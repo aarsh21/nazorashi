@@ -205,3 +205,16 @@ test "empty or missing body produces empty notes" {
     let null_body = "{\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":false,\"body\":null,\"assets\":$assets}"
     assert update_feed(null_body, "0.1.0")?.notes.is_empty()
 }
+
+test "update file lists accept new assets and reject missing, duplicate and unsafe paths" {
+    let prefix = "nazorashi-linux-x86_64/build/"
+    let listing = ""
+    for name in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "art/cartridge.png", "art/disc.png", "art/lens.png", "assets/fonts/title.ttf"] {
+        listing.push("$prefix$name\n")
+    }
+    assert (try update_files(listing)).is_ok()
+    assert (try update_files("")).is_err()
+    for name in ["nazorashi", "art/../bad", "art//bad", "/bad", "art/./bad", "art/escape\\n"] {
+        assert (try update_files("$listing$prefix$name\n")).is_err()
+    }
+}

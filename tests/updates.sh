@@ -22,6 +22,8 @@ done
 cp "$source_engine" "$lib/nazorashi-engine"
 cp "$root/fixture" "$release/nazorashi-engine"
 cp build/art/*.png "$release/art/"
+mkdir -p "$release/art/maps"
+printf future >"$release/art/maps/extra.bin"
 tar -czf "$root/archive" -C "$root" "$asset"
 digest=$(sha256sum "$root/archive" | cut -d ' ' -f 1)
 bytes=$(stat -c %s "$root/archive")
@@ -93,6 +95,7 @@ reject update-apply 9.8.7
 ) 9>"$data/maintenance.lock"
 test "$("$engine" update-apply 9.8.7)" = "$lib/nazorashi"
 test "$("$engine" update-version)" = 9.8.7
+test "$(cat "$lib/art/maps/extra.bin")" = future
 test "$("$lib/../.nazorashi-previous-$version/nazorashi-engine" update-version)" = "$version"
 test -f "$data/updates.json"
 test ! -e "$data/launcher-update.tar.gz"
