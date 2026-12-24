@@ -783,7 +783,7 @@ priv fn env_with_prefix(prefix: str) -> Vec<str> needs { std.sys.Env } {
 }
 
 priv fn find_wine() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    std.sys.which("wine", std.sys.WhichMode.BinaryOnly)
+    find_any_tool(["wine", "wine64"])
 }
 
 priv fn wine_command(prefix: str, target: str, cwd: str) -> std.sys.Command

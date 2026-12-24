@@ -35,6 +35,13 @@ test "$(cat "$root/started")" = "$pack"
 rm "$root/wine-run"
 "$engine" play "$id"
 test "$(head -1 "$root/wine-run")" = "$root/custom prefix"
+mv "$root/bin/wine" "$root/bin/wine64"
+PATH="$root/bin" "$engine" doctor | jq -e '.wine == "wine-test"' >/dev/null
+PATH="$root/bin" "$engine" install "$pack/setup.exe" "$root/custom prefix"
+test "$(tail -1 "$root/wine-run")" = "$pack/setup.exe"
+PATH="$root/bin" "$engine" play "$id"
+test "$(tail -1 "$root/wine-run")" = "$pack/Game.exe"
+mv "$root/bin/wine64" "$root/bin/wine"
 "$engine" remove "$id"
 test -e "$pack/Game.exe"
 "$engine" list | jq -e 'length == 0' >/dev/null
