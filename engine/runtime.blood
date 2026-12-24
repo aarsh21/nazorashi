@@ -920,11 +920,6 @@ struct GameLaunch {
     command: std.sys.Command
 }
 
-pub fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
-    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    game_launch(game, dir, prefix)?.command
-}
-
 priv fn game_launch(game: Game, dir: str, prefix: str) -> GameLaunch
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let config = load_runtime_config(game.id)?

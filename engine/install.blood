@@ -62,19 +62,19 @@ priv fn setup_identity(setup: str) -> str needs { std.sys.Fs } fails { EngineErr
 priv fn prefix_mark(prefix: str) -> str { std.path.join(prefix, "nazorashi-installer") }
 
 priv fn prefix_owner(prefix: str) -> str needs { std.sys.Fs } {
-    std.sys.Fs.read_text(prefix_mark(prefix)) catch { _ => "" }
+    session_read_text(prefix_mark(prefix)) ?? ""
 }
 
 priv fn own_prefix(storage: Storage, setup: str, title: str) -> str needs { std.sys.Fs } fails { EngineError } {
     let root = std.path.join(storage.root, "prefixes")
     let identity = setup_identity(setup)?
     let owner = "$identity\n$setup"
-    for (path, _) in list_subdirs(root) {
-        if prefix_owner(path) == owner { return path.clone() }
-    }
+    let folders = list_subdirs(root)
+    let known = for i in 0..folders.len() { if prefix_owner(folders[i].0) == owner { break i } } else { folders.len() }
+    if known < folders.len() { return folders[known].0.clone() }
     let slug = title_slug(title)
     for n in 1u64..1000u64 {
-        let path = std.path.join(root, if n == 1 { slug.clone() } else { "$slug-$n" })
+        let path = std.path.join(root, "$slug${if n == 1 { "" } else { "-$n" }}")
         let taken = std.sys.Fs.exists(path) ?? true
         if taken {
             if prefix_owner(path).starts_with("$identity\n") { return path }
@@ -322,9 +322,9 @@ priv fn setup_children(token: str) -> Vec<(u64, u64)> needs { std.sys.Fs } {
     for e in entries {
         let pid = std.num.parse_u64(e.name) ?? 0
         if pid == 0 { continue }
-        let line = std.sys.Fs.read_text("/proc/$pid/cmdline") catch { _ => continue }
+        let line = std.sys.Fs.read_text("/proc/$pid/cmdline") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
         if !setup_child(line.split("\0")[0].clone()) { continue }
-        let env = std.sys.Fs.read_text("/proc/$pid/environ") catch { _ => continue }
+        let env = std.sys.Fs.read_text("/proc/$pid/environ") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
         if !env.split("\0").contains(mark) { continue }
         let .Some(info) = session_proc(pid) else { continue }
         if info.state != "Z" && info.state != "X" { out.push((pid, proc_ticks(pid))) }
