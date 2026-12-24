@@ -16,6 +16,7 @@ pub struct AutoUi {
     pub narrow_label: u64 = 0
     pub slot: u64 = 0
     pub slot_go: u64 = 0
+    pub lead: u64 = 0
 }
 
 @derive(Copy, Default)
@@ -59,7 +60,7 @@ pub fn parse_report(s: str) -> Report fails { std.json.Bad } { std.json.decode<R
 
 pub fn offer_text(n: u64) -> str { count(n, "new game", "new games") }
 
-pub fn review_text(n: u64) -> str { "Review ${count(n, "game", "games")}" }
+pub fn review_text(n: u64) -> str { "Add ${count(n, "game", "games")}" }
 
 pub fn switch_of(args: Vec<str>) -> str {
     if args.len() != 2 { return "" }
@@ -78,7 +79,14 @@ pub fn with_request(queue: Vec<Vec<str>>, sending: Vec<str>, next: Vec<str>) -> 
     out
 }
 
-pub fn is_sure(f: Source) -> bool { f.source != "Possible game" }
+pub fn is_sure(f: Source) -> bool { f.source != "Possible game" && (!f.appid.is_empty() || !in_workshop(f.path)) }
+
+pub fn in_workshop(path: str) -> bool {
+    for part in fold(folder(path)).split("/") {
+        for name in ["projects", "source", "src", "repos", "code", "dev", "development", "workspace"] { if part == name { return true } }
+    }
+    false
+}
 
 pub fn kept_picks(before: Map<str, bool>, sources: Vec<Source>, ticks: Vec<bool>) -> Map<str, bool> {
     let out = before.clone()

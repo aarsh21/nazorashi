@@ -11,6 +11,7 @@ pub struct Found {
     pub genre: str = ""
     pub packed: u64 = 0
     pub original: u64 = 0
+    pub hero: str = ""
 }
 
 priv const FOUND_MAX: u64 = 24
@@ -92,14 +93,21 @@ priv fn found_one(item: std.json.Cursor) -> Option<Found> fails { std.json.Bad }
         f.released = when.u64_or("steam_release_date", 0)?
         f.coming = when.bool_or("is_coming_soon", false)?
     }
-    if item.opt_field("assets")? is .Some(a) { f.art = art_name(a.str_or("library_capsule", "")?) }
+    if item.opt_field("assets")? is .Some(a) {
+        f.art = art_name(a.str_or("library_capsule", "")?)
+        f.hero = art_name(a.str_or("library_hero", "")?)
+    }
     .Some(f)
 }
 
 pub fn parse_found(s: str) -> Vec<Found> fails { std.json.Bad } {
+    let _ = std.json.Cursor.new(s).field("response")?.field("metadata")?
+    parse_items(s)?
+}
+
+pub fn parse_items(s: str) -> Vec<Found> fails { std.json.Bad } {
     let out: Vec<Found> = []
     let answer = std.json.Cursor.new(s).field("response")?
-    let _ = answer.field("metadata")?
     let .Some(items) = answer.opt_field("store_items")? else { return out }
     while items.next_elem()? is .Some(item) {
         let one = (try found_one(item)).ok() ?? Option<Found>.None

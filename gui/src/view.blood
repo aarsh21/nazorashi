@@ -69,6 +69,7 @@ pub const E_LOOK_STOP: u64 = 15
 pub const E_TIGHT: u64 = 16
 pub const E_TIGHT_SHORT: u64 = 17
 pub const E_D_CWD: u64 = 18
+pub const E_SEARCH_PLAY: u64 = 19
 
 pub const DLG_PX: i32 = 640
 pub const SCENE_PX: i32 = 288
@@ -378,6 +379,7 @@ priv fn tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.size_req(u.search, 220, -1)
     Gtk.valign(u.search, CENTER)
     on(u.search, c"search-changed", Cb.event(), E_SEARCH)
+    on(u.search, c"activate", Cb.event(), E_SEARCH_PLAY)
     on(u.search, c"stop-search", Cb.event(), E_SEARCH_STOP)
     on(u.search, c"search-started", Cb.event(), E_SEARCH_START)
     Gtk.append(bar, u.search)
@@ -457,7 +459,9 @@ priv fn empty_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.halign(add, CENTER)
     Gtk.m_top(add, 22)
     Gtk.append(col, add)
-    Gtk.append(col, auto_empty(mut u))
+    let slot = auto_empty(mut u)
+    u.auto.lead = add
+    Gtk.append(col, slot)
     sc
 }
 

@@ -176,6 +176,8 @@ pub enum Job {
     Rt { what: u64, id: str, title: str, arg: str, turn: u64 }
     Rc { what: u64, item: RcItem, turn: u64 }
     Up { step: UpStep }
+    Hunt { hunt: Hunt, step: HuntStep, part: str }
+    HuntSaved { id: str, cover: str, hero: str, appid: str }
 }
 
 pub struct S {
@@ -269,6 +271,7 @@ pub struct S {
     pub settings: Settings = Settings {}
     pub up: Up = Up {}
     pub hero: Heroes = Heroes {}
+    pub hunt: Hunts = Hunts {}
 }
 
 pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }

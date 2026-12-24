@@ -7,7 +7,7 @@ test "a discovery report decodes" {
 
 test "the count of new games reads well" {
     assert offer_text(1) == "1 new game" && offer_text(1200) == "1,200 new games"
-    assert review_text(1) == "Review 1 game" && review_text(12) == "Review 12 games"
+    assert review_text(1) == "Add 1 game" && review_text(12) == "Add 12 games"
 }
 
 test "only the last choice of a rapid toggle is kept" {
@@ -41,6 +41,7 @@ test "only a choice that differs from the usual one is remembered" {
     let gone: Map<str, bool> = Map.new()
     gone.insert("/z", false)
     assert is_sure(a) && !is_sure(b)
+    assert in_workshop("/home/me/Projects/mygame/Thing.exe") && !in_workshop("/home/me/Games/Project Zero/source.exe")
     let usual = kept_picks(gone, [a.clone(), b.clone()], [true, false])
     assert usual.len() == 1 && usual.lookup("/z") == .Some(false)
     let changed = kept_picks(usual, [a, b], [false, true])

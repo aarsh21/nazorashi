@@ -78,6 +78,13 @@ pub struct LibDlg {
     pub why: u64 = 0
 }
 
+pub struct Thumb {
+    pub path: str
+    pub title: str
+    pub art: u64
+    pub pic: u64
+}
+
 pub struct Lib {
     pub ui: LibUi = LibUi {}
     pub auto: Auto = Auto {}
@@ -104,6 +111,8 @@ pub struct Lib {
     pub asking: str = ""
     pub plan: Option<MovePlan> = .None
     pub cache_bytes: u64 = 0
+    pub thumbs: Vec<Thumb> = []
+    pub newcomer: bool = false
 }
 
 pub fn parse_metas(s: str) -> Vec<Meta> fails { std.json.Bad } { std.json.decode<Vec<Meta>>(s)? }

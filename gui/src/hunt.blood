@@ -1,0 +1,285 @@
+namespace naz
+
+pub const T_HUNT: u64 = 810
+
+const HUNT_AT_ONCE: u64 = 4
+const HUNT_WAIT_MS: u32 = 1200
+const MISS_SECS: u64 = 1_209_600
+
+@derive(Copy, Eq)
+pub enum HuntStep { Ask, Cover, Hero }
+
+@derive(Eq)
+pub struct Hunt {
+    pub id: str = ""
+    pub path: str = ""
+    pub title: str = ""
+    pub appid: str = ""
+    pub cover: bool = false
+    pub hero: bool = false
+    pub cover_name: str = ""
+    pub hero_name: str = ""
+    pub asked: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct Miss { pub key: str, pub at: u64 }
+
+pub struct Hunts {
+    pub queue: Vec<Hunt> = []
+    pub active: Vec<str> = []
+    pub misses: Vec<Miss> = []
+    pub recalled: bool = false
+    pub started: bool = false
+    pub offline: bool = false
+}
+
+pub fn hunt_url(id: str) -> str {
+    let ask = "{\"ids\":[{\"appid\":$id}],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{\"include_assets\":true}}"
+    let url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
+    std.url.encode_component(mut url, ask)
+    url
+}
+
+pub fn is_appid(s: str) -> bool {
+    if s.is_empty() || s.len() > 10 { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+pub fn exact_match(list: Vec<Found>, title: str) -> Option<u64> {
+    for i in 0..list.len() { if same_title(list[i].title, title) { return .Some(i) } }
+    .None
+}
+
+priv fn hunt_key(h: Hunt) -> str { if h.id.is_empty() { h.path.clone() } else { h.id.clone() } }
+
+priv fn miss_key(h: Hunt) -> str { if is_appid(h.appid) { h.appid.clone() } else { fold(h.title) } }
+
+priv fn misses_path() -> str needs { Gtk } { "${user_dir(Gtk.g_cache_dir())}/nazorashi/art-misses.json" }
+
+priv fn hunt_now() -> u64 needs { Gtk } { (Gtk.g_now() / 1_000_000).to_u64() }
+
+priv fn recall_misses() needs { Gtk } {
+    if (std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.hunt.recalled, true) }) { return }
+    let now = hunt_now()
+    let kept: Vec<Miss> = []
+    for m in (try std.json.decode<Vec<Miss>>(read_note(misses_path()))).ok() ?? [] { if m.at + MISS_SECS > now { kept.push(m.clone()) } }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.hunt.misses = kept.clone() }
+}
+
+priv fn remember_miss(h: Hunt) needs { Gtk } {
+    let at = hunt_now()
+    let all = std.hot.with_box_mut<S, Vec<Miss>>(st()) { mut s =>
+        s.hunt.misses.push(Miss { key: miss_key(h), at })
+        s.hunt.misses.clone()
+    }
+    let _ = write_note(misses_path(), std.json.encode(all))
+}
+
+pub fn hunt_soon() needs { Gtk, Cb } {
+    let first = std.hot.with_box_mut<S, bool>(st()) { mut s => !std.mem.replace(mut s.hunt.started, true) }
+    if first { let _ = Gtk.g_timeout(HUNT_WAIT_MS, Cb.timer(), T_HUNT) } else { art_catch_up() }
+}
+
+pub fn hunt_games() needs { Gtk, Cb } {
+    let wanted = std.hot.with_box_mut<S, Vec<Hunt>>(st()) { mut s =>
+        let out: Vec<Hunt> = []
+        for id in s.order { for g in s.games { if g.id == id { out.push(game_hunt(g)) } } }
+        for g in s.games { if !s.order.contains(g.id) { out.push(game_hunt(g)) } }
+        out
+    }
+    hunt_for(wanted)
+}
+
+priv fn hunt_title(title: str, path: str) -> str { if is_rom(path) { clean_title(title) } else { title.clone() } }
+
+priv fn game_hunt(g: Game) -> Hunt { Hunt { id: g.id.clone(), title: hunt_title(g.title, g.path), appid: g.appid.clone(), cover: g.cover.is_empty(), hero: g.hero.is_empty() } }
+
+pub fn hunt_sources(list: Vec<Source>) needs { Gtk, Cb } {
+    let wanted: Vec<Hunt> = []
+    for f in list {
+        let title = if f.title.trim().is_empty() { guess_title(f.path) } else { f.title.clone() }
+        wanted.push(Hunt { path: f.path.clone(), title: hunt_title(title, f.path), appid: f.appid.clone(), cover: f.cover.is_empty(), hero: f.hero.is_empty() })
+    }
+    hunt_for(wanted)
+}
+
+priv fn hunt_for(wanted: Vec<Hunt>) needs { Gtk, Cb } {
+    if !settings().online_art { return }
+    let made = provide { std.mem.Arena } { Gtk.g_mkdirs(cs(art_dir()), 448) }
+    if made != 0 { return }
+    recall_misses()
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.hunt.offline = false
+        for h in wanted {
+            if (!h.cover && !h.hero) || (h.title.trim().is_empty() && !is_appid(h.appid)) { continue }
+            let key = hunt_key(h)
+            let skip = s.hunt.active.contains(key)
+            for q in s.hunt.queue { if hunt_key(q) == key { skip = true } }
+            for m in s.hunt.misses { if m.key == miss_key(h) { skip = true } }
+            if !skip { s.hunt.queue.push(h.clone()) }
+        }
+    }
+    hunt_pump()
+}
+
+priv fn hunt_pump() needs { Gtk, Cb } {
+    while true {
+        let next = std.hot.with_box_mut<S, Option<Hunt>>(st()) { mut s =>
+            if s.hunt.offline || !s.settings.online_art { s.hunt.queue = [] }
+            if s.hunt.queue.is_empty() || s.hunt.active.len() >= HUNT_AT_ONCE { return .None }
+            let h = s.hunt.queue[0].clone()
+            s.hunt.queue = s.hunt.queue.slice(1, s.hunt.queue.len())
+            s.hunt.active.push(hunt_key(h))
+            .Some(h)
+        }
+        let .Some(h) = move next else { return }
+        hunt_step(h)
+    }
+}
+
+priv fn hunt_step(h: Hunt) needs { Gtk, Cb } {
+    if !h.asked {
+        let known = is_appid(h.appid)
+        if !curl(["--compressed"], if known { hunt_url(h.appid) } else { lookup_url(h.title, 0) }, "20", Job.Hunt { hunt: h.clone(), step: .Ask, part: "" }) { hunt_lost(h) }
+        return
+    }
+    let step = if h.cover { HuntStep.Cover } else { HuntStep.Hero }
+    let to = hunt_file(h, step)
+    if is_file(to) {
+        hunt_landed(h, step, to)
+        return
+    }
+    let mark = std.hot.with_box_mut<S, u64>(st()) { mut s => s.next }
+    let part = "$to.$mark.part"
+    let name = if step == .Cover { h.cover_name.clone() } else { h.hero_name.clone() }
+    if !curl(["--remove-on-error", "--output", part.clone()], "https://shared.steamstatic.com/store_item_assets/steam/apps/${h.appid}/$name", "30", Job.Hunt { hunt: h.clone(), step, part }) { hunt_lost(h) }
+}
+
+priv fn hunt_file(h: Hunt, step: HuntStep) -> str needs { Gtk } {
+    let name = if step == .Cover { h.cover_name.clone() } else { h.hero_name.clone() }
+    let end = name[name.len() - 4..].clone()
+    "${art_dir()}/${h.appid}${if step == .Cover { "" } else { "-hero" }}$end"
+}
+
+pub fn hunt_answered(h: Hunt, step: HuntStep, part: str, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    if !ok && !wrong.contains("error: 404") {
+        hunt_lost(h)
+        return
+    }
+    if !(step == .Ask) {
+        let to = hunt_file(h, step)
+        let kept = ok && provide { std.mem.Arena } { Gtk.g_rename(cs(part), cs(to)) } == 0
+        if kept { hunt_landed(h, step, to) } else { hunt_onward(h, step) }
+        return
+    }
+    let list = if ok { (try parse_items(said)).ok() ?? [] } else { [] }
+    let at = if is_appid(h.appid) { if list.is_empty() { Option<u64>.None } else { Option<u64>.Some(0) } } else { exact_match(list, h.title) }
+    let .Some(i) = at else {
+        remember_miss(h)
+        hunt_rest(h)
+        return
+    }
+    let next = h.clone()
+    next.asked = true
+    next.appid = list[i].id.clone()
+    next.cover_name = list[i].art.clone()
+    next.hero_name = list[i].hero.clone()
+    next.cover = h.cover && !next.cover_name.is_empty()
+    next.hero = h.hero && !next.hero_name.is_empty()
+    if !next.cover && !next.hero {
+        remember_miss(h)
+        hunt_rest(h)
+        return
+    }
+    hunt_step(next)
+}
+
+priv fn hunt_landed(h: Hunt, step: HuntStep, file: str) needs { Gtk, Cb } {
+    let cover = if step == .Cover { file.clone() } else { "" }
+    let hero = if step == .Cover { "" } else { file.clone() }
+    if h.id.is_empty() { hunt_dress_source(h, cover, hero) } else { hunt_save(h, cover, hero) }
+    hunt_onward(h, step)
+}
+
+priv fn hunt_onward(h: Hunt, step: HuntStep) needs { Gtk, Cb } {
+    if step == .Cover && h.hero {
+        let next = h.clone()
+        next.cover = false
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.hunt.queue.push(next.clone()) }
+    }
+    hunt_rest(h)
+}
+
+priv fn hunt_rest(h: Hunt) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        let left: Vec<str> = []
+        for k in s.hunt.active { if k != hunt_key(h) { left.push(k.clone()) } }
+        s.hunt.active = move left
+    }
+    hunt_pump()
+}
+
+priv fn hunt_lost(h: Hunt) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.hunt.offline = true }
+    hunt_rest(h)
+}
+
+priv fn hunt_save(h: Hunt, cover: str, hero: str) needs { Gtk, Cb } {
+    let .Some(g) = game(h.id) else { return }
+    let art = if g.cover.is_empty() { keep_cover(cover) } else { "" }
+    let wide = if g.hero.is_empty() { keep_cover(hero) } else { "" }
+    let _ = engine(["art", h.id.clone(), art.clone(), wide.clone(), h.appid.clone()], Job.HuntSaved { id: h.id.clone(), cover: art, hero: wide, appid: h.appid.clone() })
+}
+
+pub fn hunt_saved(id: str, cover: str, hero: str, appid: str, ok: bool) needs { Gtk, Cb } {
+    if !ok { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        for i in 0..s.games.len() {
+            if s.games[i].id != id { continue }
+            if s.games[i].cover.is_empty() { s.games[i].cover = cover.clone() }
+            if s.games[i].hero.is_empty() { s.games[i].hero = hero.clone() }
+            s.games[i].appid = appid.clone()
+        }
+    }
+    let card = std.hot.with_box_mut<S, u64>(st()) { mut s => s.cards.lookup(id) ?? 0 }
+    let .Some(g) = game(id) else { return }
+    if card != 0 { dress(card, g) }
+    if selected() is .Some(now) { if now.id == id { sync_stage() } }
+}
+
+priv fn hunt_dress_source(h: Hunt, cover: str, hero: str) needs { Gtk, Cb } {
+    let pic = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+        for i in 0..s.lib.auto.found.len() { if s.lib.auto.found[i].path == h.path {
+            if !cover.is_empty() { s.lib.auto.found[i].cover = cover.clone() }
+            if !hero.is_empty() { s.lib.auto.found[i].hero = hero.clone() }
+            s.lib.auto.found[i].appid = h.appid.clone()
+        } }
+        for i in 0..s.lib.sources.len() { if s.lib.sources[i].path == h.path {
+            if !cover.is_empty() { s.lib.sources[i].cover = cover.clone() }
+            if !hero.is_empty() { s.lib.sources[i].hero = hero.clone() }
+            s.lib.sources[i].appid = h.appid.clone()
+        } }
+        for i in s.lib.at + 1..s.lib.queue.len() { if s.lib.queue[i].path == h.path {
+            if !cover.is_empty() { s.lib.queue[i].cover = cover.clone() }
+            if !hero.is_empty() { s.lib.queue[i].hero = hero.clone() }
+            s.lib.queue[i].appid = h.appid.clone()
+        } }
+        for t in s.lib.thumbs { if t.path == h.path { return t.pic } }
+        0
+    }
+    if pic != 0 && !cover.is_empty() { wear(pic, cover) }
+}
+
+test "only an exact title is accepted" {
+    let found: Vec<Found> = []
+    for t in ["Hades II", "Hades®", "Hades"] { found.push(Found { id: t.clone(), title: t.clone(), by: "", about: "", released: 0, coming: false, art: "" }) }
+    assert exact_match(found, "hades") == .Some(1)
+    assert exact_match(found, "Hades II") == .Some(0)
+    assert exact_match(found, "Hade") == .None && exact_match([], "Hades") == .None
+}
+
+test "a Steam number is digits only" {
+    assert is_appid("1145360") && !is_appid("") && !is_appid("12x") && !is_appid("12345678901")
+}

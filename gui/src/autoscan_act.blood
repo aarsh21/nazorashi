@@ -59,8 +59,9 @@ pub fn auto_sync() needs { Gtk } {
     if n > 0 {
         put(a.offer_label, offer_text(n))
         put(a.narrow_label, offer_text(n))
-        provide { std.mem.Arena } { Gtk.button_label(a.slot_go, cs(review_text(n))) }
-    }
+        provide { std.mem.Arena } { Gtk.button_label(a.lead, cs(review_text(n))) }
+    } else { Gtk.button_label(a.lead, c"Add game") }
+    Gtk.act(a.lead, if n > 0 { c"app.auto-review" } else { c"app.add" })
     show(a.offer, n > 0 && !narrow)
     show(a.narrow, n > 0 && narrow)
     Gtk.stack_show(a.slot, if n > 0 { c"found" } else if scanning { c"wait" } else { c"none" })
