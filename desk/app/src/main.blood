@@ -78,6 +78,34 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
     }
 }
 
+priv fn scrolled(mut r: ui.app.Runner<Win, Msg>, tab: Tab) -> bool {
+    let name = match tab {
+        .Library => "library",
+        .Page => "page",
+        .Install => "install",
+        .Settings => "settings",
+    }
+    let .Some(at) = r.find_slot(.Main) else { return false }
+    let below = false
+    if r.take_slot(at) is .Some(w) {
+        below = w.session.scene.scroll_of(ui.key("root").child(name)) > 24.0
+        r.restore_slot(at, move w)
+    }
+    below
+}
+
+const FAR: f32 = 1000000.0
+
+priv fn scroll(mut r: ui.app.Runner<Win, Msg>, to: f32) {
+    let .Some(at) = r.find_slot(.Main) else { return }
+    if r.take_slot(at) is .Some(w) {
+        let id = ui.key("root").child("library")
+        let now = w.session.scene.now_ns
+        let _ = w.session.scene.eph.pan(id, to - w.session.scene.scroll_of(id), FAR, FAR, now, .None)
+        r.restore_slot(at, move w)
+    }
+}
+
 priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let s = open_state()
@@ -107,6 +135,16 @@ priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: 
                 s.columns = columns
                 fresh = true
             }
+        }
+        if s.scroll_to is .Some(to) {
+            s.scroll_to = .None
+            scroll(mut r, to)
+            fresh = true
+        }
+        let below = scrolled(mut r, s.tab)
+        if below != s.scrolled {
+            s.scrolled = below
+            fresh = true
         }
         if fresh { r.invalidate_all() }
     }

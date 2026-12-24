@@ -65,7 +65,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Step { by } => {
             step(mut s, by)
-            if s.by_key { cmds.animate(ui.key("root").child("library"), .Scroll, scroll_goal(s), ui.motion.INSTANT) }
+            if s.by_key { s.scroll_to = .Some(scroll_goal(s)) }
         },
         .Enter => if s.tab == .Library && s.game().is_some() { play(mut s) },
         .Back => {
