@@ -26,6 +26,8 @@ pub const SN_DOWN: u64 = 8
 pub const SN_UP: u64 = 9
 pub const SN_TOOL: u64 = 10
 
+pub const T_SET_SYNC: u64 = 860
+const SET_UNSAVED: str = "That setting wasn’t saved. Check that your data folder is writable."
 pub const TAB_SETTINGS: u32 = 3
 const THEMES: [str; 3] = ["system", "light", "dark"]
 const SIZES: [str; 3] = ["small", "medium", "large"]
@@ -164,7 +166,7 @@ priv fn set_keep(next: Settings) -> bool needs { Gtk, Cb } {
     let kept = settings_save(next)
     set_sync()
     if kept { return true }
-    toast("That setting wasn’t saved. Check that your data folder is writable.")
+    toast(SET_UNSAVED)
     false
 }
 
@@ -351,7 +353,8 @@ pub fn on_set_notify(o: u64, _p: u64, which: u64) needs { Gtk, Cb } {
     if which == SN_RUNNER {
         let at = Gtk.dropdown_get(o).to_u64()
         next.runner = std.hot.with_box_mut<S, str>(st()) { mut s => if at < s.set.paths.len() { s.set.paths[at].clone() } else { "" } }
-        let _ = set_keep(next)
+        if !settings_save(next) { toast(SET_UNSAVED) }
+        let _ = Gtk.g_timeout(0, Cb.timer(), T_SET_SYNC)
         return
     }
     if which == SN_COUNT {
@@ -397,7 +400,7 @@ priv fn set_limits() needs { Gtk, Cb } {
         dl_pump()
         return
     }
-    toast("That setting wasn’t saved. Check that your data folder is writable.")
+    toast(SET_UNSAVED)
     set_sync()
 }
 

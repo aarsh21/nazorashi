@@ -984,6 +984,10 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
+    if what == T_SET_SYNC {
+        set_sync()
+        return 0
+    }
     if what == T_STARTED {
         started()
         return 0
