@@ -1,7 +1,11 @@
 namespace desk
 
-pub const BAR: f32 = 60.0
+pub const BAR: f32 = 44.0
 pub const GUTTER: f32 = 32.0
+pub const SIDEBAR: f32 = 248.0
+pub const INSET: f32 = 8.0
+pub const TOP: f32 = 48.0
+pub const ROOMY: f32 = 960.0
 
 pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     let id = v.style(style)
@@ -21,39 +25,49 @@ priv fn mark(mut v: ui.View<Msg>, dark: bool) {
     let sun = ui.Color.from_rgb(if dark { 0xE5452F } else { 0xD63A26 }, 1.0)
     let hill = ui.Color.from_rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }, 1.0)
     let round = v.style(ui.Style { bg: .Some(sun), corners: .Circle, clip_children: true })
-    v.stack("mark", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: round }) { mut v =>
+    v.stack("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: round }) { mut v =>
         let low = v.style(ui.Style { bg: .Some(hill) })
-        v.col("sky", ui.Box { h: .Fixed(24.0) }) { mut v =>
-            v.spacer("air", .Fill, .Fixed(15.0))
-            v.rect("hill", ui.Box { h: .Fixed(9.0), style: low })
+        v.col("sky", ui.Box { h: .Fixed(20.0) }) { mut v =>
+            v.spacer("air", .Fill, .Fixed(12.5))
+            v.rect("hill", ui.Box { h: .Fixed(7.5), style: low })
         }
+    }
+}
+
+priv fn link(mut v: ui.View<Msg>, key: str, text: str, on: bool, to: Tab, c: Ink) {
+    let row = v.style(ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
+        v.on_click(.Go { tab: to })
+        label(mut v, "text", text, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })
+    }
+}
+
+pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("side", ui.Box { w: .Fixed(SIDEBAR), h: .Fill, gap: 2.0, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+        v.row("brand", ui.Box { h: .Fixed(52.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            mark(mut v, s.dark())
+            label(mut v, "name", "Nazorashi", words(14.0, SEMIBOLD, c.ink))
+        }
+        link(mut v, "library", "Library", s.tab == .Library || s.tab == .Page, .Library, c)
+        link(mut v, "install", "Add games", s.tab == .Install, .Install, c)
+        link(mut v, "settings", "Settings", s.tab == .Settings, .Settings, c)
     }
 }
 
 priv fn tab(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, to: Tab, c: Ink) {
     let base = quiet_style(c)
-    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(ui.Color.with_alpha(c.ink, 0.74)), hover_color: .Some(c.ink), ..base } }
-    press(mut v, key, text, w, 34.0, style, .Go { tab: to })
+    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..base } }
+    press(mut v, key, text, w, 30.0, style, .Go { tab: to })
 }
 
-pub fn bar(s: S, mut v: ui.View<Msg>, c: Ink) {
-    if s.scrolled {
-        let back = v.style(ui.Style { bg: .Some(c.paper), fade_enter: true, fade_exit: true, transition: .Curve(ui.motion.SWIFT.enter) })
-        v.rect("bar-back", ui.Box { h: .Fixed(BAR), style: back })
-    }
-    v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 6.0, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+pub fn top_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 4.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
         mark(mut v, s.dark())
-        v.spacer("a", .Fixed(4.0), .Fixed(1.0))
-        label(mut v, "name", "Nazorashi", words(15.0, SEMIBOLD, c.ink))
-        v.spacer("b", .Fixed(14.0), .Fixed(1.0))
-        tab(mut v, "library", "Library", 78.0, s.tab == .Library || s.tab == .Page, .Library, c)
-        tab(mut v, "install", "Add games", 98.0, s.tab == .Install, .Install, c)
-        tab(mut v, "settings", "Settings", 84.0, s.tab == .Settings, .Settings, c)
+        v.spacer("air", .Fixed(8.0), .Fixed(1.0))
+        tab(mut v, "library", "Library", 74.0, s.tab == .Library || s.tab == .Page, .Library, c)
+        tab(mut v, "install", "Add games", 94.0, s.tab == .Install, .Install, c)
+        tab(mut v, "settings", "Settings", 80.0, s.tab == .Settings, .Settings, c)
         v.space()
-        if s.tab == .Library && !s.games.is_empty() {
-            let field = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(c.sheet, 0.82)), color: .Some(c.ink), border: .Some(c.rule), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, REGULAR) })
-            v.field("search", "Search your games", s.query, ui.FieldSpec { w: .Fixed(260.0), h: .Fixed(36.0), style: field }) { move text => .Search { text: move text } }
-        }
     }
 }
 

@@ -83,7 +83,7 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
         hero(s, g, mut v, c, tall)
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
-            label(mut v, "title", g.title, words(46.0, BOLD, c.ink))
+            label(mut v, "title", g.title, words(52.0, SERIF, c.ink))
             label(mut v, "meta", meta_of(s, g), words(14.5, MEDIUM, c.ink))
             v.spacer("air", .Fill, .Fixed(6.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>

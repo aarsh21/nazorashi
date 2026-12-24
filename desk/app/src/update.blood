@@ -75,6 +75,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sort()
             } else if s.tab != .Library { s.tab = .Library }
         },
+        .Fold => s.folded = !s.folded,
         .Play => play(mut s),
         .Stop => s.tool(.Quiet { why: "The game couldn't be stopped" }, ["engine", "stop", s.selected.clone()]),
         .Favorite => {

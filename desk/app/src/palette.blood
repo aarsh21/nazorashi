@@ -4,9 +4,13 @@ pub const REGULAR: u8 = 16
 pub const MEDIUM: u8 = 17
 pub const SEMIBOLD: u8 = 18
 pub const BOLD: u8 = 19
+pub const MONO: u8 = 20
+pub const MONO_MEDIUM: u8 = 21
+pub const SERIF: u8 = 22
 
 @derive(Copy)
 pub struct Ink {
+    pub canvas: ui.Color
     pub paper: ui.Color
     pub sheet: ui.Color
     pub raise: ui.Color
@@ -25,18 +29,21 @@ pub struct Ink {
 
 priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
+priv fn white(a: f32) -> ui.Color { ui.Color.from_rgb(0xFFFFFF, a) }
+priv fn black(a: f32) -> ui.Color { ui.Color.from_rgb(0x000000, a) }
+
 pub fn ink_of(dark: bool) -> Ink {
     if dark {
         return Ink {
-            paper: rgb(0x131210), sheet: rgb(0x1C1A18), raise: rgb(0x23211E), ink: rgb(0xF4F1EC), soft: rgb(0xA39C92),
-            rule: ui.Color.from_rgb(0xFFF6E8, 0.035), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
-            hover: ui.Color.from_rgb(0xFFF6E8, 0.02), press: ui.Color.from_rgb(0xFFF6E8, 0.045), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
+            canvas: rgb(0x0A0A0A), paper: rgb(0x141414), sheet: rgb(0x1C1C1C), raise: rgb(0x1C1C1C), ink: rgb(0xEDEDED), soft: rgb(0xA0A0A0),
+            rule: white(0.09), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
+            hover: white(0.05), press: white(0.08), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
         }
     }
     Ink {
-        paper: rgb(0xFBFAF8), sheet: rgb(0xFFFFFF), raise: rgb(0xFFFFFF), ink: rgb(0x1B1916), soft: rgb(0x6D675F),
-        rule: ui.Color.from_rgb(0x281E12, 0.10), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
-        hover: ui.Color.from_rgb(0x281E12, 0.05), press: ui.Color.from_rgb(0x281E12, 0.09), focus: rgb(0x2F5288), bad: rgb(0xB3261A),
+        canvas: rgb(0xF5F5F5), paper: rgb(0xFFFFFF), sheet: rgb(0xFFFFFF), raise: rgb(0xFFFFFF), ink: rgb(0x171717), soft: rgb(0x666666),
+        rule: black(0.10), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
+        hover: black(0.04), press: black(0.07), focus: rgb(0x2F5288), bad: rgb(0xB3261A),
     }
 }
 
@@ -61,19 +68,19 @@ pub fn words(size: f32, face: u8, color: ui.Color) -> ui.Style {
 pub fn go_style(c: Ink) -> ui.Style {
     ui.Style {
         bg: .Some(c.trace), hover_bg: .Some(c.trace_near), pressed_bg: .Some(c.trace_low), color: .Some(c.on_trace),
-        radius: 12.0, squircle: true, font: ui.Font.aligned(16.0, SEMIBOLD, .Center), transition: .Curve(ui.motion.SWIFT.enter),
+        radius: 8.0, font: ui.Font.aligned(14.0, SEMIBOLD, .Center), transition: .Curve(ui.motion.SWIFT.enter),
     }
 }
 
 pub fn quiet_style(c: Ink) -> ui.Style {
     ui.Style {
         bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), color: .Some(c.ink),
-        radius: 9.0, font: ui.Font.aligned(14.0, MEDIUM, .Center), transition: .Curve(ui.motion.SWIFT.enter),
+        radius: 8.0, font: ui.Font.aligned(13.5, MEDIUM, .Center), transition: .Curve(ui.motion.SWIFT.enter),
     }
 }
 
 pub fn line_style(c: Ink) -> ui.Style { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.rule), ..quiet_style(c) } }
 
 pub fn float_style(c: Ink) -> ui.Style {
-    ui.Style { bg: .Some(ui.Color.with_alpha(c.raise, 0.80)), hover_bg: .Some(c.raise), pressed_bg: .Some(c.sheet), radius: 12.0, squircle: true, ..quiet_style(c) }
+    ui.Style { bg: .Some(ui.Color.with_alpha(c.raise, 0.80)), hover_bg: .Some(c.raise), pressed_bg: .Some(c.sheet), radius: 8.0, ..quiet_style(c) }
 }
