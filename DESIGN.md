@@ -6,7 +6,7 @@ Adapted from Open Factor’s guidance on page structure, everyday interactions, 
 
 Place content on the page. Group related items with aligned text, size, space and at most one hairline. Avoid outlines on controls, boxes around sections, nested fills and decorative shadows. Reserve elevation for floating controls, dialogs and menus. Keep keyboard focus unmistakable.
 
-Let one edge-to-edge area carry the screen’s subject. In the library, lead with the selected game. In the installer, lead with the current step. Use the player’s own titles and artwork. Covers are images with a title below, without a second container around them.
+Let one edge-to-edge area carry the screen’s subject. In the library, lead with the selected game’s wide artwork, running up behind the header, and keep its title and actions readable over any picture in both themes. In the installer, lead with the current step. Use the player’s own titles and artwork. Covers are images with a title below, without a second container around them.
 
 Keep a common text gutter and let selection feedback reach the edges of a row. Let layouts reflow as windows narrow or text grows. Keep names readable, offer the full value when truncated and reserve space for images and changing numbers.
 
@@ -60,7 +60,11 @@ Use actual library and process state. Unknown playtime, missing art and unavaila
 
 Use native controls, dialogs, keyboard shortcuts and accessible names. Make the full target interactive. Give drag and drop a keyboard and file chooser equivalent. Keep search, active filters and Clear easy to find. Loading results should never move focus or replace newer input.
 
-Typing, filtering, launching and repeated actions need immediate feedback with no travel. For a press, use a subtle response over 100–150 ms. Keep ordinary transitions under 300 ms and larger overlays under 500 ms. Enter with ease-out, keep timed progress linear and allow an in-flight transition to reverse. Never scale from zero. Reserve expressive motion for rare milestones. When animations are off, preserve state changes, focus and progress without travel.
+Anything the keyboard triggers is immediate: arrow keys, typing, Enter, Escape and tab shortcuts never animate. Pointer actions and rare moments can be expressive. Give each screen one signature moment, such as artwork arriving after an import, a game page rising beneath its hero, or a new theme sweeping across the window.
+
+Things arrive and leave with `cubic-bezier(.23,1,.32,1)` over 180–260 ms and leave a little faster. Things that move on screen use `cubic-bezier(.77,0,.175,1)` over 250 ms. Large surfaces use `cubic-bezier(.32,.72,0,1)` over 350–450 ms. A press scales to .97 over 140 ms. Keep timed progress linear. Never scale from zero or ease in.
+
+Use one entrance per container. When several items arrive together, stagger only the first eight, with shrinking gaps and under 300 ms in total. Motion can always be interrupted, never blocks a click and never delays the first frame. Animate only transform and opacity, and run nothing while the window is idle. When animations are off, drop movement and keep state changes, focus, progress and short fades.
 
 ## Review the running app
 
