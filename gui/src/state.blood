@@ -266,6 +266,7 @@ pub struct S {
     pub rc: Rc = Rc {}
     pub settings: Settings = Settings {}
     pub up: Up = Up {}
+    pub hero: Heroes = Heroes {}
 }
 
 pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }
