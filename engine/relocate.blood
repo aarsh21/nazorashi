@@ -115,6 +115,18 @@ priv fn publish_move(id: str, plan: MovePlan, state: LibraryState, original: Vec
     }
 }
 
+priv fn checksum_folder_identity(dir: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let spec = identity_at(dir)?
+    let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail EngineError { text: "Could not check the MD5 folder." } }
+    for entry in files {
+        let name = std.text.ascii_lower_str(entry.name)
+        let checksum = name.ends_with(".md5") || name.ends_with(".sfv") || name == "quicksfv.exe" || name == "quicksfv.ini"
+        if !(entry.kind is .File) || !checksum { fail EngineError { text: "Review the extra files in the MD5 folder before cleaning up." } }
+        spec.push(identity_at(std.path.join(dir, entry.name))?)
+    }
+    spec
+}
+
 priv fn cleanup_plan(setup: str) -> CleanupPlan needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
     let storage = storage_paths()?
     let file = resolve_file(setup, "installer")?
@@ -140,7 +152,12 @@ priv fn cleanup_plan(setup: str) -> CleanupPlan needs { std.sys.Fs, std.sys.Env 
     let spec = "$folder_identity|${identity_at(file)?}"
     for entry in files {
         let path = std.path.join(dir, entry.name)
-        if !(entry.kind is .File) || (path != file && !ascii_ends_with(entry.name, ".bin") && !ascii_ends_with(entry.name, ".md5") && !ascii_ends_with(entry.name, ".sfv")) {
+        if entry.kind is .Dir && ascii_equals(entry.name, "MD5") {
+            spec.push(checksum_folder_identity(path)?)
+            continue
+        }
+        let verify = ascii_equals(entry.name, "Verify BIN files before installation.bat")
+        if !(entry.kind is .File) || (path != file && !verify && !ascii_ends_with(entry.name, ".bin") && !ascii_ends_with(entry.name, ".md5") && !ascii_ends_with(entry.name, ".sfv")) {
             fail EngineError { text: "This folder contains other items. Review it in your file manager." }
         }
         spec.push(identity_at(path)?)
@@ -163,7 +180,7 @@ priv fn location_cli(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process
         defer std.sys.Fs.close_quiet(move gate)
         let plan = cleanup_plan(args[1])?
         if args[2] != plan.token { fail EngineError { text: "The installer folder changed. Review it again." } }
-        let cmd = std.sys.command("/usr/bin/gio")
+        let cmd = std.sys.command(ri_tool("gio")?)
         for arg in ["trash", "--", plan.path.clone()] { std.sys.arg(mut cmd, arg) }
         let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail EngineError { text: "Trash is unavailable." } }
         if !(out.status is .Code(0)) { fail EngineError { text: "The installer folder could not be moved to Trash." } }
