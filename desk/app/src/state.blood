@@ -82,6 +82,8 @@ pub struct S {
     pub asked: Set<str> = Set.new()
     pub hunted: Set<str> = Set.new()
     pub running: Vec<str> = []
+    pub stuck: Map<str, str> = Map.new()
+    pub copy: str = ""
     pub toast: str = ""
     pub toast_bad: bool = false
     pub toast_turn: u64 = 0
