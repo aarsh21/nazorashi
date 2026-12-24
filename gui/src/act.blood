@@ -484,7 +484,7 @@ pub fn on_picked(d: u64, res: u64, what: u64) needs { Gtk, Cb } {
 
 priv fn run_setup() needs { Gtk, Cb } {
     let u = ui()
-    let (setup, already) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.setup.clone(), s.installing) }
+    let (setup, already) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.setup.clone(), s.installing || s.landing.is_some()) }
     if setup.is_empty() || already { return }
     if !is_file(setup) {
         complain("The installer has moved", "There's no file at ${short(setup)} any more. Choose it again.", "")
@@ -990,6 +990,10 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
     if what == T_PHASE { return phase_tick() }
+    if what == T_LANDED {
+        land_now()
+        return 0
+    }
     if what == T_LOOKED {
         looked()
         return 0

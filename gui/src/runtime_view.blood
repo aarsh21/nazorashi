@@ -482,6 +482,7 @@ pub fn rt_setup_field(first: u64) -> u64 needs { Gtk, Cb } {
     rc_args_field(col)
     let whole = vbox(0, c"rt-setup")
     f.more = rt_expander(whole, col, 8)
+    Gtk.halign(f.more, CENTER)
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.rt.setup = f }
     whole
 }

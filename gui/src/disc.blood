@@ -1,6 +1,6 @@
 namespace naz
 
-pub const DISC_W: i32 = 360
+pub const DISC_W: i32 = 392
 pub const DISC_H: i32 = 208
 const TURN_US: f64 = 1_600_000.0
 const SLIDE_US: f64 = 420_000.0

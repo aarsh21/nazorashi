@@ -535,7 +535,7 @@ pub fn sync_setup_art() needs { Gtk, Cb } {
 pub fn sync_install() needs { Gtk, Cb } {
     let u = ui()
     let (setup, scanning, busy, done, wine) = std.hot.with_box_mut<S, (str, bool, bool, bool, bool)>(st()) { mut s =>
-        (s.setup.clone(), s.scanning, s.installing, s.installed, windows_ready(s))
+        (s.setup.clone(), s.scanning, s.installing || s.landing.is_some(), s.installed, windows_ready(s))
     }
     let (some, games, note, carried, pack) = std.hot.with_box_mut<S, (bool, bool, str, str, Option<Pack>)>(st()) { mut s =>
         let c = if s.carried is .Some(m) { m.title.clone() } else { "" }
@@ -543,7 +543,7 @@ pub fn sync_install() needs { Gtk, Cb } {
     }
     let missing = if pack is .Some(p) { p.incomplete } else { false }
     let halting = is_stopping(STOP_SETUP)
-    let (seen, own, wrong) = std.hot.with_box_mut<S, (bool, bool, bool)>(st()) { mut s => (s.looked, s.settings.own_prefix, !s.install_wrong.is_empty()) }
+    let (seen, own, wrong, landing) = std.hot.with_box_mut<S, (bool, bool, bool, bool)>(st()) { mut s => (s.looked, s.settings.own_prefix, !s.install_wrong.is_empty(), s.landing.is_some()) }
     let chosen = !setup.is_empty()
     let ready = chosen && wine
     let shelf = wine && some && !chosen
@@ -561,7 +561,7 @@ pub fn sync_install() needs { Gtk, Cb } {
     show(u.setup_path, idle)
     show(u.setup.warn, idle && missing)
     let question = if wrong { "Setup reported a problem, so the game may be incomplete. Which one starts the game?" } else { "Which one starts the game?" }
-    put(u.run_note, if halting { "Stopping the installer" } else if busy { phase_note() } else if !wine { "Your package manager has it. You can also get a runner from a Windows game's Compatibility settings." } else if done && games { question } else if done { "Setup finished without installing anything new." } else { "" })
+    put(u.run_note, if halting { "Stopping the installer" } else if landing { "Adding it to your library" } else if busy { phase_note() } else if !wine { "Your package manager has it. You can also get a runner from a Windows game's Compatibility settings." } else if done && games { question } else if done { "Setup finished without installing anything new." } else { "" })
     show(u.run_row, busy || done || !wine)
     show(u.run_spin, false)
     put(u.scan_note, note)
@@ -577,7 +577,7 @@ pub fn sync_install() needs { Gtk, Cb } {
     Gtk.button_label(u.run, if done { c"Run again" } else { c"Install" })
     swap_class(u.run, c"go", !done || !games)
     swap_class(u.run, c"line", done && games)
-    show(u.setup.stop, busy)
+    show(u.setup.stop, busy && !landing)
     enable(u.setup.stop, !halting)
     show(u.setup.dress, idle && cover_of(setup).is_empty())
     show(u.pick, wine && !busy && !chosen && !hold)

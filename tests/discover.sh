@@ -8,7 +8,7 @@ mode=${1:-browse}
 launcher=${LAUNCHER:-build/nazorashi}
 engine=${ENGINE:-build/nazorashi-engine}
 data="$XDG_DATA_HOME/nazorashi"
-prefix="$data/wineprefix"
+prefix="$data/prefixes/summit"
 game="$prefix/drive_c/Test Game"
 cover="$XDG_CACHE_HOME/nazorashi/covers/0123456789abcdef0123456789abcdef.jpg"
 mkdir -p "$profile/bin" "$profile/My Downloads" "$XDG_CONFIG_HOME"
@@ -116,12 +116,7 @@ if test "$mode" = download; then
     test ! -e "$game/play.exe"
     activate run
     expect_file "$game/play.exe" 60
-    sleep 1
-    xdotool windowfocus "$window"
-    xdotool key Return
-    sleep 0.6
-    activate d-save
-    expect_file "$data/library.json"
+    expect_file "$data/library.json" 30
     test ! -e "$game/played.txt"
     sleep 0.5
     activate dl-clean

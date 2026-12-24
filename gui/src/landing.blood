@@ -2,6 +2,8 @@ namespace naz
 
 pub const T_PHASE: u64 = 810
 pub const T_LOOKED: u64 = 811
+pub const T_LANDED: u64 = 812
+const SETTLE_MS: u32 = 520
 pub const PHASE_MS: u32 = 300
 const LOOK_MS: u32 = 250
 const SHOWN_PROGRAMS: u64 = 12
@@ -93,6 +95,7 @@ pub fn land_game(path: str) needs { Gtk, Cb } {
     let title = if known.is_empty() { guess_title(path) } else { known }
     let land = Landing { title: title.clone(), path: path.clone(), setup: setup.clone() }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.landing = .Some(land.clone()) }
+    sync_install()
     let have = std.hot.with_box_mut<S, bool>(st()) { mut s =>
         for g in s.games { if g.path == path { return true } }
         false
@@ -112,7 +115,15 @@ pub fn landed(land: Landing, ok: bool, wrong: str) needs { Gtk, Cb } {
         complain("${land.title} wasn't added", "The game is installed. Choose its file to try again.", wrong)
         return
     }
-    let before = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+    disc_rest()
+    sync_install()
+    let moving = std.hot.with_box_mut<S, bool>(st()) { mut s => s.disc.ticking && s.tab == 1 }
+    if moving { let _ = Gtk.g_timeout(SETTLE_MS, Cb.timer(), T_LANDED) } else { land_now() }
+}
+
+pub fn land_now() needs { Gtk, Cb } {
+    let .Some(land) = (std.hot.with_box_mut<S, Option<Landing>>(st()) { mut s => s.landing.clone() }) else { return }
+    let free = std.hot.with_box_mut<S, bool>(st()) { mut s =>
         s.new_runner = s.install_runner.clone()
         s.new_path = land.path.clone()
         s.setup = ""
@@ -125,15 +136,14 @@ pub fn landed(land: Landing, ok: bool, wrong: str) needs { Gtk, Cb } {
         s.lib.collection = ""
         s.dlg.win == 0
     }
-    disc_rest()
     sync_install()
-    if before { land_in_library() }
+    if free { land_in_library() }
     if !dl_offer_cleanup(land.setup, land.title) { toast("${land.title} is ready to play") }
     refresh()
 }
 
 pub fn land_shown() -> bool needs { Gtk, Cb } {
-    let landing = std.hot.with_box_mut<S, Option<Landing>>(st()) { mut s => std.mem.take(mut s.landing) }
+    let landing = std.hot.with_box_mut<S, Option<Landing>>(st()) { mut s => if s.setup.is_empty() { std.mem.take(mut s.landing) } else { .None } }
     let .Some(land) = landing else { return false }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         for g in s.games { if g.path == land.path { s.selected = g.id.clone() } }
