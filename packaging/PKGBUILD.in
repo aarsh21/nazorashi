@@ -4,7 +4,11 @@ pkgrel=1
 pkgdesc='Linux game library and Wine installer launcher'
 arch=('@ARCH@')
 depends=('glibc>=2.36' 'gtk4>=4.16' 'libadwaita>=1.6' 'pango' 'gdk-pixbuf2' 'glib2' 'cairo')
-optdepends=('wine: Windows games and installers' 'curl: online catalog' 'xdg-utils: open listings and magnet links')
+optdepends=('wine: Windows games and installers' 'curl: catalog, direct downloads and runner builds' 'xdg-utils: open listings and magnet links'
+            'libarchive: extract verified runner builds' 'winetricks: install Windows components'
+            'umu-launcher: run games with Proton' 'rclone: remote save backups'
+            'gamemode: game performance settings' 'mangohud: performance overlay'
+            'gamescope: nested compositor' 'util-linux: limit CPU affinity')
 source=('nazorashi-linux-@ARCH@.tar.gz')
 sha256sums=('@SHA256@')
 options=('!debug' '!strip')

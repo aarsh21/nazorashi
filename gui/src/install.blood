@@ -15,7 +15,7 @@ priv fn setup_frame(mut u: Ui) -> u64 needs { Gtk, Cb } {
     frame
 }
 
-priv fn prefix_field(mut u: Ui) -> u64 needs { Gtk } {
+priv fn prefix_field(mut u: Ui) -> u64 needs { Gtk, Cb } {
     u.prefix_box = vbox(6, c"prefix")
     Gtk.size_req(u.prefix_box, 400, -1)
     Gtk.halign(u.prefix_box, CENTER)
@@ -30,6 +30,7 @@ priv fn prefix_field(mut u: Ui) -> u64 needs { Gtk } {
     Gtk.append(row, grow(u.prefix))
     Gtk.append(row, button(c"Browse…", c"line", c"app.prefix"))
     Gtk.append(u.prefix_box, row)
+    Gtk.append(u.prefix_box, rt_setup_field())
     u.prefix_box
 }
 
@@ -117,6 +118,7 @@ pub fn install_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     u.setup.game_list = game_list
     Gtk.append(col, games)
     Gtk.append(col, prefix_field(mut u))
+    rc_summary(col)
     Gtk.append(col, install_actions(mut u))
     sc
 }
@@ -260,7 +262,7 @@ pub fn return_focus() needs { Gtk } {
     else { enter_list(u.scan_list) }
 }
 
-priv fn title_of(path: str) -> str needs { Gtk } {
+pub fn title_of(path: str) -> str needs { Gtk } {
     let (chosen, dir, told) = std.hot.with_box_mut<S, (str, str, str)>(st()) { mut s =>
         let m = if s.matched.get_view(path) is .Some(m) { m.title.clone() } else { "" }
         let p = if s.packs.get_view(path) is .Some(p) { p.title.clone() } else { "" }
@@ -297,6 +299,11 @@ priv fn found_row(list: u64, title: str, path: str) -> u64 needs { Gtk } {
     Gtk.listbox_append(list, row)
     Gtk.g_set(size, c"title", a)
     size
+}
+
+pub fn refill_setups() needs { Gtk, Cb } {
+    fill_setups()
+    sync_install()
 }
 
 priv fn fill_setups() needs { Gtk } {
@@ -355,6 +362,7 @@ pub fn inspected(path: str, queued: bool, ok: bool, said: str, wrong: str) needs
 }
 
 pub fn choose_setup(path: str) needs { Gtk, Cb } {
+    if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.setup != path }) { rt_setup_reset() }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.setup = path.clone()
         s.installed = false
@@ -510,7 +518,7 @@ pub fn sync_install() needs { Gtk, Cb } {
     hint(u.setup_path, setup)
     show(u.setup_path, ready && !done)
     show(u.setup.warn, ready && missing && !busy && !done)
-    put(u.run_note, if busy { "The installer is open. Note the folder it installs to." } else if !wine { "Your package manager has it." } else if done && games { "Which file starts the game?" } else if done { "Installer closed. Now add the game it installed." } else { "" })
+    put(u.run_note, if busy { rc_run_note(rt_setup_note()) } else if !wine { "Your package manager has it." } else if done && games { "Which file starts the game?" } else if done { "Installer closed. Now add the game it installed." } else { "" })
     show(u.run_row, busy || done || !wine)
     show(u.run_spin, busy)
     put(u.scan_note, note)
@@ -542,4 +550,5 @@ pub fn sync_install() needs { Gtk, Cb } {
     show(u.setup.back, ready && some && !busy)
     show(u.setup.free, bare && !carried.is_empty())
     sync_setup_art()
+    rc_sum()
 }

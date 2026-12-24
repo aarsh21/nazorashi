@@ -63,6 +63,7 @@ pub struct Ui {
     pub tray: Tray = Tray {}
     pub look: Look = Look {}
     pub setup: Setup = Setup {}
+    pub lib: LibUi = LibUi {}
 }
 
 @derive(Copy, Default)
@@ -131,6 +132,7 @@ pub struct Dlg {
     pub prefix: u64 = 0
     pub prefix_row: u64 = 0
     pub options: u64 = 0
+    pub more: u64 = 0
     pub launch: u64 = 0
     pub cwd: u64 = 0
     pub cwd_note: u64 = 0
@@ -156,9 +158,17 @@ pub enum Job {
     Candidates { setup: str }
     Lookup { turn: u64 }
     ListingOpened
-    Magnet
-    TransferDone
+    Magnet { id: u64, turn: u64 }
+    TransferDone { id: u64 }
+    DlFiles { id: u64, turn: u64 }
+    DlCleanPlan { setup: str }
+    DlClean
     Art { id: str, path: str }
+    DcDetails { turn: u64 }
+    DcShot { turn: u64, at: u64, large: bool, path: str, part: str }
+    Library { task: LibTask }
+    Rt { what: u64, id: str, title: str, arg: str, turn: u64 }
+    Rc { what: u64, item: RcItem, turn: u64 }
 }
 
 pub struct S {
@@ -225,19 +235,19 @@ pub struct S {
     pub page: u64 = 1
     pub last_page: bool = false
     pub opening: bool = false
-    pub resolving: bool = false
     pub download_label: u64 = 0
     pub confirming: Option<Transfer> = .None
     pub forward: bool = false
-    pub downloading: bool = false
-    pub stopping: bool = false
-    pub transfer: Option<Transfer> = .None
-    pub tick: u32 = 0
+    pub dl: Dl = Dl {}
     pub turn: u64 = 0
     pub look_fail: str = ""
     pub fetching: Vec<str> = []
     pub look_for: str = ""
     pub look_setup: str = ""
+    pub dc: Dc = Dc {}
+    pub lib: Lib = Lib {}
+    pub rt: Rt = Rt {}
+    pub rc: Rc = Rc {}
 }
 
 pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }
@@ -274,7 +284,7 @@ pub fn is_uninstalling(id: str) -> bool needs { Gtk } {
 pub fn is_held(id: str) -> bool needs { Gtk } {
     std.hot.with_box_mut<S, bool>(st()) { mut s =>
         let asked = if s.leaving is .Some(l) { l.id == id } else { false }
-        asked || s.uninstalling.contains(id)
+        asked || s.uninstalling.contains(id) || s.lib.asking == id || s.lib.work.contains(id) || (!s.rt.kit_id.is_empty() && s.rt.kit_id == id)
     }
 }
 

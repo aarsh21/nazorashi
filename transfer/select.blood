@@ -1,0 +1,82 @@
+namespace transfer
+
+pub const METADATA_TIMEOUT: u64 = 10_000_000_000
+
+@derive(std.Json)
+pub struct Options {
+    pub download: u64 = 0
+    pub upload: u64 = 0
+    pub skip: Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct Listing {
+    pub index: u64
+    pub path: str
+    pub bytes: u64
+}
+
+pub fn parse_options(text: str) -> Options fails { std.json.Bad } {
+    std.json.decode<Options>(text)?
+}
+
+fn limit(bytes: u64) -> i32 {
+    if bytes == 0 { -1 } else if bytes > 2_147_483_647 { 2_147_483_647 } else { bytes.to_i32() }
+}
+
+pub fn priorities(skip: Vec<u64>) -> Vec<btorrent.Priority> {
+    if skip.is_empty() { return [] }
+    let highest: u64 = 0
+    for index in skip { if index <= 1_000_000 && index > highest { highest = index } }
+    let out = Vec.filled(highest + 1, btorrent.Priority.NORMAL)
+    for index in skip { if index <= highest { out[index] = btorrent.Priority.SKIP } }
+    out
+}
+
+pub fn apply_options(mut params: btorrent.AddTorrent, options: Options) {
+    params.download_limit = limit(options.download)
+    params.upload_limit = limit(options.upload)
+    if options.skip.is_empty() { return }
+    params.file_priorities = priorities(options.skip)
+}
+
+fn listings(layout: btorrent.FileLayout) -> Vec<Listing> {
+    let out: Vec<Listing> = []
+    for i in 0..layout.files.len() {
+        let f = layout.files[i]
+        if !f.pad { out.push(Listing { index: i, path: f.path.clone(), bytes: f.size }) }
+    }
+    out
+}
+
+pub fn inspect_files(source: str, timeout: u64, move settings: btorrent.Settings) -> Vec<Listing> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error, btorrent.Fault } {
+    if !source.starts_with("magnet:") {
+        let params = btorrent.load_torrent(source, ".", btorrent.TorrentLimits {})?
+        let .Some(m) = params.metainfo else { fail btorrent.Fault.of(.NoMetadata) }
+        return listings(m.layout)
+    }
+    let params = btorrent.AddTorrent.from_magnet(source, ".")?
+    params.flags.paused = false
+    params.flags.auto_managed = false
+    params.flags.default_dont_download = true
+    params.file_priorities = Vec.filled(100, btorrent.Priority.SKIP)
+    let (session, lanes) = btorrent.start(btorrent.Config { settings, lanes: 1 })?
+    defer lanes.close()
+    scope {
+        let work = fork { lanes.run() }
+        defer work.join_ok()
+        defer session.stop()
+        let torrent = session.add(move params)?.torrent
+        let began = std.sys.Clock.now()
+        loop {
+            let _ = session.wait_alerts(100_000_000)?
+            let now = session.status(torrent)?
+            if now.error is .Some(e) { fail btorrent.Error.native(e) }
+            if now.has_metadata {
+                let layout = session.layout(torrent)?
+                return listings(layout)
+            }
+            if std.sys.Clock.now() - began >= timeout { fail btorrent.Fault.of(.TimedOut) }
+        }
+    }
+}

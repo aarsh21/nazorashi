@@ -61,6 +61,11 @@ smoke: all
 	sh tests/smoke.sh
 	sh tests/launch.sh
 	sh tests/uninstall.sh
+	sh tests/library.sh
+	sh tests/runtime.sh
+	sh tests/runner-install.sh
+	sh tests/maintenance.sh
+	sh tests/direct.sh
 
 .PHONY: transfer-test
 transfer-test: build/nazorashi-transfer build/loopback
@@ -118,6 +123,8 @@ window-test: all
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/match.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/match.sh bare
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discover.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/steam.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/desktop-features.sh
 
 .PHONY: download-test
 download-test: all wine-fixture build/loopback

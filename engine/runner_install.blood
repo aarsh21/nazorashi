@@ -1,0 +1,775 @@
+namespace engine
+
+const RI_MAX_API_BYTES: u64 = 2097152
+const RI_MAX_CHECKSUM_BYTES: u64 = 65536
+const RI_MAX_LIST_BYTES: u64 = 33554432
+const RI_MAX_ARCHIVE_BYTES: u64 = 4294967296
+const RI_MAX_PATH_BYTES: u64 = 4096
+const RI_MAX_MEMBERS: u64 = 300000
+const RI_MAX_TREE_ENTRIES: u64 = 300000
+const RI_MAX_TREE_DIRS: u64 = 50000
+const RI_MAX_DEPTH: u64 = 64
+const RI_API_MAX_SECONDS: str = "30"
+const RI_API_MAX_BYTES: str = "2097152"
+const RI_CHECKSUM_MAX_SECONDS: str = "30"
+const RI_CHECKSUM_MAX_BYTES: str = "65536"
+const RI_DOWNLOAD_MAX_SECONDS: str = "1800"
+const RI_DOWNLOAD_MAX_BYTES: str = "4294967296"
+const RI_API_TIMEOUT_NS: u64 = 35000000000
+const RI_CHECKSUM_TIMEOUT_NS: u64 = 35000000000
+const RI_DOWNLOAD_TIMEOUT_NS: u64 = 1830000000000
+const RI_HASH_TIMEOUT_NS: u64 = 600000000000
+const RI_LIST_TIMEOUT_NS: u64 = 180000000000
+const RI_EXTRACT_TIMEOUT_NS: u64 = 1800000000000
+
+@derive(std.Json)
+struct RunnerReleaseAsset {
+    name: str
+    digest: Option<str>
+    browser_download_url: str
+    size: Option<u64>
+}
+
+@derive(std.Json)
+struct RunnerRelease {
+    tag_name: str
+    draft: bool = false
+    prerelease: bool = false
+    assets: Vec<RunnerReleaseAsset>
+}
+
+struct RunnerCheckSource {
+    name: str
+    url: str
+    algorithm: str
+}
+
+struct RunnerChoice {
+    asset_name: str
+    archive_url: str
+    digest: Option<str>
+    checksum: Option<RunnerCheckSource>
+}
+
+struct RunnerExpected {
+    algorithm: str
+    hex: str
+}
+
+struct RunnerWalkItem {
+    path: str
+    rel: str
+    depth: u64
+}
+
+struct RunnerLimits {
+    max_seconds: str
+    max_bytes: str
+    timeout_ns: u64
+}
+
+priv fn ri_has_nul(s: str) -> bool {
+    std.text.find_byte_in(s, 0u64, s.len, 0u8) < s.len
+}
+
+priv fn ri_bad_text(s: str) -> bool {
+    if ri_has_nul(s) { return true }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 32u8 || c == 127u8 { return true }
+    }
+    false
+}
+
+priv fn ri_ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn ri_is_hex(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let c = ri_ascii_lower(s.byte(i))
+        let digit = c >= '0' && c <= '9'
+        let letter = c >= 'a' && c <= 'f'
+        if !digit && !letter { return false }
+    }
+    true
+}
+
+priv fn ri_hex_eq(a: str, b: str) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len() {
+        if ri_ascii_lower(a.byte(i)) != ri_ascii_lower(b.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn ri_base_name(path: str) -> str {
+    let end = path.len()
+    while end > 0u64 && path.byte(end - 1u64) == '/' { end -= 1u64 }
+    if end == 0u64 { return "/" }
+    let i = end
+    while i > 0u64 && path.byte(i - 1u64) != '/' { i -= 1u64 }
+    path[i..end].clone()
+}
+
+priv fn ri_first_word(s: str) -> str {
+    let end = s.len()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            end = i
+            break
+        }
+    }
+    s[0..end].clone()
+}
+
+priv fn ri_label(kind: str) -> str {
+    if kind == "ge-proton" { "GE-Proton" } else { "Wine-GE" }
+}
+
+priv fn ri_release_url(kind: str) -> str {
+    if kind == "ge-proton" {
+        "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest"
+    } else {
+        "https://api.github.com/repos/GloriousEggroll/wine-ge-custom/releases/latest"
+    }
+}
+
+priv fn ri_arch() -> str {
+    if std.os.host_cpu() is std.os.CpuArch.Aarch64 { "aarch64" } else { "x86_64" }
+}
+
+priv fn ri_tool(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    match std.sys.which(name, std.sys.WhichMode.BinaryOnly) {
+        .Some(path) => path,
+        .None => fail EngineError { text: "$name is not installed. Install $name and try again." },
+    }
+}
+
+priv fn ri_env() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        out.push("${pair.0}=${pair.1}")
+    }
+    out
+}
+
+priv fn ri_https_url(raw: str) -> bool {
+    if raw.len() < 8u64 || raw.len() > 2048u64 || ri_bad_text(raw) { return false }
+    raw.starts_with("https://")
+}
+
+priv fn ri_safe_asset_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 255u64 || ri_bad_text(name) { return false }
+    if name == "." || name == ".." || name.starts_with("/") { return false }
+    if name.contains("/") || name.contains("\\") { return false }
+    true
+}
+
+priv fn ri_remove_suffix(name: str, suffix: str) -> str {
+    if name.len() >= suffix.len() && name.ends_with(suffix) {
+        return name[0..name.len() - suffix.len()].clone()
+    }
+    ""
+}
+
+priv fn ri_archive_stem(name: str) -> str {
+    for suffix in [".tar.gz", ".tar.xz", ".tar.zst", ".tar.bz2", ".tar"] {
+        let stem = ri_remove_suffix(name, suffix)
+        if !stem.is_empty() { return stem }
+    }
+    ""
+}
+
+priv fn ri_checksum_algorithm(name: str) -> str {
+    for suffix in [".sha256sum", ".sha256", ".sha256sums", ".sha256sum.txt"] {
+        if name.ends_with(suffix) { return "sha256" }
+    }
+    for suffix in [".sha512sum", ".sha512", ".sha512sums"] {
+        if name.ends_with(suffix) { return "sha512" }
+    }
+    ""
+}
+
+priv fn ri_checksum_paired(asset_name: str, archive_name: str, algorithm: str) -> bool {
+    let stem = ri_archive_stem(archive_name)
+    let suffixes: Vec<str> = []
+    if algorithm == "sha256" {
+        for suffix in [".sha256sum", ".sha256", ".sha256sums", ".sha256sum.txt"] { suffixes.push(suffix.clone()) }
+    } else {
+        for suffix in [".sha512sum", ".sha512", ".sha512sums"] { suffixes.push(suffix.clone()) }
+    }
+    for suffix in suffixes {
+        if asset_name == "${stem}$suffix" || asset_name == "${archive_name}$suffix" { return true }
+    }
+    false
+}
+
+priv fn ri_http_command(program: str, max_seconds: str, max_bytes: str) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for arg in ["-q", "--fail", "--silent", "--show-error", "--location", "--globoff", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15", "--max-time", max_seconds.clone(), "--max-redirs", "5", "--max-filesize", max_bytes.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    cmd
+}
+
+priv fn ri_api_command(curl: str, url: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = ri_http_command(curl, RI_API_MAX_SECONDS, RI_API_MAX_BYTES)
+    std.sys.arg(mut cmd, "--compressed")
+    std.sys.arg(mut cmd, "--header")
+    std.sys.arg(mut cmd, "Accept: application/vnd.github+json")
+    std.sys.arg(mut cmd, "--header")
+    std.sys.arg(mut cmd, "User-Agent: nazorashi-runner-install")
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, url)
+    cmd.env = Option.Some(ri_env())
+    std.sys.timeout(mut cmd, RI_API_TIMEOUT_NS)
+    cmd
+}
+
+priv fn ri_download_command(curl: str, url: str, dest: str, limits: RunnerLimits) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = ri_http_command(curl, limits.max_seconds, limits.max_bytes)
+    std.sys.arg(mut cmd, "--output")
+    std.sys.arg(mut cmd, dest)
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, url)
+    cmd.env = Option.Some(ri_env())
+    cmd.stdout = std.sys.Stream.Null
+    std.sys.timeout(mut cmd, limits.timeout_ns)
+    cmd
+}
+
+priv fn ri_run_checked(cmd: std.sys.Command, what: str) -> std.sys.Output needs { std.sys.Process } fails { EngineError } {
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "$what failed: ${kind.message()}" },
+    }
+    if !(out.status is std.sys.Exit.Code { code: 0u8 }) {
+        fail EngineError { text: "$what failed." }
+    }
+    out
+}
+
+priv fn ri_fetch_release(kind: str, curl: str) -> RunnerRelease
+    needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+    let label = ri_label(kind)
+    let cmd = ri_api_command(curl, ri_release_url(kind))
+    let out = ri_run_checked(cmd, "Looking up the latest $label release")?
+    if out.stdout.is_empty() || out.stdout.len() > RI_MAX_API_BYTES {
+        fail EngineError { text: "The $label release information was empty or too large." }
+    }
+    let release = std.json.decode<RunnerRelease>(out.stdout) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The $label release information could not be read." },
+    }
+    if release.draft || release.prerelease {
+        fail EngineError { text: "The latest $label release is not a stable release." }
+    }
+    if release.tag_name.trim().is_empty() || release.tag_name.len() > 256u64 {
+        fail EngineError { text: "The latest $label release has no valid tag." }
+    }
+    release
+}
+
+priv fn ri_archive_matches(name: str, kind: str, exact: bool) -> bool {
+    if kind == "ge-proton" {
+        if !name.starts_with("GE-Proton") || !name.ends_with(".tar.gz") { return false }
+        if exact { name.ends_with("-${ri_arch()}.tar.gz") } else { true }
+    } else {
+        if !name.starts_with("wine-lutris-") || !name.ends_with(".tar.xz") { return false }
+        if exact { name.ends_with("-${ri_arch()}.tar.xz") } else { true }
+    }
+}
+
+priv fn ri_pick_archive_asset(release: RunnerRelease, kind: str) -> RunnerReleaseAsset
+    fails { EngineError } {
+    let exact: Option<u64> = .None
+    let fallback: Option<u64> = .None
+    for i in 0..release.assets.len() {
+        let name = release.assets[i].name.clone()
+        if !ri_safe_asset_name(name) { continue }
+        if ri_archive_matches(name, kind, true) {
+            if exact is .None { exact = .Some(i) }
+        } else if ri_archive_matches(name, kind, false) {
+            if fallback is .None { fallback = .Some(i) }
+        }
+    }
+    let index = match exact {
+        .Some(i) => i,
+        .None => match fallback {
+            .Some(i) => i,
+            .None => fail EngineError { text: "The latest ${ri_label(kind)} release has no runner archive." },
+        },
+    }
+    let asset = release.assets[index].clone()
+    if !ri_https_url(asset.browser_download_url) {
+        fail EngineError { text: "The runner archive address is not a secure GitHub URL." }
+    }
+    if asset.size is .Some(size) {
+        if size == 0u64 || size > RI_MAX_ARCHIVE_BYTES {
+            fail EngineError { text: "The runner archive size is not acceptable." }
+        }
+    }
+    asset
+}
+
+priv fn ri_pick_checksum(release: RunnerRelease, archive_name: str) -> RunnerCheckSource
+    fails { EngineError } {
+    let stem = ri_archive_stem(archive_name)
+    let exact256: Option<RunnerCheckSource> = .None
+    let exact512: Option<RunnerCheckSource> = .None
+    let any256: Option<RunnerCheckSource> = .None
+    let any512: Option<RunnerCheckSource> = .None
+    for i in 0..release.assets.len() {
+        let name = release.assets[i].name.clone()
+        if !ri_safe_asset_name(name) || !ri_https_url(release.assets[i].browser_download_url) { continue }
+        let algorithm = ri_checksum_algorithm(name)
+        if algorithm.is_empty() { continue }
+        let paired = !stem.is_empty() && ri_checksum_paired(name, archive_name, algorithm)
+        let url = release.assets[i].browser_download_url.clone()
+        if algorithm == "sha256" {
+            if paired && exact256 is .None {
+                exact256 = .Some(RunnerCheckSource { name: name, url, algorithm })
+            } else if any256 is .None {
+                any256 = .Some(RunnerCheckSource { name: name, url, algorithm })
+            }
+        } else if paired && exact512 is .None {
+            exact512 = .Some(RunnerCheckSource { name: name, url, algorithm })
+        } else if any512 is .None {
+            any512 = .Some(RunnerCheckSource { name: name, url, algorithm })
+        }
+    }
+    if exact256 is .Some(source) { return source }
+    if exact512 is .Some(source) { return source }
+    if any256 is .Some(source) { return source }
+    if any512 is .Some(source) { return source }
+    fail EngineError { text: "The release has no official checksum for $archive_name." }
+}
+
+priv fn ri_parse_digest(raw: str) -> RunnerExpected fails { EngineError } {
+    let text = raw.trim()
+    if text.starts_with("sha256:") {
+        let hex = text[7..text.len()].clone()
+        if hex.len() == 64u64 && ri_is_hex(hex) {
+            return RunnerExpected { algorithm: "sha256", hex }
+        }
+    }
+    if text.starts_with("sha512:") {
+        let hex = text[7..text.len()].clone()
+        if hex.len() == 128u64 && ri_is_hex(hex) {
+            return RunnerExpected { algorithm: "sha512", hex }
+        }
+    }
+    fail EngineError { text: "The official release digest is not a valid SHA-256 or SHA-512 checksum." }
+}
+
+priv fn ri_parse_checksum_text(text: str, archive_name: str, hash_len: u64) -> Option<str> {
+    let fallback: Option<str> = .None
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let cut = line.len()
+        for i in 0..line.len() {
+            let c = line.byte(i)
+            if c == ' ' || c == '\t' {
+                cut = i
+                break
+            }
+        }
+        if cut == 0u64 { continue }
+        if cut >= line.len() {
+            let only = line.clone()
+            if only.len() == hash_len && ri_is_hex(only) {
+                if fallback is .None { fallback = .Some(only) }
+            }
+            continue
+        }
+        let hash = line[0..cut].clone()
+        if hash.len() != hash_len || !ri_is_hex(hash) { continue }
+        let rest = line[cut..line.len()].trim()
+        if rest.is_empty() {
+            if fallback is .None { fallback = .Some(hash) }
+            continue
+        }
+        let name = if rest.starts_with("*") {
+            rest[1..rest.len()].trim().clone()
+        } else {
+            rest.clone()
+        }
+        if name == archive_name || ri_base_name(name) == archive_name { return .Some(hash) }
+    }
+    fallback
+}
+
+priv fn ri_choose(release: RunnerRelease, kind: str) -> RunnerChoice fails { EngineError } {
+    let asset = ri_pick_archive_asset(release, kind)?
+    let raw_digest: Option<str> = match asset.digest {
+        .Some(raw) => {
+            let trimmed = raw.trim().clone()
+            if trimmed.is_empty() { .None } else { .Some(trimmed) }
+        },
+        .None => .None,
+    }
+    if raw_digest is .Some(raw) {
+        let _ = ri_parse_digest(raw)?
+    }
+    let checksum: Option<RunnerCheckSource> = if raw_digest is .Some(_) {
+        .None
+    } else {
+        .Some(ri_pick_checksum(release, asset.name)?)
+    }
+    RunnerChoice {
+        asset_name: asset.name,
+        archive_url: asset.browser_download_url,
+        digest: raw_digest,
+        checksum,
+    }
+}
+
+priv fn ri_home() -> str needs { std.sys.Env } fails { EngineError } {
+    match std.sys.Env.var_non_empty("HOME") {
+        .Some(raw) => {
+            if !std.path.is_abs(raw) || ri_has_nul(raw) {
+                fail EngineError { text: "The home folder path is not valid." }
+            }
+            let home = std.path.normalize(raw)
+            if home == "/" { fail EngineError { text: "The home folder path is not valid." } }
+            home
+        },
+        .None => fail EngineError { text: "Cannot find your home folder." },
+    }
+}
+
+priv fn ri_data_home() -> str needs { std.sys.Env } fails { EngineError } {
+    let base = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(raw) => if std.path.is_abs(raw) && !ri_has_nul(raw) { std.path.normalize(raw) } else { "" },
+        .None => "",
+    }
+    if !base.is_empty() && base != "/" { return base }
+    std.path.join(ri_home()?, ".local/share")
+}
+
+priv fn ri_target_root(kind: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let root = if kind == "ge-proton" {
+        std.path.join(ri_home()?, ".local/share/Steam/compatibilitytools.d")
+    } else {
+        std.path.join(ri_data_home()?, "lutris/runners/wine")
+    }
+    if !std.path.is_abs(root) || ri_has_nul(root) {
+        fail EngineError { text: "The runner destination path is not valid." }
+    }
+    let norm = std.path.normalize(root)
+    if norm == "/" { fail EngineError { text: "The runner destination path is not valid." } }
+    std.sys.Fs.make_dir_all(norm) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot prepare the runner destination: ${cause.message()}" },
+    }
+    let st = std.sys.Fs.lstat(norm) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot check the runner destination: ${cause.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.Dir) {
+        fail EngineError { text: "The runner destination is not a folder." }
+    }
+    norm
+}
+
+priv fn ri_make_staging(root: str) -> str needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
+    loop (attempt: u64 = 0u64) {
+        let raw = std.sys.Random.bytes(16u64) catch {
+            std.os.Errno { .. } => fail EngineError { text: "Cannot prepare a private staging folder." },
+        }
+        let token = std.enc.hex_str(raw)
+        let path = std.path.join(root, ".nazorashi-stage-$token")
+        let created = try {
+            std.sys.Fs.create_dir_mode(path, 448u32)?
+            true
+        } catch {
+            std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => false,
+            std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot create a private staging folder: ${cause.message()}" },
+        }
+        if created { break path }
+        if attempt >= 7u64 { fail EngineError { text: "Cannot create a private staging folder." } }
+        continue(attempt + 1u64)
+    }
+}
+
+priv fn ri_cleanup_quiet(path: str) -> bool needs { std.sys.Fs } {
+    let result: Result<(), std.sys.IoError> = try { std.sys.Fs.remove_tree(path)? }
+    result.is_ok()
+}
+
+priv fn ri_prepare_expected(choice: RunnerChoice, staging: str, curl: str) -> RunnerExpected
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    if choice.digest is .Some(raw) { return ri_parse_digest(raw)? }
+    let .Some(check) = choice.checksum else {
+        fail EngineError { text: "The release has no official SHA-256 digest or checksum." }
+    }
+    let path = std.path.join(staging, "checksum")
+    let cmd = ri_download_command(curl, check.url, path, RunnerLimits { max_seconds: RI_CHECKSUM_MAX_SECONDS.clone(), max_bytes: RI_CHECKSUM_MAX_BYTES.clone(), timeout_ns: RI_CHECKSUM_TIMEOUT_NS })
+    ri_run_checked(cmd, "Downloading the ${check.algorithm} checksum for ${choice.asset_name}")?
+    let st = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the published checksum file: ${cause.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.File) || st.len == 0u64 || st.len > RI_MAX_CHECKSUM_BYTES {
+        fail EngineError { text: "The published checksum file is missing or too large." }
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot read the published checksum file: ${cause.message()}" },
+        std.Malformed { .. } => fail EngineError { text: "The published checksum file is not valid text." },
+    }
+    let hash_len = if check.algorithm == "sha256" { 64u64 } else { 128u64 }
+    let .Some(hash) = ri_parse_checksum_text(text, choice.asset_name, hash_len) else {
+        fail EngineError { text: "The published checksum file does not cover ${choice.asset_name}." }
+    }
+    RunnerExpected { algorithm: check.algorithm.clone(), hex: hash }
+}
+
+priv fn ri_download_archive(curl: str, url: str, dest: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let cmd = ri_download_command(curl, url, dest, RunnerLimits { max_seconds: RI_DOWNLOAD_MAX_SECONDS.clone(), max_bytes: RI_DOWNLOAD_MAX_BYTES.clone(), timeout_ns: RI_DOWNLOAD_TIMEOUT_NS })
+    ri_run_checked(cmd, "Downloading the runner archive")?
+    let st = std.sys.Fs.stat(dest) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the downloaded archive: ${cause.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        fail EngineError { text: "The downloaded runner archive is not a file." }
+    }
+    if st.len == 0u64 || st.len > RI_MAX_ARCHIVE_BYTES {
+        fail EngineError { text: "The downloaded runner archive is empty or too large." }
+    }
+}
+
+priv fn ri_verify_hash(path: str, label: str, expected: RunnerExpected, sha256: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let tool = if expected.algorithm == "sha256" {
+        sha256
+    } else {
+        ri_tool("sha512sum")?
+    }
+    let cmd = std.sys.command(tool)
+    std.sys.arg(mut cmd, path)
+    cmd.env = Option.Some(ri_env())
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    std.sys.timeout(mut cmd, RI_HASH_TIMEOUT_NS)
+    let out = ri_run_checked(cmd, "Verifying the ${expected.algorithm} checksum for the $label archive")?
+    let reported = ri_first_word(out.stdout.trim())
+    if reported.len() != expected.hex.len() || !ri_hex_eq(reported, expected.hex) {
+        fail EngineError { text: "The downloaded $label archive failed checksum verification." }
+    }
+}
+
+priv fn ri_check_listing(listing: str) -> str fails { EngineError } {
+    let top = ""
+    let count = 0u64
+    for raw_line in listing.lines() {
+        let member = raw_line.clone()
+        if member.is_empty() { continue }
+        if member.len() > RI_MAX_PATH_BYTES || ri_bad_text(member) {
+            fail EngineError { text: "The runner archive contains an invalid path." }
+        }
+        if member.starts_with("/") {
+            fail EngineError { text: "The runner archive contains an absolute path." }
+        }
+        let parts = member.split("/")
+        let comps: Vec<str> = []
+        for i in 0..parts.len() {
+            let part = parts[i].clone()
+            if part.is_empty() {
+                if i + 1u64 == parts.len() { continue }
+                fail EngineError { text: "The runner archive contains an invalid path." }
+            }
+            if part == "." {
+                if comps.is_empty() && i + 1u64 < parts.len() { continue }
+                fail EngineError { text: "The runner archive contains an invalid path." }
+            }
+            if part == ".." {
+                fail EngineError { text: "The runner archive contains a parent path." }
+            }
+            if part.len() > 255u64 || part.contains("\\") {
+                fail EngineError { text: "The runner archive contains an invalid path." }
+            }
+            comps.push(part)
+        }
+        if comps.is_empty() { continue }
+        count += 1u64
+        if count > RI_MAX_MEMBERS {
+            fail EngineError { text: "The runner archive contains too many entries." }
+        }
+        let first = comps[0].clone()
+        if first.starts_with(".") {
+            fail EngineError { text: "The runner archive contains a hidden top-level folder." }
+        }
+        if top.is_empty() {
+            top = first
+        } else if top != first {
+            fail EngineError { text: "The runner archive must contain one runner folder." }
+        }
+    }
+    if count == 0u64 || top.is_empty() {
+        fail EngineError { text: "The runner archive is empty." }
+    }
+    top
+}
+
+priv fn ri_list_archive(bsdtar: str, archive: str, label: str) -> str
+    needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+    let cmd = std.sys.command(bsdtar)
+    std.sys.arg(mut cmd, "-t")
+    std.sys.arg(mut cmd, "-f")
+    std.sys.arg(mut cmd, archive)
+    cmd.env = Option.Some(ri_env())
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    std.sys.timeout(mut cmd, RI_LIST_TIMEOUT_NS)
+    let out = ri_run_checked(cmd, "Inspecting the $label archive")?
+    if out.stdout.len() > RI_MAX_LIST_BYTES {
+        fail EngineError { text: "The $label archive listing is too large." }
+    }
+    ri_check_listing(out.stdout)?
+}
+
+priv fn ri_extract_archive(bsdtar: str, archive: str, dest: str)
+    needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+    let cmd = std.sys.command(bsdtar)
+    for arg in ["-x", "--safe-writes", "--no-same-owner", "--no-same-permissions", "-f", archive.clone(), "-C", dest.clone()] {
+        std.sys.arg(mut cmd, arg)
+    }
+    cmd.env = Option.Some(ri_env())
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Capture
+    std.sys.timeout(mut cmd, RI_EXTRACT_TIMEOUT_NS)
+    let _ = ri_run_checked(cmd, "Extracting the runner archive")?
+}
+
+priv fn ri_safe_link(target: str, parent_rel: str) -> bool {
+    if target.is_empty() || ri_bad_text(target) || target.starts_with("/") { return false }
+    let depth = 0u64
+    if !parent_rel.is_empty() {
+        for comp in parent_rel.split("/") {
+            if !comp.is_empty() { depth += 1u64 }
+        }
+    }
+    for comp in target.split("/") {
+        if comp.is_empty() || comp == "." { continue }
+        if comp == ".." {
+            if depth == 0u64 { return false }
+            depth -= 1u64
+            continue
+        }
+        if comp.contains("\\") { return false }
+        depth += 1u64
+    }
+    true
+}
+
+priv fn ri_validate_tree(root: str, top: str) needs { std.sys.Fs } fails { EngineError } {
+    let queue: Vec<RunnerWalkItem> = [RunnerWalkItem { path: root.clone(), rel: "", depth: 0u64 }]
+    let next = 0u64
+    let files = 0u64
+    let entries_seen = 0u64
+    let dirs_seen = 1u64
+    while next < queue.len() {
+        let item_path = queue[next].path.clone()
+        let item_rel = queue[next].rel.clone()
+        let item_depth = queue[next].depth
+        next += 1u64
+        let entries = std.sys.Fs.list(item_path) catch {
+            std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the $top runner folder: ${cause.message()}" },
+        }
+        for entry in entries {
+            entries_seen += 1u64
+            if entries_seen > RI_MAX_TREE_ENTRIES {
+                fail EngineError { text: "The runner archive contains too many files." }
+            }
+            let name = entry.name.clone()
+            if name.is_empty() || name == "." || name == ".." || name.contains("/") || ri_bad_text(name) {
+                fail EngineError { text: "The runner archive contains an invalid file name." }
+            }
+            let rel = if item_rel.is_empty() { name.clone() } else { "${item_rel}/$name" }
+            if rel.len() > RI_MAX_PATH_BYTES {
+                fail EngineError { text: "The runner archive contains an overly long path." }
+            }
+            let full = std.path.join(item_path, name)
+            if entry.kind is std.sys.FileKind.Dir {
+                if item_depth >= RI_MAX_DEPTH {
+                    fail EngineError { text: "The runner archive folder is too deep." }
+                }
+                dirs_seen += 1u64
+                if dirs_seen > RI_MAX_TREE_DIRS {
+                    fail EngineError { text: "The runner archive contains too many folders." }
+                }
+                queue.push(RunnerWalkItem { path: full, rel: rel, depth: item_depth + 1u64 })
+            } else if entry.kind is std.sys.FileKind.File {
+                files += 1u64
+            } else if entry.kind is std.sys.FileKind.Symlink {
+                let target = std.sys.Fs.read_link(full) catch {
+                    std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect a runner link: ${cause.message()}" },
+                }
+                if !ri_safe_link(target, item_rel) {
+                    fail EngineError { text: "The runner archive contains a link outside its folder." }
+                }
+            } else {
+                fail EngineError { text: "The runner archive contains a special file." }
+            }
+        }
+    }
+    if files == 0u64 {
+        fail EngineError { text: "The runner archive contains no files." }
+    }
+}
+
+pub fn runner_install(kind: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+    fails { EngineError } {
+    if kind != "ge-proton" && kind != "wine-ge" {
+        fail EngineError { text: "Unknown runner kind. Choose ge-proton or wine-ge." }
+    }
+    let label = ri_label(kind)
+    let curl = ri_tool("curl")?
+    let sha256 = ri_tool("sha256sum")?
+    let bsdtar = ri_tool("bsdtar")?
+    let release = ri_fetch_release(kind, curl)?
+    let choice = ri_choose(release, kind)?
+    let root = ri_target_root(kind)?
+    let staging = ri_make_staging(root)?
+    defer { let _ = ri_cleanup_quiet(staging) }
+    let expected = ri_prepare_expected(choice, staging, curl)?
+    let archive = std.path.join(staging, "archive")
+    ri_download_archive(curl, choice.archive_url, archive)?
+    ri_verify_hash(archive, label, expected, sha256)?
+    let top = ri_list_archive(bsdtar, archive, label)?
+    let final_path = std.path.join(root, top)
+    let present = std.sys.Fs.exists(final_path) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot check whether the runner is already installed: ${cause.message()}" },
+    }
+    if present {
+        fail EngineError { text: "That runner is already installed at $final_path." }
+    }
+    let extract = std.path.join(staging, "extract")
+    std.sys.Fs.create_dir_mode(extract, 448u32) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot prepare runner extraction: ${cause.message()}" },
+    }
+    ri_extract_archive(bsdtar, archive, extract)?
+    let entries = std.sys.Fs.list(extract) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the extracted runner: ${cause.message()}" },
+    }
+    if entries.len() != 1u64 {
+        fail EngineError { text: "The runner archive must contain one top-level folder." }
+    }
+    if !(entries[0].kind is std.sys.FileKind.Dir) || entries[0].name != top {
+        fail EngineError { text: "The runner archive layout is not valid." }
+    }
+    let stage_top = std.path.join(extract, entries[0].name)
+    ri_validate_tree(stage_top, top)?
+    let present_again = std.sys.Fs.exists(final_path) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot check whether the runner is already installed: ${cause.message()}" },
+    }
+    if present_again {
+        fail EngineError { text: "That runner is already installed at $final_path." }
+    }
+    std.sys.Fs.rename(stage_top, final_path) catch {
+        std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => fail EngineError { text: "That runner is already installed at $final_path." },
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot publish the runner: ${cause.message()}" },
+    }
+    final_path
+}

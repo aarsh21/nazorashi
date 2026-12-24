@@ -30,6 +30,20 @@ test -n "$window"
 xdotool windowfocus "$window"
 xdotool windowsize "$window" 920 660
 sleep 0.7
+activate add
+xdotool key --delay 80 shift+Tab shift+Tab shift+Tab shift+Tab shift+Tab Tab Tab
+activate d-cancel
+activate edit
+xdotool key --delay 80 shift+Tab shift+Tab shift+Tab shift+Tab shift+Tab shift+Tab Tab space
+sleep 0.3
+xdotool key Tab
+xdotool type --delay 15 -- "-keyboard"
+activate d-save
+"$engine" list | jq -e '.[0].launch == "-keyboard"' >/dev/null
+activate options
+xdotool key --clearmodifiers ctrl+a BackSpace
+activate d-save
+"$engine" list | jq -e '.[0].launch == ""' >/dev/null
 activate options
 options='MODE=warm %command% -windowed "two words"'
 xdotool type --delay 15 "$options"
@@ -62,4 +76,4 @@ sleep 0.5
 activate quit
 timeout 10 tail --pid="$pid" -f /dev/null
 wait "$pid"
-echo 'Desktop launch options, working directory, play, cancelled uninstall and confirmed Trash passed.'
+echo 'Desktop keyboard traversal, launch options, working directory, play, cancelled uninstall and confirmed Trash passed.'

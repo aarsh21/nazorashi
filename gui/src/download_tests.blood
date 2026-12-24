@@ -1,0 +1,111 @@
+namespace naz
+
+const DL_MAGNET: str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+
+priv fn dl_sample(id: u64, name: str) -> Transfer {
+    Transfer { id, title: name.clone(), url: "https://fitgirl-repacks.site/$name/", cover: "", dir: "/d/$name", magnet: DL_MAGNET, complete: false }
+}
+
+priv fn dl_queue(names: Vec<str>) -> Dl {
+    let d = Dl { awake: true }
+    for i in 0..names.len() { d.items.push(dl_sample(i + 1, names[i])) }
+    d
+}
+
+test "a download record from an earlier version becomes a queue of one" {
+    let old = "{\"title\":\"Summit\",\"url\":\"https://fitgirl-repacks.site/summit/\",\"cover\":\"\",\"dir\":\"/d/summit\",\"magnet\":\"$DL_MAGNET\",\"complete\":false}"
+    let items = parse_record(old)?
+    assert items.len() == 1 && items[0].id == 1 && items[0].title == "Summit" && items[0].magnet == DL_MAGNET
+}
+
+test "the queue survives saving and drops entries it can't trust" {
+    let d = dl_queue(["one", "two", "three"])
+    d.items[1].held = true
+    d.items[1].skip = [4, 7]
+    d.items[2].dir = "/d/other"
+    let back = parse_record(record_text(d.items[0], d.items))?
+    assert back.len() == 2 && back[1].title == "two" && back[1].held && back[1].skip == [4, 7]
+}
+
+test "one download runs at a time unless the limit is raised" {
+    let d = dl_queue(["one", "two", "three"])
+    assert next_up(d) == 1
+    d.runs.push(DlRun { id: 1, slot: 0 })
+    assert next_up(d) == 0
+    d.limits.concurrent = 2
+    assert next_up(d) == 2
+    d.items[1].held = true
+    assert next_up(d) == 3
+    d.faults.insert(3, "Stopped")
+    assert next_up(d) == 0
+    d.awake = false
+    assert stage_of(d, d.items[0]) is .Running
+    assert stage_of(d, d.items[1]) is .Paused
+    assert stage_of(d, d.items[2]) is .Failed
+}
+
+test "a download being edited doesn't start and slots are reused" {
+    let d = dl_queue(["one", "two"])
+    d.choosing = 1
+    assert next_up(d) == 2
+    assert free_slot([DlRun { id: 1, slot: 0 }, DlRun { id: 2, slot: 2 }]) == 1
+}
+
+test "moving a download stops at the ends" {
+    let d = dl_queue(["one", "two", "three"])
+    assert shifted(d.items, 3, false)[1].id == 3
+    assert shifted(d.items, 1, false)[0].id == 1
+    assert shifted(d.items, 3, true)[2].id == 3
+}
+
+test "direct links need https, a website and no password" {
+    assert link_trouble("https://example.com/a/setup.exe").is_empty()
+    assert !link_trouble("http://example.com/setup.exe").is_empty()
+    assert !link_trouble("https://me:secret@example.com/setup.exe").is_empty()
+    assert !link_trouble("https:///setup.exe").is_empty()
+    assert !link_trouble("https://example.com/my setup.exe").is_empty()
+    assert link_trouble("https://example.com/a@b.exe").is_empty()
+    assert !link_trouble("").is_empty()
+}
+
+test "link names make safe folders" {
+    assert link_name("https://example.com/a/My%20Game.exe?token=1") == "My_Game.exe"
+    assert link_name("https://example.com/%2e%2e%2Fetc%ZZ") == "etc_ZZ"
+    assert link_folder("https://example.com/a/setup.exe") == "setup"
+    assert link_name("https://example.com") == "download"
+    assert link_name("https://example.com/../..") == "download"
+    assert free_folder("/d/setup", ["/d/setup", "/d/setup-2"]) == "/d/setup-3"
+}
+
+test "limits are bytes for the helper and kilobytes for people" {
+    assert options_text(DlLimits {}, []).is_empty()
+    assert options_text(DlLimits { download: 2000 }, [1]) == "{\"download\":2000,\"upload\":0,\"skip\":[1]}"
+    assert parse_speed(" 1,500 ") is .Some(1500000)
+    assert parse_speed("") is .Some(0)
+    assert parse_speed("fast").is_none() && parse_speed("-1").is_none() && parse_speed("1.5").is_none()
+    assert speed_field(1500000) == "1500" && speed_field(0).is_empty()
+    assert parse_limits("{\"concurrent\":90,\"download\":0,\"upload\":0}").concurrent == 4
+    assert parse_limits("broken").concurrent == 1
+}
+
+test "chosen files are counted and totalled" {
+    let files: Vec<DlFile> = [DlFile { index: 0, path: "a", bytes: 1000 }, DlFile { index: 3, path: "b", bytes: 2000 }]
+    assert chosen_text(files, []) == "2 files, 3 kB"
+    assert chosen_text(files, [3]) == "1 of 2 files, 1 kB"
+}
+
+test "progress leaves peers out of direct downloads" {
+    let p = Progress { phase: "Downloading", done: 500, total: 1000, rate: 10, peers: 0, ppm: 500000 }
+    assert !progress_text(p, true).contains("peer")
+    assert progress_text(p, false).ends_with("0 peers")
+}
+
+test "cleanup only accepts a reviewed folder that no game uses" {
+    let p = CleanPlan { path: "/d/summit/Summit", token: "t" }
+    let game = Game { id: "1", title: "Summit", path: "/games/Summit/play", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" }
+    assert clean_trouble(p, "/d/summit/Summit/setup.exe", ["/d/summit"], [game.clone()]).is_empty()
+    assert !clean_trouble(p, "/d/summit/Summit/setup.exe", ["/d/other"], []).is_empty()
+    assert !clean_trouble(CleanPlan { path: "/d", token: "t" }, "/d/summit/setup.exe", ["/d/summit"], []).is_empty()
+    game.path = "/d/summit/Summit/game/play"
+    assert clean_trouble(p, "/d/summit/Summit/setup.exe", ["/d/summit"], [game]).contains("runs from")
+}

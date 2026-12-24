@@ -1,0 +1,730 @@
+namespace engine
+
+@derive(std.Json, Eq)
+struct LibraryMeta {
+    id: str = ""
+    collections: Vec<str> = []
+    saves: str = ""
+    remote: str = ""
+}
+
+@derive(std.Json, Eq, Copy)
+struct LibraryCacheInfo {
+    bytes: u64
+    files: u64
+}
+
+struct LibraryState {
+    root: str
+    file: str
+    lock: str
+    backups: str
+}
+
+struct LibraryCopyDir {
+    from: str
+    to: str
+    depth: u64
+}
+
+struct LibraryQueueItem {
+    path: str
+    depth: u64
+}
+
+priv fn library_has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32u8 || b == 127u8 { return true }
+    }
+    false
+}
+
+priv fn library_within(path: str, dir: str) -> bool {
+    path == dir || path.starts_with("$dir/")
+}
+
+priv fn library_home() -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty("HOME") {
+        .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
+        .None => "",
+    }
+}
+
+priv fn library_state_paths() -> LibraryState needs { std.sys.Env } fails { EngineError } {
+    let base = match std.sys.Env.var_non_empty("XDG_STATE_HOME") {
+        .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
+        .None => "",
+    }
+    let root_base = if !base.is_empty() {
+        base
+    } else {
+        let home = library_home()
+        if home.is_empty() { "" } else { std.path.join(home, ".local/state") }
+    }
+    if root_base.is_empty() {
+        fail EngineError { text: "Cannot find a state folder for the library." }
+    }
+    let root = std.path.join(root_base, "nazorashi")
+    LibraryState {
+        root: root.clone()
+        file: std.path.join(root, "library-meta.json")
+        lock: std.path.join(root, "library-meta.lock")
+        backups: std.path.join(root, "save-backups")
+    }
+}
+
+priv fn library_data_base() -> str needs { std.sys.Env } fails { EngineError } {
+    let base = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
+        .None => "",
+    }
+    if !base.is_empty() { return base }
+    let home = library_home()
+    if home.is_empty() { fail EngineError { text: "Cannot find a data folder for the library." } }
+    std.path.join(home, ".local/share")
+}
+
+priv fn library_cache_base() -> str needs { std.sys.Env } fails { EngineError } {
+    let base = match std.sys.Env.var_non_empty("XDG_CACHE_HOME") {
+        .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
+        .None => "",
+    }
+    if !base.is_empty() { return base }
+    let home = library_home()
+    if home.is_empty() { fail EngineError { text: "Cannot find a cache folder." } }
+    std.path.join(home, ".cache")
+}
+
+priv fn library_forbidden_tree(path: str) -> bool needs { std.sys.Env } {
+    if !std.path.is_abs(path) || path == "/" || path != std.path.normalize(path) || has_nul(path) || library_has_control(path) { return true }
+    for root in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/sbin", "/sys", "/usr"] {
+        if library_within(path, root) { return true }
+    }
+    for exact in ["/home", "/tmp", "/var", "/var/lib", "/opt", "/srv", "/mnt", "/media"] {
+        if path == exact { return true }
+    }
+    let home = library_home()
+    !home.is_empty() && path == home
+}
+
+priv fn library_valid_id(id: str) -> () fails { EngineError } {
+    if id.is_empty() || id.len() > 512u64 || has_nul(id) || library_has_control(id) {
+        fail EngineError { text: "That game ID is not valid." }
+    }
+}
+
+priv fn library_normalize_saves(raw: str) -> str needs { std.sys.Env } fails { EngineError } {
+    if raw.is_empty() { return "" }
+    if raw.len() > 4096u64 || has_nul(raw) || library_has_control(raw) {
+        fail EngineError { text: "That save folder path is not valid." }
+    }
+    if !std.path.is_abs(raw) {
+        fail EngineError { text: "The save folder must be an absolute path." }
+    }
+    let path = std.path.normalize(raw)
+    if library_forbidden_tree(path) {
+        fail EngineError { text: "That save folder is too broad or protected." }
+    }
+    path
+}
+
+priv fn library_is_rclone(remote: str) -> bool {
+    if remote.is_empty() || remote.starts_with("/") || remote.starts_with("-") { return false }
+    let colon = remote.find(":") catch { NotFound => return false }
+    if colon == 0u64 { return false }
+    for i in 0..colon {
+        let b = remote.byte(i)
+        if b <= 32u8 || b == 127u8 || b == '/' || b == '\\' { return false }
+    }
+    true
+}
+
+priv fn library_normalize_remote(raw: str) -> str needs { std.sys.Env } fails { EngineError } {
+    if raw.is_empty() { return "" }
+    if raw.len() > 4096u64 || has_nul(raw) || library_has_control(raw) {
+        fail EngineError { text: "That save remote is not valid." }
+    }
+    if std.path.is_abs(raw) {
+        let path = std.path.normalize(raw)
+        if library_forbidden_tree(path) {
+            fail EngineError { text: "That save remote is too broad or protected." }
+        }
+        return path
+    }
+    if library_is_rclone(raw) { return raw.clone() }
+    fail EngineError { text: "The save remote must be an absolute folder or an rclone destination." }
+}
+
+priv fn library_clean_meta(input: LibraryMeta) -> LibraryMeta needs { std.sys.Env } fails { EngineError } {
+    let meta = input.clone()
+    library_valid_id(meta.id)?
+    if meta.collections.len() > 256u64 {
+        fail EngineError { text: "Too many collections were given." }
+    }
+    let clean_collections: Vec<str> = []
+    for raw in meta.collections {
+        let name = raw.trim().clone()
+        if name.is_empty() { continue }
+        if name.len() > 160u64 || has_nul(name) || library_has_control(name) {
+            fail EngineError { text: "A collection name is not valid." }
+        }
+        if !clean_collections.contains(name) { clean_collections.push(name) }
+    }
+    meta.collections = move clean_collections
+    meta.saves = library_normalize_saves(meta.saves)?
+    meta.remote = library_normalize_remote(meta.remote)?
+    meta
+}
+
+priv fn library_load_meta(state: LibraryState) -> Vec<LibraryMeta>
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let present = std.sys.Fs.exists(state.file) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read save metadata: ${kind.message()}" },
+    }
+    if !present { return [] }
+    let st = std.sys.Fs.stat(state.file) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read save metadata: ${kind.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        fail EngineError { text: "The save metadata file is not a regular file." }
+    }
+    if st.len > 1048576u64 {
+        fail EngineError { text: "The save metadata file is too large." }
+    }
+    let text = std.sys.Fs.read_text(state.file) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read save metadata: ${kind.message()}" },
+        std.Malformed { .. } => fail EngineError { text: "The save metadata file is not valid text." },
+    }
+    let stored: Vec<LibraryMeta> = std.json.decode<Vec<LibraryMeta>>(text) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The save metadata file is damaged." },
+    }
+    let out: Vec<LibraryMeta> = []
+    for item in stored {
+        out.push(library_clean_meta(item)?)
+    }
+    out
+}
+
+priv fn library_write_meta(state: LibraryState, entries: Vec<LibraryMeta>)
+    needs { std.sys.Fs } fails { EngineError } {
+    ensure_private_dir(state.root)?
+    let text = std.json.encode(entries)
+    if text.len() > 1048576 { fail EngineError { text: "The save metadata file would be too large." } }
+    let bytes = std.bytes.of_str(text)
+    let staged = std.sys.AtomicFile.create(state.file, 384u32) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot write save metadata: ${kind.message()}" },
+    }
+    let write_err: Option<std.sys.IoError> = try {
+        std.sys.AtomicFile.write_all(staged, bytes)?
+        Option.None
+    } catch {
+        e => Option.Some { value: e },
+    }
+    if write_err is Option.Some { value: e } {
+        std.sys.AtomicFile.abort(move staged)
+        fail EngineError { text: "Cannot write save metadata: ${e.kind.message()}" }
+    }
+    std.sys.AtomicFile.commit_durable(move staged, std.os.SyncMode.Stable) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot write save metadata: ${kind.message()}" },
+    }
+}
+
+priv fn library_lock_meta(state: LibraryState) -> std.os.Fd
+    needs { std.sys.Fs } fails { EngineError } {
+    ensure_private_dir(state.root)?
+    ensure_private_file(state.lock)?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(state.lock), std.sys.OpenHow.ReadWriteCreateNoFollow, 384u32) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot open the save metadata lock: ${kind.message()}" },
+    }
+    let st = std.sys.Fs.stat_fd(fd) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail EngineError { text: "Cannot check the save metadata lock." }
+        },
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        std.sys.Fs.close_quiet(move fd)
+        fail EngineError { text: "The save metadata lock is not a regular file." }
+    }
+    std.sys.Fs.lock(fd, std.os.FlockMode.Exclusive) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail EngineError { text: "Cannot lock the save metadata." }
+        },
+    }
+    move fd
+}
+
+priv fn library_save_meta(id: str, raw_json: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    library_valid_id(id)?
+    if raw_json.len() > 1048576u64 || has_nul(raw_json) {
+        fail EngineError { text: "That save metadata is not valid." }
+    }
+    let input: LibraryMeta = std.json.decode<LibraryMeta>(raw_json) catch {
+        std.json.Bad { .. } => fail EngineError { text: "That save metadata is not valid JSON." },
+    }
+    let meta = input.clone()
+    if meta.id.is_empty() {
+        meta.id = id.clone()
+    } else if meta.id != id {
+        fail EngineError { text: "The save metadata belongs to a different game." }
+    }
+    let clean = library_clean_meta(meta)?
+    let state = library_state_paths()?
+    let fd = library_lock_meta(state)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let entries = library_load_meta(state)?
+    let kept: Vec<LibraryMeta> = []
+    let replaced = false
+    for entry in entries {
+        if entry.id == id {
+            if !replaced {
+                kept.push(clean.clone())
+                replaced = true
+            }
+        } else {
+            kept.push(entry.clone())
+        }
+    }
+    if !replaced { kept.push(clean) }
+    library_write_meta(state, kept)?
+}
+
+priv fn library_find_meta(entries: Vec<LibraryMeta>, id: str) -> Option<LibraryMeta> {
+    for entry in entries {
+        if entry.id == id { return .Some(entry.clone()) }
+    }
+    .None
+}
+
+priv fn library_canonical_path(raw: str) -> str needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) || !std.path.is_abs(raw) { return "" }
+    std.sys.Fs.resolve(raw) catch { std.sys.IoError { .. } => std.path.normalize(raw) }
+}
+
+priv fn library_dirs_overlap(a: str, b: str) -> bool {
+    !a.is_empty() && !b.is_empty() && (library_within(a, b) || library_within(b, a))
+}
+
+priv fn library_copy_tree(from_raw: str, to_raw: str) needs { std.sys.Fs } fails { EngineError } {
+    let from = library_canonical_path(from_raw)
+    let to = library_canonical_path(to_raw)
+    if from.is_empty() || to.is_empty() {
+        fail EngineError { text: "The save copy path is not valid." }
+    }
+    let root_st = std.sys.Fs.stat(from) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read the save folder: ${kind.message()}" },
+    }
+    if !(root_st.kind is std.sys.FileKind.Dir) {
+        fail EngineError { text: "The save source is not a folder." }
+    }
+    let queue: Vec<LibraryCopyDir> = [LibraryCopyDir { from: from.clone(), to: to.clone(), depth: 0u64 }]
+    let next = 0u64
+    let dirs_seen = 0u64
+    let entries_seen = 0u64
+    while next < queue.len() {
+        if dirs_seen >= 8192u64 || entries_seen >= 200000u64 {
+            fail EngineError { text: "The save folder has too many files to copy safely." }
+        }
+        let src = queue[next].from.clone()
+        let dst = queue[next].to.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        dirs_seen += 1u64
+        if depth > 64u64 {
+            fail EngineError { text: "The save folder is nested too deeply." }
+        }
+        let present = std.sys.Fs.exists(dst) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save destination: ${kind.message()}" },
+        }
+        if present {
+            let st = std.sys.Fs.lstat(dst) catch {
+                std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save destination: ${kind.message()}" },
+            }
+            if !(st.kind is std.sys.FileKind.Dir) {
+                fail EngineError { text: "The save destination is not a folder: $dst" }
+            }
+        } else {
+            std.sys.Fs.create_dir_mode(dst, 448u32) catch {
+                std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot create the save folder: ${kind.message()}" },
+            }
+        }
+        let entries = std.sys.Fs.list(src) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read the save folder: ${kind.message()}" },
+        }
+        for e in entries {
+            entries_seen += 1u64
+            if entries_seen > 200000u64 {
+                fail EngineError { text: "The save folder has too many files to copy safely." }
+            }
+            if e.kind is std.sys.FileKind.Symlink {
+                fail EngineError { text: "The save folder contains a symbolic link, so it wasn't copied." }
+            }
+            let child_from = std.path.join(src, e.name)
+            let child_to = std.path.join(dst, e.name)
+            if e.kind is std.sys.FileKind.Dir {
+                queue.push(LibraryCopyDir { from: child_from, to: child_to, depth: depth + 1u64 })
+            } else if e.kind is std.sys.FileKind.File {
+                let acceptable = try {
+                    let current = std.sys.Fs.lstat(child_to)?
+                    current.kind is .File
+                } catch {
+                    std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => true,
+                    std.sys.IoError { .. } => fail EngineError { text: "Cannot check the destination save file." },
+                }
+                if !acceptable { fail EngineError { text: "A save file would replace a link or folder." } }
+                std.sys.Fs.copy_file_with(child_from, child_to, std.sys.CopyOptions { overwrite: std.sys.CopyOverwrite.Replace, mode: std.sys.CopyMode.Preserve }) catch {
+                    std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot copy save files: ${kind.message()}" },
+                }
+            } else {
+                fail EngineError { text: "The save folder contains an unsupported file." }
+            }
+        }
+    }
+}
+
+priv fn library_run_rclone(source: str, dest: str) needs { std.sys.Process } fails { EngineError } {
+    let cmd = std.sys.command("rclone")
+    std.sys.arg(mut cmd, "copy")
+    std.sys.arg(mut cmd, source)
+    std.sys.arg(mut cmd, dest)
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    let result: Result<std.sys.Output, std.sys.IoError> = try { std.sys.Process.run_status(cmd)? }
+    match result {
+        .Err(e) => {
+            if e.kind is std.sys.IoKind.NotFound {
+                fail EngineError { text: "rclone is not installed. Install rclone or use an absolute folder as the save remote." }
+            }
+            fail EngineError { text: "rclone couldn't start: ${e.kind.message()}" }
+        },
+        .Ok(out) => match out.status {
+            std.sys.Exit.Code { code } => if code != 0u8 {
+                let detail = out.stderr.trim().clone()
+                if detail.is_empty() {
+                    fail EngineError { text: "rclone copy failed with code $code." }
+                }
+                fail EngineError { text: "rclone copy failed with code $code: $detail" }
+            },
+            std.sys.Exit.Signal { number } => fail EngineError { text: "rclone stopped with signal $number." },
+            std.sys.Exit.Unknown => fail EngineError { text: "rclone did not finish." },
+        },
+    }
+}
+
+priv fn library_backup_dir(state: LibraryState, id: str) -> str
+    needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
+    ensure_private_dir(state.backups)?
+    let key = std.enc.hex_32(std.hash.blake3(id))
+    let base = std.path.join(state.backups, key)
+    ensure_private_dir(base)?
+    loop (attempt: u64 = 0) {
+        let uuid = std.Uuid.v4() catch {
+            std.os.Errno { .. } => fail EngineError { text: "Cannot create a save backup name." },
+        }
+        let path = std.path.join(base, uuid.text())
+        let present = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot prepare a save backup: ${kind.message()}" },
+        }
+        if !present { break path }
+        if attempt >= 8u64 { fail EngineError { text: "Cannot create a unique save backup folder." } }
+        continue(attempt + 1u64)
+    }
+}
+
+priv fn library_save_push(meta: LibraryMeta) needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let saves = library_canonical_path(meta.saves)
+    if saves.is_empty() { fail EngineError { text: "The save folder path is not valid." } }
+    let present = std.sys.Fs.exists(saves) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save folder: ${kind.message()}" },
+    }
+    if !present { fail EngineError { text: "The save folder doesn't exist: $saves" } }
+    let st = std.sys.Fs.stat(saves) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read the save folder: ${kind.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.Dir) { fail EngineError { text: "The save folder isn't a folder." } }
+    if library_is_rclone(meta.remote) {
+        library_run_rclone(saves, meta.remote)?
+        return
+    }
+    let remote = library_canonical_path(meta.remote)
+    if remote.is_empty() { fail EngineError { text: "The save remote path is not valid." } }
+    if library_dirs_overlap(saves, remote) {
+        fail EngineError { text: "The save folder and remote folder overlap." }
+    }
+    let remote_present = std.sys.Fs.exists(remote) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save remote: ${kind.message()}" },
+    }
+    if remote_present {
+        let rst = std.sys.Fs.stat(remote) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save remote: ${kind.message()}" },
+        }
+        if !(rst.kind is std.sys.FileKind.Dir) { fail EngineError { text: "The save remote isn't a folder." } }
+    } else {
+        ensure_private_dir(remote)?
+    }
+    library_copy_tree(saves, remote)?
+}
+
+priv fn library_save_pull(state: LibraryState, meta: LibraryMeta)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
+    let saves = library_canonical_path(meta.saves)
+    if saves.is_empty() { fail EngineError { text: "The save folder path is not valid." } }
+    let rclone = library_is_rclone(meta.remote)
+    let remote_local = if rclone { "" } else { library_canonical_path(meta.remote) }
+    if !rclone {
+        if remote_local.is_empty() { fail EngineError { text: "The save remote path is not valid." } }
+        if library_dirs_overlap(saves, remote_local) {
+            fail EngineError { text: "The save folder and remote folder overlap." }
+        }
+        let remote_present = std.sys.Fs.exists(remote_local) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save remote: ${kind.message()}" },
+        }
+        if !remote_present { fail EngineError { text: "The save remote folder doesn't exist: $remote_local" } }
+        let rst = std.sys.Fs.stat(remote_local) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save remote: ${kind.message()}" },
+        }
+        if !(rst.kind is std.sys.FileKind.Dir) { fail EngineError { text: "The save remote isn't a folder." } }
+    }
+    let saves_present = std.sys.Fs.exists(saves) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save folder: ${kind.message()}" },
+    }
+    if saves_present {
+        let sst = std.sys.Fs.stat(saves) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save folder: ${kind.message()}" },
+        }
+        if !(sst.kind is std.sys.FileKind.Dir) { fail EngineError { text: "The save folder isn't a folder." } }
+        let backup = library_backup_dir(state, meta.id)?
+        library_copy_tree(saves, backup)?
+    } else {
+        ensure_private_dir(saves)?
+    }
+    if rclone {
+        library_run_rclone(meta.remote, saves)?
+    } else {
+        library_copy_tree(remote_local, saves)?
+    }
+}
+
+priv fn library_save_copy(id: str, mode: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
+    if mode != "push" && mode != "pull" {
+        fail EngineError { text: "Usage: save-copy ID push|pull" }
+    }
+    library_valid_id(id)?
+    let gate = acquire(storage_paths()?, "maintenance", .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    let state = library_state_paths()?
+    let entries = library_load_meta(state)?
+    let .Some(meta) = library_find_meta(entries, id) else {
+        fail EngineError { text: "This game has no save settings yet." }
+    }
+    if meta.saves.is_empty() {
+        fail EngineError { text: "This game has no save folder set." }
+    }
+    if meta.remote.is_empty() {
+        fail EngineError { text: "This game has no save remote set." }
+    }
+    for path in [meta.saves.clone(), meta.remote.clone()] {
+        if library_is_rclone(path) { continue }
+        let ancestor = path.clone()
+        while ancestor != "/" && !(std.sys.Fs.exists(ancestor) ?? false) { ancestor = parent_dir(ancestor) }
+        let real = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => fail EngineError { text: "Cannot resolve the save folder." } }
+        if real != ancestor { fail EngineError { text: "Choose the actual save folder instead of a link." } }
+        if library_dirs_overlap(path, state.backups) { fail EngineError { text: "Choose a folder separate from the restore backups." } }
+    }
+    if mode == "push" {
+        library_save_push(meta)?
+    } else {
+        library_save_pull(state, meta)?
+    }
+}
+
+priv fn library_cache_paths() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let base = library_cache_base()?
+    let root = std.path.join(base, "nazorashi")
+    if !(std.sys.Fs.exists(root) ?? false) { return [] }
+    let real = std.sys.Fs.resolve(root) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "Cannot check the artwork cache location." },
+    }
+    let data = library_canonical_path(std.path.join(library_data_base()?, "nazorashi"))
+    if real != root || library_dirs_overlap(data, real) {
+        fail EngineError { text: "Keep the artwork cache separate from the library data folder." }
+    }
+    let paths: Vec<str> = []
+    for folder in ["covers", "steam", "screens"] {
+        let path = std.path.join(root, folder)
+        if !(std.sys.Fs.exists(path) ?? false) { continue }
+        let item = std.sys.Fs.lstat(path) catch {
+            std.sys.IoError { .. } => fail EngineError { text: "Cannot check the artwork cache folder." },
+        }
+        if !(item.kind is .Dir) { fail EngineError { text: "An artwork cache folder has been replaced by a file or link." } }
+        paths.push(path)
+    }
+    paths
+}
+
+priv fn library_cache_info() -> (u64, u64) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let queue: Vec<LibraryQueueItem> = []
+    for root in library_cache_paths()? {
+        let present = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => continue }
+        if !present { continue }
+        let st = std.sys.Fs.stat(root) catch { std.sys.IoError { .. } => continue }
+        if st.kind is std.sys.FileKind.Dir { queue.push(LibraryQueueItem { path: root.clone(), depth: 0u64 }) }
+    }
+    let bytes = 0u64
+    let files = 0u64
+    let next = 0u64
+    let dirs_seen = 0u64
+    let entries_seen = 0u64
+    while next < queue.len() {
+        if dirs_seen >= 8192u64 || entries_seen >= 200000u64 { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        dirs_seen += 1u64
+        let entries = std.sys.Fs.list(current) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            entries_seen += 1u64
+            if entries_seen > 200000u64 { break }
+            if e.kind is std.sys.FileKind.Symlink { continue }
+            let full = std.path.join(current, e.name)
+            if e.kind is std.sys.FileKind.Dir {
+                if depth < 64u64 && queue.len() < 8192u64 { queue.push(LibraryQueueItem { path: full, depth: depth + 1u64 }) }
+            } else if e.kind is std.sys.FileKind.File {
+                let st = std.sys.Fs.stat(full) catch { std.sys.IoError { .. } => continue }
+                if !(st.kind is std.sys.FileKind.File) { continue }
+                bytes = saturating_add(bytes, st.len)
+                files = saturating_add(files, 1u64)
+            }
+        }
+    }
+    (bytes, files)
+}
+
+priv fn library_cache_clear() -> () needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    for root in library_cache_paths()? {
+        let present = std.sys.Fs.exists(root) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the artwork cache: ${kind.message()}" },
+        }
+        if !present { continue }
+        std.sys.Fs.remove_tree(root) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot clear the artwork cache: ${kind.message()}" },
+        }
+    }
+}
+
+priv fn library_desktop_value(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == 92u32 { out.push("\\\\") }
+        else if c == 10u32 { out.push("\\n") }
+        else if c == 13u32 { out.push("\\r") }
+        else if c == 9u32 { out.push("\\t") }
+        else if c < 32u32 || c == 127u32 { out.push(" ") }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+priv fn library_desktop_arg(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == 92u32 { out.push("\\\\") }
+        else if c == 34u32 { out.push("\\\"") }
+        else if c == 96u32 || c == 36u32 { out.push("\\"); out.push(std.text.from_scalar(c)) }
+        else if c == 37u32 { out.push("%%") }
+        else if c < 32u32 || c == 127u32 { out.push(" ") }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn library_existing_file(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || has_nul(path) || library_has_control(path) { return false }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.File
+}
+
+priv fn library_shortcut(id: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let storage = storage_paths()?
+    let games = load_games(storage)?
+    let idx = require_game(games, id)?
+    let game = games[idx].clone()
+    let launcher = std.sys.Process.self_path() catch {
+        std.sys.IoError { .. } => fail EngineError { text: "Cannot find the launcher program." },
+    }
+    if launcher.is_empty() || has_nul(launcher) || library_has_control(launcher) {
+        fail EngineError { text: "Cannot find the launcher program." }
+    }
+    let engine_path = std.sys.Fs.resolve(launcher) catch { std.sys.IoError { .. } => std.path.normalize(launcher) }
+    if !std.path.is_abs(engine_path) {
+        fail EngineError { text: "Cannot find the launcher program." }
+    }
+    let data = library_data_base()?
+    let dir = std.path.join(data, "applications")
+    ensure_private_dir(dir)?
+    let key = std.enc.hex_32(std.hash.blake3(id))
+    let file = std.path.join(dir, "nazorashi-${key}.desktop")
+    let raw_title = if game.title.trim().is_empty() { default_title(game.path) } else { game.title.trim().clone() }
+    let title = source_safe_title(raw_title, "Game")
+    let icon = if library_existing_file(game.cover) { std.path.normalize(game.cover) } else { "" }
+    let exec = "${library_desktop_arg(engine_path)} play ${library_desktop_arg(id)}"
+    let content = "[Desktop Entry]\nType=Application\nName=${library_desktop_value(title)}\nExec=$exec\nX-Nazorashi-Id=${key}\nTerminal=false\nCategories=Game;\n"
+    if !icon.is_empty() {
+        content.push("Icon=${library_desktop_value(icon)}\n")
+    }
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(content)) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot create the application shortcut: ${kind.message()}" },
+    }
+}
+
+pub fn library_cli(args: Vec<str>) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { EngineError } {
+    if args.len() == 0u64 { return false }
+    let cmd = args[0].clone()
+    if cmd == "sources" {
+        if args.len() > 2u64 { fail EngineError { text: "Usage: sources [FOLDER]" } }
+        let folder = if args.len() == 2u64 { args[1].clone() } else { "" }
+        let items = sources_imports(folder)?
+        write_json(items)?
+        return true
+    }
+    if cmd == "library-meta" {
+        if args.len() != 1u64 { fail EngineError { text: "Usage: library-meta" } }
+        let state = library_state_paths()?
+        let entries = library_load_meta(state)?
+        write_json(entries)?
+        return true
+    }
+    if cmd == "library-save" {
+        if args.len() != 3u64 { fail EngineError { text: "Usage: library-save ID JSON_METADATA" } }
+        library_save_meta(args[1], args[2])?
+        return true
+    }
+    if cmd == "save-copy" {
+        if args.len() != 3u64 { fail EngineError { text: "Usage: save-copy ID push|pull" } }
+        library_save_copy(args[1], args[2])?
+        return true
+    }
+    if cmd == "shortcut" {
+        if args.len() != 2u64 { fail EngineError { text: "Usage: shortcut ID" } }
+        library_shortcut(args[1])?
+        return true
+    }
+    if cmd == "cache-info" {
+        if args.len() != 1u64 { fail EngineError { text: "Usage: cache-info" } }
+        let (bytes, files) = library_cache_info()?
+        write_json(LibraryCacheInfo { bytes, files })?
+        return true
+    }
+    if cmd == "cache-clear" {
+        if args.len() != 1u64 { fail EngineError { text: "Usage: cache-clear" } }
+        library_cache_clear()?
+        return true
+    }
+    false
+}

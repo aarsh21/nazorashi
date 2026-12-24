@@ -1,0 +1,475 @@
+namespace naz
+
+pub const RT_PX: i32 = 640
+pub const RT_LEAST_PX: i32 = 460
+const RT_SLOT_PX: i32 = 118
+
+@derive(Copy, Default)
+pub struct RtSlot {
+    pub button: u64 = 0
+    pub spin: u64 = 0
+    pub done: u64 = 0
+}
+
+@derive(Copy, Default)
+pub struct RtUi {
+    pub win: u64 = 0
+    pub nav: u64 = 0
+    pub body: u64 = 0
+    pub runner: u64 = 0
+    pub custom_row: u64 = 0
+    pub custom: u64 = 0
+    pub custom_note: u64 = 0
+    pub dxvk: u64 = 0
+    pub vkd3d: u64 = 0
+    pub esync: u64 = 0
+    pub fsync: u64 = 0
+    pub gamemode: u64 = 0
+    pub mangohud: u64 = 0
+    pub gamescope: u64 = 0
+    pub more: u64 = 0
+    pub gpu: u64 = 0
+    pub gpu_row: u64 = 0
+    pub gpu_text: u64 = 0
+    pub gpu_note: u64 = 0
+    pub cores: u64 = 0
+    pub note: u64 = 0
+    pub save: u64 = 0
+    pub kit: [RtSlot; 6] = [RtSlot {}, RtSlot {}, RtSlot {}, RtSlot {}, RtSlot {}, RtSlot {}]
+    pub kit_rows: u64 = 0
+    pub kit_none: u64 = 0
+    pub kit_first: u64 = 0
+    pub kit_note: u64 = 0
+    pub kit_back: u64 = 0
+    pub builds: [RtSlot; 2] = [RtSlot {}, RtSlot {}]
+    pub build_note: u64 = 0
+    pub build_back: u64 = 0
+    pub log: u64 = 0
+    pub log_none: u64 = 0
+    pub log_box: u64 = 0
+    pub log_copy: u64 = 0
+}
+
+@derive(Copy, Default)
+pub struct RtSetup {
+    pub more: u64 = 0
+    pub memory: u64 = 0
+    pub directx: u64 = 0
+    pub vcredist: u64 = 0
+}
+
+pub fn rt_items(d: u64, names: Vec<str>, at: u32) needs { Gtk } {
+    provide { std.mem.Arena } {
+        let items: Vec<u64> = []
+        for n in names { items.push(cs(n).as_ptr()) }
+        items.push(0)
+        let m = Gtk.strings(items)
+        Gtk.rt_drop_model(d, m)
+        Gtk.g_unref(m)
+    }
+    Gtk.rt_drop_set(d, at)
+}
+
+priv fn rt_drop(names: Vec<str>, at: u32) -> u64 needs { Gtk } {
+    let nothing: [u64; 1] = [0]
+    let d = Gtk.dropdown(nothing)
+    Gtk.css(d, c"rt-pick")
+    rt_items(d, names, at)
+    d
+}
+
+pub fn rt_check(name: std.ffi.CStr, about: str, value: bool) -> u64 needs { Gtk } {
+    let c = Gtk.rt_check_new()
+    let words = vbox(1, c"rt-words")
+    Gtk.append(words, prose(name, c"rt-name"))
+    if !about.is_empty() {
+        let note = prose(c"", c"small")
+        put(note, about)
+        Gtk.append(words, note)
+    }
+    Gtk.rt_check_child(c, words)
+    Gtk.rt_check_set(c, if value { 1 } else { 0 })
+    c
+}
+
+pub fn rt_checked(c: u64) -> bool needs { Gtk } { c != 0 && Gtk.rt_check_get(c) != 0 }
+
+priv fn rt_group(page: u64, name: std.ffi.CStr) -> u64 needs { Gtk } {
+    let g = vbox(8, c"rt-group")
+    Gtk.m_top(g, 22)
+    Gtk.append(g, text(name, c"field-name"))
+    Gtk.append(page, g)
+    g
+}
+
+priv fn rt_labelled(page: u64, name: std.ffi.CStr, control: u64) needs { Gtk } {
+    let row = vbox(5, c"field")
+    let l = text(name, c"field-name")
+    Gtk.label_mnemonic(l, control)
+    Gtk.append(row, l)
+    Gtk.append(row, control)
+    Gtk.append(page, row)
+}
+
+priv fn rt_fault() -> u64 needs { Gtk } {
+    let n = prose(c"", c"small")
+    Gtk.css(n, c"bad")
+    Gtk.m_top(n, 4)
+    Gtk.visible(n, 0)
+    n
+}
+
+priv fn rt_link(page: u64, name: std.ffi.CStr, action: std.ffi.CStr) needs { Gtk } {
+    let b = Gtk.button()
+    Gtk.css(b, c"plain")
+    Gtk.css(b, c"rt-link")
+    let row = hbox(8, c"rt-link-row")
+    Gtk.append(row, grow(text(name, c"rt-name")))
+    Gtk.append(row, glyph_icon(c"go-next-symbolic", 14))
+    Gtk.button_child(b, row)
+    Gtk.act(b, action)
+    Gtk.append(page, b)
+}
+
+priv fn rt_scrolled(page: u64) -> u64 needs { Gtk } {
+    let sc = Gtk.scroll()
+    Gtk.scroll_policy(sc, 2, 1)
+    Gtk.scroll_natural(sc, 1)
+    Gtk.scroll_max(sc, 900)
+    Gtk.scroll_child(sc, page)
+    Gtk.vexpand(sc, 1)
+    sc
+}
+
+priv fn rt_runner_field(mut w: RtUi, page: u64, r: RtReport) needs { Gtk } {
+    let at = rt_runner_at(r.runners, r.config.runner)
+    let unlisted = at > r.runners.len()
+    let g = vbox(0, c"field")
+    Gtk.m_top(g, 20)
+    let l = text(c"Runner", c"field-name")
+    Gtk.append(g, l)
+    let row = hbox(8, c"field-row")
+    Gtk.m_top(row, 5)
+    w.runner = rt_drop(rt_runner_names(r.runners), at.to_u32())
+    Gtk.label_mnemonic(l, w.runner)
+    Gtk.append(row, grow(w.runner))
+    Gtk.append(row, button(c"Get a build…", c"line", c"app.rt-builds"))
+    Gtk.append(g, row)
+    w.custom_row = hbox(8, c"field-row")
+    Gtk.m_top(w.custom_row, 8)
+    w.custom = Gtk.entry()
+    Gtk.entry_activates(w.custom, 1)
+    Gtk.entry_hint(w.custom, c"Path to a Wine or Proton program")
+    if unlisted { type_in(w.custom, r.config.runner) }
+    Gtk.append(w.custom_row, grow(w.custom))
+    Gtk.append(w.custom_row, button(c"Browse…", c"line", c"app.rt-browse"))
+    show(w.custom_row, unlisted)
+    Gtk.append(g, w.custom_row)
+    w.custom_note = rt_fault()
+    Gtk.append(g, w.custom_note)
+    Gtk.append(page, g)
+}
+
+priv fn rt_tool(page: u64, r: RtReport, tool: str, name: std.ffi.CStr, about: str, value: bool) -> u64 needs { Gtk } {
+    let have = rt_has_tool(r.tools, tool)
+    let c = rt_check(name, if have { about.clone() } else { "Not installed" }, value)
+    show(c, have || value)
+    Gtk.append(page, c)
+    c
+}
+
+priv fn rt_expander(page: u64, child: u64, gap: i32) -> u64 needs { Gtk, Cb } {
+    let e = Gtk.expander(c"Advanced")
+    Gtk.m_top(e, gap)
+    Gtk.g_set(e, c"rt-child", child)
+    Gtk.visible(child, 0)
+    on(e, c"notify::expanded", Cb.rt_notify(), RT_N_FIT)
+    Gtk.append(page, e)
+    Gtk.append(page, child)
+    e
+}
+
+priv fn rt_advanced(mut w: RtUi, page: u64, windows: bool, r: RtReport, cores: Vec<u64>) needs { Gtk, Cb } {
+    let col = vbox(14, c"rt-more")
+    Gtk.m_top(col, 10)
+    w.esync = rt_check(c"Esync", "Can raise frame rates in games limited by the processor", r.config.esync)
+    w.fsync = rt_check(c"Fsync", "Does the same with less overhead. Needs Linux 5.16 or later.", r.config.fsync)
+    show(w.esync, windows)
+    show(w.fsync, windows)
+    Gtk.append(col, w.esync)
+    Gtk.append(col, w.fsync)
+    let at = rt_gpu_at(r.config.gpu)
+    w.gpu = rt_drop(["Default", "Second graphics card", "Specific device…"], at)
+    rt_labelled(col, c"Graphics card", w.gpu)
+    w.gpu_row = vbox(0, c"field")
+    let l = text(c"Device", c"field-name")
+    w.gpu_text = Gtk.entry()
+    Gtk.entry_activates(w.gpu_text, 1)
+    Gtk.entry_hint(w.gpu_text, c"pci-0000_03_00_0")
+    Gtk.tooltip(w.gpu_text, c"Passed to the game as DRI_PRIME")
+    Gtk.label_mnemonic(l, w.gpu_text)
+    Gtk.m_top(w.gpu_text, 5)
+    if at == 2 { type_in(w.gpu_text, r.config.gpu) }
+    Gtk.append(w.gpu_row, l)
+    Gtk.append(w.gpu_row, w.gpu_text)
+    w.gpu_note = rt_fault()
+    Gtk.append(w.gpu_row, w.gpu_note)
+    show(w.gpu_row, at == 2)
+    Gtk.append(col, w.gpu_row)
+    let names: Vec<str> = []
+    let chosen: u32 = 0
+    for i in 0..cores.len() {
+        names.push(rt_core_name(cores[i]))
+        if cores[i] == r.config.cores { chosen = i.to_u32() }
+    }
+    w.cores = rt_drop(names, chosen)
+    rt_labelled(col, c"Processor cores", w.cores)
+    w.more = rt_expander(page, col, 18)
+    let used = !r.config.gpu.is_empty() || r.config.cores != 0 || (windows && (r.config.esync || r.config.fsync))
+    Gtk.expander_set(w.more, if used { 1 } else { 0 })
+}
+
+priv fn rt_main(mut w: RtUi, title: str, windows: bool, r: RtReport, cores: Vec<u64>) -> u64 needs { Gtk, Cb } {
+    let page = vbox(0, c"rt-page")
+    pad(page, 26, 28, 12, 28)
+    Gtk.append(page, text(c"Compatibility", c"head"))
+    let name = line(c"copy", 3)
+    put(name, if title.trim().is_empty() { "Untitled game" } else { title.clone() })
+    hint(name, title)
+    Gtk.m_top(name, 2)
+    Gtk.append(page, name)
+    rt_runner_field(mut w, page, r)
+    show(Gtk.parent(Gtk.parent(w.runner)), windows)
+    let graphics = rt_group(page, c"Graphics")
+    w.dxvk = rt_check(c"DXVK", rt_verb_about("dxvk"), r.config.dxvk)
+    w.vkd3d = rt_check(c"VKD3D", rt_verb_about("vkd3d"), r.config.vkd3d)
+    Gtk.append(graphics, w.dxvk)
+    Gtk.append(graphics, w.vkd3d)
+    Gtk.append(graphics, prose(c"Proton includes both. With Wine, install them from Windows components first.", c"small"))
+    show(graphics, windows)
+    let play = rt_group(page, c"While playing")
+    w.gamemode = rt_tool(play, r, "gamemode", c"GameMode", "Asks the system for full performance", r.config.gamemode)
+    w.mangohud = rt_tool(play, r, "mangohud", c"MangoHud", "Shows frame rate and temperatures over the game", r.config.mangohud)
+    w.gamescope = rt_tool(play, r, "gamescope", c"Gamescope", "Runs the game in a display of its own", r.config.gamescope)
+    let named = r.tools.clone()
+    if r.config.gamemode { named.push("gamemode") }
+    if r.config.mangohud { named.push("mangohud") }
+    if r.config.gamescope { named.push("gamescope") }
+    let gone = rt_missing_tools(named)
+    if !gone.is_empty() {
+        let n = prose(c"", c"small")
+        put(n, gone)
+        Gtk.append(play, n)
+    }
+    rt_advanced(mut w, page, windows, r, cores)
+    let links = vbox(2, c"rt-links")
+    Gtk.m_top(links, 14)
+    if windows { rt_link(links, c"Windows components", c"app.rt-kit") }
+    if !r.log.trim().is_empty() { rt_link(links, c"Last launch log", c"app.rt-log") }
+    Gtk.append(page, links)
+
+    let foot = hbox(8, c"dialog-foot")
+    pad(foot, 12, 28, 24, 28)
+    w.note = prose(c"", c"small")
+    Gtk.css(w.note, c"bad")
+    Gtk.valign(w.note, CENTER)
+    Gtk.append(foot, grow(w.note))
+    let cancel = button(c"Cancel", c"plain", c"app.rt-cancel")
+    Gtk.valign(cancel, CENTER)
+    Gtk.append(foot, cancel)
+    w.save = button(c"Save changes", c"go", c"app.rt-save")
+    Gtk.valign(w.save, CENTER)
+    Gtk.append(foot, w.save)
+    w.body = vbox(0, c"rt-body")
+    Gtk.append(w.body, rt_scrolled(page))
+    Gtk.append(w.body, foot)
+    w.body
+}
+
+priv fn rt_page_top(name: std.ffi.CStr) -> (u64, u64) needs { Gtk } {
+    let top = hbox(10, c"rt-top")
+    pad(top, 20, 28, 10, 18)
+    let back = icon_button(c"go-previous-symbolic", c"Back (Escape)", c"app.rt-back")
+    Gtk.valign(back, CENTER)
+    Gtk.append(top, back)
+    Gtk.append(top, grow(text(name, c"head")))
+    (top, back)
+}
+
+priv fn rt_offer(list: u64, name: str, about: str, label: std.ffi.CStr, action: str) -> RtSlot needs { Gtk } {
+    let row = hbox(16, c"rt-offer")
+    let words = vbox(1, c"rt-words")
+    Gtk.valign(words, CENTER)
+    let a = prose(c"", c"rt-name")
+    put(a, name)
+    let b = prose(c"", c"small")
+    put(b, about)
+    Gtk.append(words, a)
+    Gtk.append(words, b)
+    Gtk.append(row, grow(words))
+    let slot = Gtk.overlay()
+    Gtk.size_req(slot, RT_SLOT_PX, 36)
+    Gtk.valign(slot, CENTER)
+    let press = provide { std.mem.Arena } { button(label, c"line", cs(action)) }
+    hint(press, "$name")
+    Gtk.overlay_child(slot, press)
+    let spin = Gtk.spinner()
+    Gtk.size_req(spin, 18, 18)
+    Gtk.halign(spin, CENTER)
+    Gtk.valign(spin, CENTER)
+    Gtk.visible(spin, 0)
+    Gtk.overlay_add(slot, spin)
+    let done = text(c"Installed", c"small")
+    Gtk.halign(done, CENTER)
+    Gtk.valign(done, CENTER)
+    Gtk.visible(done, 0)
+    Gtk.overlay_add(slot, done)
+    Gtk.append(row, slot)
+    Gtk.append(list, row)
+    RtSlot { button: press, spin, done }
+}
+
+pub fn rt_dress(s: RtSlot, working: bool, done: bool, free: bool) needs { Gtk } {
+    show(s.button, !working && !done)
+    show(s.spin, working)
+    show(s.done, done && !working)
+    enable(s.button, free)
+}
+
+priv fn rt_kit_page(mut w: RtUi, shared: bool, r: RtReport) -> u64 needs { Gtk } {
+    let (top, back) = rt_page_top(c"Windows components")
+    w.kit_back = back
+    let page = vbox(0, c"rt-page")
+    pad(page, 0, 28, 24, 28)
+    w.kit_rows = vbox(0, c"rt-kit")
+    let about = prose(c"", c"copy")
+    put(about, if shared { "Winetricks downloads these from their publishers. This game uses the shared prefix, so other games get them too." } else { "Winetricks downloads these from their publishers into this game's prefix." })
+    Gtk.m_bottom(about, 8)
+    Gtk.append(w.kit_rows, about)
+    w.kit_first = prose(c"Your unsaved changes are saved first.", c"small")
+    Gtk.visible(w.kit_first, 0)
+    Gtk.append(w.kit_rows, w.kit_first)
+    for i in 0..RT_VERBS.len() {
+        let v = RT_VERBS[i]
+        w.kit[i] = rt_offer(w.kit_rows, rt_verb_name(v), rt_verb_about(v), c"Install", "app.rt-kit-$v")
+    }
+    Gtk.append(page, w.kit_rows)
+    w.kit_none = vbox(0, c"rt-none")
+    Gtk.append(w.kit_none, prose(c"Winetricks isn't installed. Your package manager has it.", c"copy"))
+    let again = button(c"Check again", c"go", c"app.rt-again")
+    Gtk.halign(again, START)
+    Gtk.m_top(again, 16)
+    Gtk.append(w.kit_none, again)
+    Gtk.append(page, w.kit_none)
+    let have = rt_has_tool(r.tools, "winetricks")
+    show(w.kit_rows, have)
+    show(w.kit_none, !have)
+    let whole = vbox(0, c"rt-body")
+    Gtk.append(whole, top)
+    Gtk.append(whole, rt_scrolled(page))
+    w.kit_note = rt_status()
+    Gtk.append(whole, w.kit_note)
+    whole
+}
+
+priv fn rt_status() -> u64 needs { Gtk } {
+    let n = prose(c"", c"small")
+    pad(n, 10, 28, 24, 28)
+    Gtk.label_lines(n, 4)
+    Gtk.label_ellipsize(n, 3)
+    n
+}
+
+priv fn rt_builds_page(mut w: RtUi) -> u64 needs { Gtk } {
+    let (top, back) = rt_page_top(c"Get a build")
+    w.build_back = back
+    let page = vbox(0, c"rt-page")
+    pad(page, 0, 28, 24, 28)
+    let about = prose(c"Download connects to GitHub and fetches the latest release. Every game can use it afterwards.", c"copy")
+    Gtk.m_bottom(about, 8)
+    Gtk.append(page, about)
+    let abouts: [str; 2] = ["Valve's Proton with extra game fixes. The usual choice.", "Plain Wine with game fixes, for games that don't work with Proton"]
+    for i in 0..RT_KINDS.len() {
+        let k = RT_KINDS[i]
+        w.builds[i] = rt_offer(page, rt_kind_name(k), abouts[i], c"Download", "app.rt-get-$k")
+    }
+    let whole = vbox(0, c"rt-body")
+    Gtk.append(whole, top)
+    Gtk.append(whole, rt_scrolled(page))
+    w.build_note = rt_status()
+    Gtk.append(whole, w.build_note)
+    whole
+}
+
+priv fn rt_log_page(mut w: RtUi) -> u64 needs { Gtk } {
+    let (top, _) = rt_page_top(c"Last launch log")
+    w.log_copy = button(c"Copy", c"line", c"app.rt-log-copy")
+    Gtk.size_req(w.log_copy, 88, -1)
+    Gtk.valign(w.log_copy, CENTER)
+    enable(w.log_copy, false)
+    Gtk.append(top, w.log_copy)
+    w.log = Gtk.rt_text_new()
+    Gtk.css(w.log, c"log")
+    Gtk.rt_text_edit(w.log, 0)
+    Gtk.rt_text_caret(w.log, 0)
+    Gtk.rt_text_wrap(w.log, 3)
+    w.log_box = Gtk.scroll()
+    Gtk.css(w.log_box, c"log-box")
+    Gtk.css(w.log_box, c"rt-log")
+    Gtk.scroll_child(w.log_box, w.log)
+    Gtk.vexpand(w.log_box, 1)
+    pad(w.log_box, 0, 28, 28, 28)
+    w.log_none = prose(c"", c"copy")
+    pad(w.log_none, 0, 28, 28, 28)
+    Gtk.visible(w.log_none, 0)
+    let whole = vbox(0, c"rt-body")
+    Gtk.append(whole, top)
+    Gtk.append(whole, w.log_none)
+    Gtk.append(whole, w.log_box)
+    whole
+}
+
+pub fn rt_dialog(title: str, windows: bool, shared: bool, r: RtReport, cores: Vec<u64>) -> RtUi needs { Gtk, Cb } {
+    let w = RtUi {}
+    w.win = Gtk.dlg()
+    Gtk.dlg_title(w.win, c"Compatibility")
+    Gtk.dlg_width(w.win, RT_PX)
+    w.nav = Gtk.rt_nav()
+    Gtk.rt_nav_animate(w.nav, 0)
+    Gtk.rt_nav_add(w.nav, Gtk.rt_nav_page(rt_main(mut w, title, windows, r, cores), c"Compatibility", c"main"))
+    Gtk.rt_nav_add(w.nav, Gtk.rt_nav_page(rt_kit_page(mut w, shared, r), c"Windows components", c"kit"))
+    Gtk.rt_nav_add(w.nav, Gtk.rt_nav_page(rt_builds_page(mut w), c"Get a build", c"builds"))
+    Gtk.rt_nav_add(w.nav, Gtk.rt_nav_page(rt_log_page(mut w), c"Last launch log", c"log"))
+    Gtk.dlg_child(w.win, w.nav)
+    Gtk.dlg_default(w.win, w.save)
+    on(w.win, c"closed", Cb.rt_event(), RT_E_CLOSED)
+    on(w.runner, c"notify::selected", Cb.rt_notify(), RT_N_FIELDS)
+    on(w.gpu, c"notify::selected", Cb.rt_notify(), RT_N_FIELDS)
+    on(w.custom, c"changed", Cb.rt_event(), RT_E_CUSTOM)
+    on(w.gpu_text, c"changed", Cb.rt_event(), RT_E_GPU)
+    w
+}
+
+pub fn rt_setup_field() -> u64 needs { Gtk, Cb } {
+    let col = vbox(10, c"rt-more")
+    Gtk.m_top(col, 8)
+    let f = RtSetup {}
+    rc_pick_field(col)
+    f.memory = rt_check(c"Limit memory to 2 GiB", "Asks the installer to stay within it", false)
+    f.directx = rt_check(c"Add DirectX 9 files first", "", false)
+    f.vcredist = rt_check(c"Add Visual C++ runtime first", "", false)
+    Gtk.append(col, f.memory)
+    Gtk.append(col, f.directx)
+    Gtk.append(col, f.vcredist)
+    let have = take_str(Gtk.rt_find(c"winetricks"))
+    show(f.directx, !have.is_empty())
+    show(f.vcredist, !have.is_empty())
+    let note = prose(if have.is_empty() { c"Winetricks isn't installed, so DirectX and Visual C++ can't be added here." } else { c"Winetricks downloads these from Microsoft before the installer opens." }, c"small")
+    Gtk.label_max(note, 48)
+    Gtk.append(col, note)
+    rc_args_field(col)
+    let whole = vbox(0, c"rt-setup")
+    f.more = rt_expander(whole, col, 8)
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.rt.setup = f }
+    whole
+}

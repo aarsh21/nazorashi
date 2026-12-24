@@ -1,0 +1,144 @@
+namespace transfer
+
+@derive(std.Json)
+struct DirectOptions {
+    download: u64 = 0
+    upload: u64 = 0
+    skip: Vec<u64> = []
+}
+
+struct RemoteFile {
+    size: u64
+    validator: str
+}
+
+priv fn direct_name(url: str) -> str {
+    if !url.starts_with("https://") || url.len() > 4096 || url.contains("\\") { return "" }
+    for c in url.chars() { if c <= 32 || c == 127 { return "" } }
+    let pieces = url.split("?")[0].split("#")[0].split("/")
+    if pieces.len() < 3 || pieces[2].is_empty() || pieces[2].contains("@") { return "" }
+    if pieces.len() == 3 { return "download" }
+    let raw = pieces[pieces.len() - 1]
+    let out = std.bytes.Bytes.new()
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        let safe = std.text.is_ascii_alnum(c) || c == '-' || c == '_' || (c == '.' && out.len() > 0)
+        if safe { out.push_byte(c) } else if out.len() > 0 { out.push_byte('_') }
+        if out.len() >= 120 { break }
+    }
+    let name = out.to_str() ?? ""
+    if name.is_empty() { "download" } else { name }
+}
+
+priv fn direct_curl() -> std.sys.Command {
+    let cmd = std.sys.command("curl")
+    for arg in ["-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5", "--globoff", "--connect-timeout", "10"] {
+        std.sys.arg(mut cmd, arg)
+    }
+    cmd
+}
+
+priv fn probe(url: str) -> RemoteFile needs { std.sys.Process } {
+    let unknown = RemoteFile { size: 0, validator: "" }
+    let cmd = direct_curl()
+    for arg in ["--head", "--max-time", "15", "--output", "/dev/null", "--write-out", "%header{content-length}\n%header{etag}\n%header{last-modified}", "--", url.clone()] { std.sys.arg(mut cmd, arg) }
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return unknown }
+    if !(out.status is .Code(0)) { return unknown }
+    let lines = out.stdout.split("\n")
+    if lines.len() < 2 { return unknown }
+    let size = std.num.parse_u64(lines[0].trim()) ?? 0
+    let tag = lines[1].trim()
+    let validator = if tag.starts_with("\"") { tag.clone() } else if lines.len() > 2 { lines[2].trim().clone() } else { "" }
+    RemoteFile { size, validator }
+}
+
+priv fn direct_error(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+    1
+}
+
+priv fn direct_size(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    st.len
+}
+
+priv fn direct_report(path: str, done: u64, total: u64, rate: u64, complete: bool) -> bool needs { std.sys.Fs } {
+    let fraction = if complete { 1000000u32 } else if total == 0 { 0u32 } else { (std.num.min(done, total).to_f64() / total.to_f64() * 1000000.0).to_u32() }
+    let status = Progress { phase: if complete { "Complete" } else { "Downloading" }, done, total, rate, peers: 0, ppm: fraction }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(status))) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+fn direct_download(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let url = args[0]
+    let directory = args[1]
+    let progress = args[2]
+    let owner = parent()
+    let name = direct_name(url)
+    if name.is_empty() || !std.path.is_abs(directory) || !std.path.is_abs(progress) { return direct_error("Use a HTTPS file link and absolute paths.") }
+    let options = std.json.decode<DirectOptions>(args.get_cloned(3) ?? "{}") catch { std.json.Bad { .. } => return direct_error("Invalid download settings.") }
+    if !options.skip.is_empty() { return direct_error("Direct links download a single file.") }
+    if stopped(progress) { return 3 }
+    std.sys.Fs.make_dir_all(directory) catch { std.sys.IoError { .. } => return direct_error("Could not create the download folder.") }
+    let real = std.sys.Fs.resolve(directory) catch { std.sys.IoError { .. } => return direct_error("Could not resolve the download folder.") }
+    if real != std.path.normalize(directory) || real == "/" { return direct_error("Choose a dedicated folder without symbolic links.") }
+    let target = std.path.join(real, name)
+    if std.sys.Fs.exists(target) ?? true { return direct_error("A file with this name already exists. Choose another destination.") }
+    let remote = probe(url)
+    if stopped(progress) || parent() != owner { return 3 }
+    let key = std.enc.hex_32(std.hash.blake3("$url\n${remote.validator}"))
+    let temp = std.path.join(real, ".naz-$key.part")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .ReadWriteCreateNoFollow, 384u32) catch {
+        std.sys.IoError { .. } => return direct_error("Could not open the partial download.")
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => return direct_error("Could not check the partial download.") }
+    let check = std.sys.command("/usr/bin/stat")
+    for arg in ["-c", "%h:%i", "--", temp.clone()] { std.sys.arg(mut check, arg) }
+    let links = std.sys.Process.run_status(check) catch { std.sys.IoError { .. } => return direct_error("Could not inspect the partial download.") }
+    if !(stat.kind is .File) || links.stdout.trim() != "1:${stat.inode}" { return direct_error("Unsafe partial download location.") }
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking) catch { std.sys.IoError { .. } => return direct_error("This download is already running.") }
+    let resume = !remote.validator.is_empty() && stat.len > 0 && (stat.len < remote.size || remote.size == 0)
+    let cmd = direct_curl()
+    for arg in ["--speed-time", "90", "--speed-limit", "1", "--output", temp.clone()] { std.sys.arg(mut cmd, arg) }
+    if resume {
+        for arg in ["--continue-at", "-", "--header", "If-Range: ${remote.validator}"] { std.sys.arg(mut cmd, arg) }
+    }
+    if options.download > 0 {
+        std.sys.arg(mut cmd, "--limit-rate")
+        std.sys.arg(mut cmd, "${options.download}")
+    }
+    std.sys.arg(mut cmd, "--")
+    std.sys.arg(mut cmd, url)
+    let settings = std.sys.SpawnOptions.piped()
+    settings.stdout = .Null
+    settings.stderr = .Null
+    let child = std.sys.spawn_io(cmd, settings) catch { std.sys.IoError { .. } => return direct_error("Install curl to use direct downloads.") }
+    let last = if resume { stat.len } else { 0u64 }
+    let time = std.sys.Clock.now()
+    loop {
+        if stopped(progress) || parent() != owner { std.sys.IoChild.abort(move child); return 3 }
+        let code = std.sys.IoChild.wait_within(mut child, 400000000) catch {
+            std.sys.IoError { .. } => { std.sys.IoChild.abort(move child); return direct_error("The download stopped unexpectedly.") }
+        }
+        let done = direct_size(temp)
+        let now = std.sys.Clock.now()
+        let rate = if now > time && done > last { (done - last) * 1000000000 / (now - time) } else { 0u64 }
+        if code is .Some(status) {
+            let _ = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => return direct_error("Could not finish the download.") }
+            if !(status is .Code(0)) || done == 0 || (remote.size > 0 && done != remote.size) { return direct_error("The download was incomplete. Check the link and retry.") }
+            let link = std.sys.command("/usr/bin/mv")
+            for arg in ["-nT", "--", temp.clone(), target.clone()] { std.sys.arg(mut link, arg) }
+            let published = std.sys.Process.run_status(link) catch { std.sys.IoError { .. } => return direct_error("Could not save this file.") }
+            if !(published.status is .Code(0)) || (std.sys.Fs.exists(temp) ?? true) { return direct_error("Cannot save the file here. Check for an existing file or choose another drive.") }
+            if !direct_report(progress, done, done, 0, true) { return direct_error("The download finished, but progress could not be saved.") }
+            return 0
+        }
+        if !direct_report(progress, done, remote.size, rate, false) {
+            std.sys.IoChild.abort(move child)
+            return direct_error("Could not record download progress.")
+        }
+        time = now
+        last = done
+    }
+}

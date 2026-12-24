@@ -12,9 +12,33 @@ struct Progress {
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    if args.len() != 3 || args[0].is_empty() || args[1].is_empty() || args[2].is_empty() {
+    if (args.len() == 3 || args.len() == 4) && args[0].starts_with("https://") { return direct_download(args) }
+    if args.len() == 2 && args[0] == "files" && !args[1].is_empty() {
+        provide { std.tasks.PoolTasks, btorrent.device.System } {
+            try {
+                let settings = btorrent.Settings { listen_interfaces: "0.0.0.0:0,[::]:0", enable_lsd: false, enable_natpmp: false, enable_upnp: false }
+                let rows = inspect_files(args[1], METADATA_TIMEOUT, move settings)?
+                std.sys.Stdio.write_out(std.bytes.of_str("${std.json.encode(rows)}\n")) catch {
+                    std.sys.IoError { .. } => { return 1 }
+                }
+                return 0
+            } catch {
+                btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+                btorrent.Fault { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+            }
+        }
+    }
+    if (args.len() != 3 && args.len() != 4) || args[0].is_empty() || args[1].is_empty() || args[2].is_empty() {
         std.sys.Stdio.eprintln("Expected a magnet or torrent file, destination and progress file.")
         return 2
+    }
+    let options = if args.len() == 4 {
+        parse_options(args[3]) catch {
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("Expected valid transfer options."); return 2 },
+        }
+    } else { Options {} }
+    for i in options.skip {
+        if i > 1_000_000 { std.sys.Stdio.eprintln("The file selection is out of range."); return 2 }
     }
     provide { std.tasks.PoolTasks, btorrent.device.System } {
         try {
@@ -22,6 +46,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 btorrent.AddTorrent.from_magnet(args[0], args[1])?
             } else { btorrent.load_torrent(args[0], args[1], btorrent.TorrentLimits {})? }
             let settings = btorrent.Settings { listen_interfaces: "0.0.0.0:0,[::]:0", enable_lsd: false, enable_natpmp: false, enable_upnp: false }
+            if args.len() == 4 { return run_with(move params, args[2], move settings, options)? }
             return run(move params, args[2], move settings)?
         } catch {
             btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
@@ -42,6 +67,15 @@ fn parent() -> str needs { std.sys.Fs } {
 }
 
 pub fn run(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
+    run_inner(move params, path, move settings)?
+}
+
+pub fn run_with(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings, options: Options) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
+    apply_options(mut params, options.clone())
+    run_inner(move params, path, move settings)?
+}
+
+fn run_inner(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
     let owner = parent()
     if stopped(path) { return 3 }
     std.sys.Fs.make_dir_all(params.save_path) catch {

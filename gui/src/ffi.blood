@@ -25,6 +25,16 @@ extern service Gtk {
     fn g_mkdirs(p: std.ffi.CStr, mode: i32) -> i32 = "g_mkdir_with_parents";
     fn g_unlink(p: std.ffi.CStr) -> i32 = "g_unlink";
     fn progress() -> u64 = "gtk_progress_bar_new";
+    fn lib_check() -> u64 = "gtk_check_button_new";
+    fn lib_check_child(b: u64, c: u64) = "gtk_check_button_set_child";
+    fn lib_check_set(b: u64, on: i32) = "gtk_check_button_set_active";
+    fn lib_check_get(b: u64) -> i32 = "gtk_check_button_get_active";
+    fn lib_box_after(b: u64, c: u64, after: u64) = "gtk_box_insert_child_after";
+    fn lib_action(name: std.ffi.CStr, ty: std.ffi.CStr, state: u64) -> u64 = "g_simple_action_new_stateful";
+    fn lib_action_state(a: u64, state: u64) = "g_simple_action_set_state";
+    fn lib_variant(s: std.ffi.CStr) -> u64 = "g_variant_new_string";
+    fn lib_variant_text(v: u64, n: u64) -> Option<std.ffi.CStr> = "g_variant_get_string";
+    fn lib_dialog(w: u64) -> u64 = "adw_application_window_get_visible_dialog";
     fn fraction(bar: u64, value: f64) = "gtk_progress_bar_set_fraction";
     fn g_rename(a: std.ffi.CStr, b: std.ffi.CStr) -> i32 = "g_rename";
     fn g_file_test(p: std.ffi.CStr, how: u32) -> i32 = "g_file_test";
@@ -178,7 +188,6 @@ extern service Gtk {
     fn popup(p: u64) = "gtk_popover_popup";
     fn popdown(p: u64) = "gtk_popover_popdown";
     fn expander(t: std.ffi.CStr) -> u64 = "gtk_expander_new";
-    fn expander_child(e: u64, c: u64) = "gtk_expander_set_child";
     fn expander_set(e: u64, on: i32) = "gtk_expander_set_expanded";
     fn icon(n: std.ffi.CStr) -> u64 = "gtk_image_new_from_icon_name";
     fn icon_set(i: u64, n: std.ffi.CStr) = "gtk_image_set_from_icon_name";
@@ -268,6 +277,21 @@ extern service Gtk {
     fn launch_file(l: u64, p: u64, c: u64, cb: u64, data: u64) = "gtk_file_launcher_launch";
     fn launcher_folder(l: u64, p: u64, c: u64, cb: u64, data: u64) = "gtk_file_launcher_open_containing_folder";
 
+    fn dc_dropdown_set(d: u64, at: u32) = "gtk_drop_down_set_selected";
+    fn dc_within(w: u64, above: u64) -> i32 = "gtk_widget_is_ancestor";
+    fn dc_direction(w: u64) -> u32 = "gtk_widget_get_direction";
+    fn dc_phase(c: u64, phase: u32) = "gtk_event_controller_set_propagation_phase";
+    fn dc_alt(p: u64, t: std.ffi.CStr) = "gtk_picture_set_alternative_text";
+    fn dc_across(s: u64) -> u64 = "gtk_scrolled_window_get_hadjustment";
+    fn dc_down(s: u64) -> u64 = "gtk_scrolled_window_get_vadjustment";
+    fn dc_adjust(a: u64, to: f64) = "gtk_adjustment_set_value";
+    fn dc_adjust_now(a: u64) -> f64 = "gtk_adjustment_get_value";
+    fn dc_adjust_page(a: u64) -> f64 = "gtk_adjustment_get_page_size";
+    fn dc_adjust_end(a: u64) -> f64 = "gtk_adjustment_get_upper";
+    fn dc_texture(pix: u64) -> u64 = "gdk_texture_new_for_pixbuf";
+    fn dc_texture_w(t: u64) -> i32 = "gdk_texture_get_width";
+    fn dc_texture_h(t: u64) -> i32 = "gdk_texture_get_height";
+
     fn display() -> u64 = "gdk_display_get_default";
     fn css_new() -> u64 = "gtk_css_provider_new";
     fn css_load(p: u64, s: std.ffi.CStr) = "gtk_css_provider_load_from_string";
@@ -290,6 +314,36 @@ extern service Gtk {
     fn g_bytes_copy(p: u64, n: u64) -> u64 = "g_bytes_new";
     fn cr_new(s: u64) -> u64 = "cairo_create";
     fn cr_free(cr: u64) = "cairo_destroy";
+    fn rt_check_new() -> u64 = "gtk_check_button_new";
+    fn rt_check_child(c: u64, w: u64) = "gtk_check_button_set_child";
+    fn rt_check_set(c: u64, on: i32) = "gtk_check_button_set_active";
+    fn rt_check_get(c: u64) -> i32 = "gtk_check_button_get_active";
+    fn rt_drop_model(d: u64, m: u64) = "gtk_drop_down_set_model";
+    fn rt_drop_set(d: u64, at: u32) = "gtk_drop_down_set_selected";
+    fn rt_nav() -> u64 = "adw_navigation_view_new";
+    fn rt_nav_page(c: u64, title: std.ffi.CStr, tag: std.ffi.CStr) -> u64 = "adw_navigation_page_new_with_tag";
+    fn rt_nav_add(n: u64, p: u64) = "adw_navigation_view_add";
+    fn rt_nav_push(n: u64, tag: std.ffi.CStr) = "adw_navigation_view_push_by_tag";
+    fn rt_nav_pop(n: u64) -> i32 = "adw_navigation_view_pop";
+    fn rt_nav_back_to(n: u64, tag: std.ffi.CStr) -> i32 = "adw_navigation_view_pop_to_tag";
+    fn rt_nav_tag(n: u64) -> Option<std.ffi.CStr> = "adw_navigation_view_get_visible_page_tag";
+    fn rt_nav_animate(n: u64, on: i32) = "adw_navigation_view_set_animate_transitions";
+    fn rt_text_new() -> u64 = "gtk_text_view_new";
+    fn rt_text_edit(t: u64, on: i32) = "gtk_text_view_set_editable";
+    fn rt_text_caret(t: u64, on: i32) = "gtk_text_view_set_cursor_visible";
+    fn rt_text_wrap(t: u64, how: u32) = "gtk_text_view_set_wrap_mode";
+    fn rt_text_buffer(t: u64) -> u64 = "gtk_text_view_get_buffer";
+    fn rt_text_reach(t: u64, mark: u64) = "gtk_text_view_scroll_mark_onscreen";
+    fn rt_buffer_set(b: u64, s: std.ffi.CStr, n: i32) = "gtk_text_buffer_set_text";
+    fn rt_buffer_end(b: u64) -> u64 = "gtk_text_buffer_get_insert";
+    fn rt_clip(w: u64) -> u64 = "gtk_widget_get_clipboard";
+    fn rt_clip_set(c: u64, s: std.ffi.CStr) = "gdk_clipboard_set_text";
+    fn rt_expanded(e: u64) -> i32 = "gtk_expander_get_expanded";
+    fn rt_threads() -> u32 = "g_get_num_processors";
+    fn rc_focus_ctl() -> u64 = "gtk_event_controller_focus_new";
+    fn rc_scroll_to(view: u64, w: u64, info: u64) = "gtk_viewport_scroll_to";
+    fn rt_find(name: std.ffi.CStr) -> u64 = "g_find_program_in_path";
+
     fn save(cr: u64) = "cairo_save";
     fn restore(cr: u64) = "cairo_restore";
     fn rgba(cr: u64, r: f64, g: f64, b: f64, a: f64) = "cairo_set_source_rgba";
@@ -310,11 +364,24 @@ extern service Gtk {
     fn blend(cr: u64, how: i32) = "cairo_set_operator";
     fn source_now(cr: u64) -> u64 = "cairo_get_source";
     fn paint(cr: u64) = "cairo_paint";
+    fn dl_number(v: u64) -> u64 = "g_variant_get_uint64";
+    fn dl_act(w: u64, detailed: std.ffi.CStr) = "gtk_actionable_set_detailed_action_name";
+    fn dl_toast_button(t: u64, label: std.ffi.CStr) = "adw_toast_set_button_label";
+    fn dl_toast_action(t: u64, action: std.ffi.CStr) = "adw_toast_set_action_name";
+    fn dl_reorder(b: u64, c: u64, after: u64) = "gtk_box_reorder_child_after";
+    fn dl_dropdown_set(d: u64, at: u32) = "gtk_drop_down_set_selected";
+    fn dl_force_close(d: u64) = "adw_dialog_force_close";
+    fn dl_check() -> u64 = "gtk_check_button_new";
+    fn dl_check_child(b: u64, c: u64) = "gtk_check_button_set_child";
+    fn dl_check_set(b: u64, on: i32) = "gtk_check_button_set_active";
+    fn dl_check_get(b: u64) -> i32 = "gtk_check_button_get_active";
+    fn dl_visible_dialog(w: u64) -> u64 = "adw_application_window_get_visible_dialog";
     fn translate(cr: u64, x: f64, y: f64) = "cairo_translate";
     fn scale(cr: u64, x: f64, y: f64) = "cairo_scale";
 }
 
 extern service Cb {
+    @c_symbol("naz_dl_key") fn dl_key() -> std.ffi.CFn<u64>;
     @c_symbol("naz_activate") fn activate() -> std.ffi.CFn<u64>;
     @c_symbol("naz_action") fn action() -> std.ffi.CFn<u64>;
     @c_symbol("naz_event") fn event() -> std.ffi.CFn<u64>;
@@ -334,5 +401,14 @@ extern service Cb {
     @c_symbol("naz_row") fn row() -> std.ffi.CFn<u64>;
     @c_symbol("naz_response") fn response() -> std.ffi.CFn<u64>;
     @c_symbol("naz_web") fn web_done() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_dc_pix") fn dc_pix() -> std.ffi.CFn<u64>;
     @c_symbol("naz_timer") fn timer() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rt_event") fn rt_event() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rt_notify") fn rt_notify() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rt_picked") fn rt_picked() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rt_timer") fn rt_timer() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rc_event") fn rc_event() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rc_notify") fn rc_notify() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rc_key") fn rc_key() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_rc_timer") fn rc_timer() -> std.ffi.CFn<u64>;
 }

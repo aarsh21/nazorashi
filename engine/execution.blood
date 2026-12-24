@@ -1,0 +1,75 @@
+namespace engine
+
+@derive(std.Json)
+struct SetupOptions {
+    memory: bool = false
+    directx: bool = false
+    vcredist: bool = false
+    arguments: str = ""
+}
+
+priv fn emulator_media(path: str) -> bool {
+    for ext in [".nes", ".sfc", ".smc", ".gba", ".gb", ".gbc", ".n64", ".z64", ".nds", ".cue", ".iso", ".chd", ".gcm", ".rvz", ".wbfs", ".cso", ".3ds", ".cia", ".nsp", ".xci", ".rom"] {
+        if ascii_ends_with(path, ext) { return true }
+    }
+    false
+}
+
+priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, options: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let config = std.json.decode<SetupOptions>(options) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The installer settings couldn't be read." }
+    }
+    for word in setup_words(config.arguments)? { std.sys.arg(mut cmd, word) }
+    if config.memory {
+        let .Some(systemd) = std.sys.which("systemd-run", .BinaryOnly) else {
+            fail EngineError { text: "Limiting memory requires systemd-run and a user session." }
+        }
+        let argv = ["--user", "--scope", "--quiet", "--property=MemoryHigh=2G", "--property=MemoryMax=2G", "--", cmd.program.clone()]
+        let args: Vec<str> = []
+        for word in argv { args.push(word.clone()) }
+        for arg in cmd.args { args.push(arg.clone()) }
+        cmd.program = systemd
+        cmd.args = move args
+    }
+    if config.directx || config.vcredist {
+        let .Some(tool) = std.sys.which("winetricks", .BinaryOnly) else {
+            fail EngineError { text: "Install winetricks to prepare Windows dependencies." }
+        }
+        let deps = std.sys.command(tool)
+        deps.env = .Some(env_with_prefix(prefix))
+        deps.stdout = .Null
+        deps.stderr = .Null
+        std.sys.arg(mut deps, "-q")
+        if config.directx { std.sys.arg(mut deps, "d3dx9") }
+        if config.vcredist { std.sys.arg(mut deps, "vcrun2022") }
+        let out = std.sys.Process.run_status(deps) catch {
+            std.sys.IoError { .. } => fail EngineError { text: "Winetricks could not start." }
+        }
+        if !(out.status is .Code(0)) { fail EngineError { text: "Winetricks failed. Setup has not started." } }
+    }
+}
+
+priv fn log_target(storage: Storage, id: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let dir = std.path.join(storage.root, "logs")
+    ensure_private_dir(dir)?
+    let name = std.enc.hex_32(std.hash.blake3(id))
+    let path = std.path.join(dir, "$name.log")
+    ensure_private_file(path)?
+    path
+}
+
+priv fn show_log(id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { EngineError } {
+    let storage = storage_paths()?
+    let _ = require_game(load_games(storage)?, id)?
+    let path = log_target(storage, id)?
+    let read = std.sys.command("/usr/bin/tail")
+    for arg in ["-c", "65536", "--", path.clone()] { std.sys.arg(mut read, arg) }
+    let out = std.sys.Process.run_status(read) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "Couldn't read the launch log." }
+    }
+    if !(out.status is .Code(0)) { fail EngineError { text: "Couldn't read the launch log." } }
+    std.sys.Stdio.write_out(out.stdout) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "Couldn't display the launch log." }
+    }
+}

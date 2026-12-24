@@ -1,0 +1,383 @@
+namespace naz
+
+pub const A_RC_SAVE: u64 = 500
+pub const A_RC_KEEP: u64 = 501
+pub const A_RC_CANCEL: u64 = 502
+pub const A_RC_UPDATE: u64 = 503
+pub const A_RC_REMOVE: u64 = 504
+pub const A_RC_CLEAR: u64 = 505
+pub const A_RC_UNDO: u64 = 506
+const A_RC_LAST: u64 = 599
+
+pub const RC_E_ARGS: u64 = 1
+pub const RC_E_NAME: u64 = 2
+pub const RC_E_KEEP: u64 = 3
+pub const RC_E_CHECK: u64 = 4
+pub const RC_E_FOCUS: u64 = 5
+pub const RC_N_PICK: u64 = 1
+pub const RC_N_MORE: u64 = 2
+
+pub const RC_LOAD: u64 = 1
+pub const RC_SAVE: u64 = 2
+pub const RC_REMOVE: u64 = 3
+pub const RC_UNDO: u64 = 4
+
+const RC_ESCAPE: u32 = 0xFF1B
+
+pub struct Rc {
+    pub w: RcUi = RcUi {}
+    pub list: Vec<RcItem> = []
+    pub ready: bool = false
+    pub chosen: str = ""
+    pub naming: bool = false
+    pub filling: bool = false
+    pub working: bool = false
+    pub turn: u64 = 0
+    pub loads: u64 = 0
+    pub gone: RcItem = RcItem {}
+}
+
+pub fn rc_ui() -> RcUi needs { Gtk } { std.hot.with_box_mut<S, RcUi>(st()) { mut s => s.rc.w } }
+
+priv fn rc_list() -> Vec<RcItem> needs { Gtk } { std.hot.with_box_mut<S, Vec<RcItem>>(st()) { mut s => s.rc.list.clone() } }
+
+priv fn rc_boxes() -> RtSetup needs { Gtk } { std.hot.with_box_mut<S, RtSetup>(st()) { mut s => s.rt.setup } }
+
+pub fn rc_actions(app: u64) needs { Gtk, Cb } {
+    action(app, c"rc-save", A_RC_SAVE, c"app.rc-save", c"")
+    action(app, c"rc-keep", A_RC_KEEP, c"app.rc-keep", c"")
+    action(app, c"rc-cancel", A_RC_CANCEL, c"app.rc-cancel", c"")
+    action(app, c"rc-update", A_RC_UPDATE, c"app.rc-update", c"")
+    action(app, c"rc-remove", A_RC_REMOVE, c"app.rc-remove", c"")
+    action(app, c"rc-clear", A_RC_CLEAR, c"app.rc-clear", c"")
+    action(app, c"rc-undo", A_RC_UNDO, c"app.rc-undo", c"")
+}
+
+pub fn rc_takes(code: u64) -> bool needs { Gtk, Cb } {
+    if code < A_RC_SAVE || code > A_RC_LAST { return false }
+    let w = rc_ui()
+    if Gtk.mapped(w.args) == 0 { return true }
+    match code {
+        A_RC_SAVE => if Gtk.is_visible(w.save) != 0 { rc_name() },
+        A_RC_KEEP => rc_keep(),
+        A_RC_CANCEL => rc_cancel(),
+        A_RC_UPDATE => if Gtk.is_visible(w.update) != 0 { rc_update() },
+        A_RC_REMOVE => rc_remove(),
+        A_RC_UNDO => rc_undo(),
+        A_RC_CLEAR => {
+            rc_fill(RcItem {})
+            let _ = Gtk.focus(w.args)
+        },
+        _ => {},
+    }
+    true
+}
+
+pub fn rc_load() needs { Gtk, Cb } {
+    let turn = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+        s.rc.loads += 1
+        s.rc.loads
+    }
+    let _ = engine(["recipes"], Job.Rc { what: RC_LOAD, item: RcItem {}, turn })
+}
+
+priv fn rc_chosen() -> Option<RcItem> needs { Gtk } {
+    std.hot.with_box_mut<S, Option<RcItem>>(st()) { mut s =>
+        if rc_at(s.rc.list, s.rc.chosen) is .Some(i) { return .Some(s.rc.list[i].clone()) }
+        .None
+    }
+}
+
+priv fn rc_box(c: u64, kept: bool) -> bool needs { Gtk } { if Gtk.is_visible(c) == 0 { kept } else { rt_checked(c) } }
+
+pub fn rc_arguments() -> str needs { Gtk } { typed(rc_ui().args).trim().clone() }
+
+priv fn rc_now() -> RcItem needs { Gtk } {
+    let f = rc_boxes()
+    let old = rc_chosen() ?? RcItem {}
+    RcItem {
+        name: old.name.clone()
+        arguments: rc_arguments()
+        memory: rc_box(f.memory, old.memory)
+        directx: rc_box(f.directx, old.directx)
+        vcredist: rc_box(f.vcredist, old.vcredist)
+    }
+}
+
+priv fn rc_filling(on_now: bool) needs { Gtk } { std.hot.with_box_mut<S, ()>(st()) { mut s => s.rc.filling = on_now } }
+
+priv fn rc_is_filling() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.rc.filling } }
+
+priv fn rc_set_box(c: u64, want: bool) needs { Gtk } { Gtk.rt_check_set(c, if want && Gtk.is_visible(c) != 0 { 1 } else { 0 }) }
+
+priv fn rc_fill(item: RcItem) needs { Gtk } {
+    let w = rc_ui()
+    let f = rc_boxes()
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.rc.filling = true
+        s.rc.turn += 1
+        s.rc.chosen = item.name.clone()
+        s.rc.naming = false
+        s.rc.gone = RcItem {}
+    }
+    type_in(w.args, item.arguments)
+    rc_set_box(f.memory, item.memory)
+    rc_set_box(f.directx, item.directx)
+    rc_set_box(f.vcredist, item.vcredist)
+    rc_filling(false)
+    rc_say(w.args_note, "")
+    rc_say(w.note, "")
+    rc_select()
+}
+
+pub fn rc_reset() needs { Gtk } { rc_fill(RcItem {}) }
+
+priv fn rc_say(note: u64, why: str) needs { Gtk } {
+    put(note, why)
+    show(note, !why.is_empty())
+}
+
+priv fn rc_place() -> u32 needs { Gtk } {
+    std.hot.with_box_mut<S, u32>(st()) { mut s => if rc_at(s.rc.list, s.rc.chosen) is .Some(i) { (i + 1).to_u32() } else { 0 } }
+}
+
+priv fn rc_select() needs { Gtk } {
+    let w = rc_ui()
+    let at = rc_place()
+    if Gtk.dropdown_get(w.pick) != at {
+        rc_filling(true)
+        Gtk.rt_drop_set(w.pick, at)
+        rc_filling(false)
+    }
+    rc_sync()
+}
+
+priv fn rc_choices() needs { Gtk } {
+    rc_filling(true)
+    rt_items(rc_ui().pick, rc_names(rc_list()), rc_place())
+    rc_filling(false)
+    rc_sync()
+}
+
+priv fn rc_sync() needs { Gtk } {
+    let w = rc_ui()
+    let now = rc_now()
+    let old = rc_chosen()
+    let (any, ready, naming, gone) = std.hot.with_box_mut<S, (bool, bool, bool, bool)>(st()) { mut s => (!s.rc.list.is_empty(), s.rc.ready, s.rc.naming, !s.rc.gone.name.is_empty()) }
+    let picked = old.is_some()
+    let edited = if old is .Some(r) { !rc_same(r, now) } else { !rc_plain(now) }
+    let held = Gtk.focused(ui().win)
+    let ours = held != 0 && (Gtk.dc_within(held, w.acts) != 0 || Gtk.dc_within(held, w.name_row) != 0)
+    show(w.pick_row, any)
+    hint(w.pick, now.name)
+    show(w.acts, !naming)
+    show(w.name_row, naming)
+    show(w.undo, gone)
+    show(w.update, ready && picked && edited)
+    show(w.save, ready && edited)
+    Gtk.button_label(w.save, if picked { c"Save as…" } else { c"Save recipe…" })
+    swap_class(w.save, c"line", !picked)
+    swap_class(w.save, c"plain", picked)
+    show(w.remove, ready && picked)
+    show(w.clear, picked || !rc_plain(now))
+    if ours && Gtk.mapped(held) == 0 { let _ = Gtk.focus(if any { w.pick } else { w.args }) }
+    rc_sum()
+}
+
+pub fn rc_sum() needs { Gtk } {
+    let sum = rc_ui().sum
+    let u = ui()
+    if sum == 0 || u.run == 0 { return }
+    let said = rc_arguments()
+    let busy_now = std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing }
+    let open = Gtk.is_visible(u.prefix_box) != 0 && Gtk.rt_expanded(rc_boxes().more) != 0
+    put(sum, if busy_now { "Running with $said" } else { "Runs with $said" })
+    show(sum, !said.is_empty() && !open && (busy_now || Gtk.is_visible(u.run) != 0))
+}
+
+pub fn rc_run_note(plain: str) -> str needs { Gtk } {
+    if rc_arguments().is_empty() { return plain.clone() }
+    let first = std.hot.with_box_mut<S, bool>(st()) { mut s => s.rt.extra.directx || s.rt.extra.vcredist }
+    if first { "Winetricks runs first, then the installer. It may not open a window." } else { "The installer is running. It may not open a window." }
+}
+
+pub fn rc_can_run() -> bool needs { Gtk, Cb } {
+    let w = rc_ui()
+    let why = rc_args_fault(rc_arguments())
+    if why.is_empty() { return true }
+    show(ui().prefix_box, true)
+    Gtk.expander_set(rc_boxes().more, 1)
+    rc_say(w.args_note, why)
+    let _ = Gtk.focus(w.args)
+    rc_reveal()
+    false
+}
+
+priv fn rc_name() needs { Gtk, Cb } {
+    let w = rc_ui()
+    if !rc_can_run() { return }
+    let setup = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        s.rc.naming = true
+        s.setup.clone()
+    }
+    let title = title_of(setup)
+    type_in(w.name, if rc_name_fault(title, rc_list()).is_empty() { title } else { "" })
+    rc_say(w.note, "")
+    rc_sync()
+    let _ = Gtk.focus(w.name)
+    Gtk.entry_select(w.name, 0, -1)
+}
+
+priv fn rc_cancel() needs { Gtk } {
+    let w = rc_ui()
+    let was = std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.rc.naming, false) }
+    if !was { return }
+    rc_say(w.note, "")
+    rc_sync()
+    let _ = Gtk.focus(if Gtk.is_visible(w.save) != 0 { w.save } else { w.args })
+}
+
+priv fn rc_keep() needs { Gtk, Cb } {
+    let w = rc_ui()
+    if !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.rc.naming }) { return }
+    let name: str = typed(w.name).trim().clone()
+    let why = rc_name_fault(name, rc_list())
+    if !why.is_empty() {
+        rc_say(w.note, why)
+        let _ = Gtk.focus(w.name)
+        rc_reveal()
+        return
+    }
+    let item = rc_now()
+    item.name = name
+    rc_send(item)
+}
+
+priv fn rc_update() needs { Gtk, Cb } { rc_send(rc_now()) }
+
+priv fn rc_send(item: RcItem) needs { Gtk, Cb } { if rc_can_run() { rc_ask(RC_SAVE, "recipe-save", std.json.encode<RcItem>(item), item) } }
+
+priv fn rc_remove() needs { Gtk, Cb } { if rc_chosen() is .Some(r) { rc_ask(RC_REMOVE, "recipe-remove", r.name, r) } }
+
+priv fn rc_undo() needs { Gtk, Cb } {
+    let item = std.hot.with_box_mut<S, RcItem>(st()) { mut s => s.rc.gone.clone() }
+    if item.name.is_empty() { return }
+    rc_ask(RC_UNDO, "recipe-save", std.json.encode<RcItem>(item), item)
+}
+
+priv fn rc_ask(what: u64, verb: str, value: str, item: RcItem) needs { Gtk, Cb } {
+    let (held, turn) = std.hot.with_box_mut<S, (bool, u64)>(st()) { mut s => (std.mem.replace(mut s.rc.working, true), s.rc.turn) }
+    if held { return }
+    rc_say(rc_ui().note, "")
+    if !engine([verb.clone(), value.clone()], Job.Rc { what, item: item.clone(), turn }) { rc_finished(what, item, turn, false, "", MISSING) }
+}
+
+pub fn rc_finished(what: u64, item: RcItem, turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    if what == RC_LOAD {
+        rc_loaded(turn, ok, said, wrong)
+        return
+    }
+    let current = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.rc.working = false
+        if ok { s.rc.loads += 1 }
+        s.rc.turn == turn
+    }
+    if !ok {
+        rc_failed(what, item, current, wrong)
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        if what == RC_REMOVE {
+            s.rc.list = rc_without(s.rc.list, item.name)
+            if current {
+                s.rc.gone = item.clone()
+                s.rc.chosen = ""
+            }
+        } else {
+            s.rc.list = rc_with(s.rc.list, item)
+            if current {
+                s.rc.chosen = item.name.clone()
+                s.rc.naming = false
+                s.rc.gone = RcItem {}
+            }
+        }
+    }
+    rc_choices()
+}
+
+priv fn rc_failed(what: u64, item: RcItem, current: bool, wrong: str) needs { Gtk, Cb } {
+    let w = rc_ui()
+    let act = if what == RC_REMOVE { "deleted" } else if what == RC_UNDO { "restored" } else { "saved" }
+    if current && Gtk.mapped(w.args) != 0 {
+        rc_say(w.note, "The recipe wasn't $act. ${last_lines(wrong, 200)}")
+        rc_reveal()
+        return
+    }
+    complain("${rc_label(item.name)} wasn't $act", "Your other recipes are unchanged.", wrong)
+}
+
+priv fn rc_loaded(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk } {
+    if turn != (std.hot.with_box_mut<S, u64>(st()) { mut s => s.rc.loads }) { return }
+    let got = if ok { (try rc_parse(said)).ok() } else { Option<Vec<RcItem>>.None }
+    let .Some(list) = got else {
+        let why = if ok { "The engine's answer couldn't be read." } else { last_lines(wrong, 200) }
+        rc_say(rc_ui().note, if wrong.contains("Unknown command") { "" } else { "Your recipes couldn't be loaded. $why" })
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.rc.list = list.clone()
+        s.rc.ready = true
+    }
+    rc_say(rc_ui().note, "")
+    rc_choices()
+}
+
+@c_fn("naz_rc_event")
+pub fn on_rc_event(_o: u64, code: u64) needs { Gtk, Cb } {
+    if is_closed() || rc_is_filling() { return }
+    match code {
+        RC_E_NAME => rc_say(rc_ui().note, ""),
+        RC_E_KEEP => rc_keep(),
+        RC_E_FOCUS => rc_reveal(),
+        _ => {
+            if code == RC_E_ARGS { rc_say(rc_ui().args_note, "") }
+            rc_sync()
+        },
+    }
+}
+
+@c_fn("naz_rc_notify")
+pub fn on_rc_notify(_o: u64, _p: u64, code: u64) needs { Gtk, Cb } {
+    if is_closed() || rc_is_filling() { return }
+    if code == RC_N_MORE {
+        let ready = std.hot.with_box_mut<S, bool>(st()) { mut s => s.rc.ready }
+        if !ready && Gtk.rt_expanded(rc_boxes().more) != 0 { rc_load() }
+        rc_sum()
+        return
+    }
+    let at = Gtk.dropdown_get(rc_ui().pick).to_u64()
+    let list = rc_list()
+    rc_fill(if at > 0 && at <= list.len() { list[at - 1].clone() } else { RcItem {} })
+}
+
+@c_fn("naz_rc_key")
+pub fn on_rc_key(_c: u64, key: u32, _code: u32, _mods: u32, _d: u64) -> i32 needs { Gtk } {
+    if key != RC_ESCAPE || is_closed() { return 0 }
+    rc_cancel()
+    1
+}
+
+priv fn rc_reveal() needs { Gtk, Cb } { let _ = Gtk.g_timeout(60, Cb.rc_timer(), 0) }
+
+@c_fn("naz_rc_timer")
+pub fn on_rc_timer(_d: u64) -> i32 needs { Gtk } {
+    if is_closed() { return 0 }
+    let w = rc_ui()
+    for part in [w.note, w.name_row, w.acts] {
+        if Gtk.mapped(part) != 0 {
+            Gtk.rc_scroll_to(Gtk.parent(ui().drop), part, 0)
+            return 0
+        }
+    }
+    0
+}

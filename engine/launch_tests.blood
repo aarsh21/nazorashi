@@ -1,5 +1,11 @@
 namespace engine
 
+priv fn game_command(path: str, prefix: str, dir: str, launch: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let cmd = if is_windows_path(path) { wine_command(prefix, path, dir)? } else { native_command(path, dir) }
+    prepared_command(move cmd, dir, launch)?
+}
+
 priv fn launch_error(launch: str) -> str {
     let result: Result<(), EngineError> = try { validate_launch(launch)? }
     match result {

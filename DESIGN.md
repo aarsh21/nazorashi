@@ -18,11 +18,19 @@ Use a clean sans serif with a restrained change of weight for titles. Keep the b
 
 ## One next action
 
+Open a game’s details in place of the results, not over them. Lead with its title, then its screenshots, then the text. Reserve each screenshot’s space before it loads, and show the preview at once while the full image arrives.
+
 Give one action visual priority at each step. A selected game offers Play. An empty library offers Add game. An installer advances from choosing a file to running setup to adding the installed game. Keep occasional actions easy to find in a quiet row or menu.
 
 Omit actions that cannot work. If a missing prerequisite blocks the main task, name it and offer a way forward. Show progress where the action started. Preserve the current query, selection and scroll position across refreshes. Avoid modal stacks. Escape should dismiss the current layer and return focus to its trigger.
 
-Keep active transfers visible across tabs in one quiet row. Show the game title, measured progress, speed and peer count. Offer Pause during a transfer, Resume while paused and Review installer on completion. Confirm the destination before connecting to peers. Never start an installer from a completed download without an explicit action.
+Keep active transfers visible across tabs in one quiet row. Show the game title, measured progress, speed and peer count. Offer Pause during a transfer, Resume while paused and Review installer on completion. Confirm the destination before connecting to peers. Never start an installer from a completed download without an explicit action. Keep the queue, links, file choice and limits in one Downloads dialog, where Escape steps back before it closes. Offer to clean up installer files only after the game is in the library, and name the exact folder.
+
+## Library and installation
+
+Keep advanced controls close to the action they affect. Show the selected runner and the options that apply to that game. Keep the last launch log available without putting technical output in the main view.
+
+For moves, restores and installer cleanup, show what will change before asking for confirmation. Preserve selections after an error. Only offer cleanup for an installer the user reviewed. Keep game saves, downloaded files and library records distinct.
 
 ## Words and numbers
 

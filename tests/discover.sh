@@ -123,6 +123,20 @@ if test "$mode" = download; then
     activate d-save
     expect_file "$data/library.json"
     test ! -e "$game/played.txt"
+    sleep 0.5
+    activate dl-clean
+    sleep 0.6
+    xdotool key Escape
+    sleep 0.4
+    test -f "$folder/Summit/setup.exe"
+    activate dl-clean
+    sleep 0.6
+    xdotool key Tab
+    sleep 0.2
+    xdotool key space
+    expect_file "$XDG_DATA_HOME/Trash/files/Summit/setup.exe"
+    test ! -e "$folder/Summit"
+    test -e "$game/play.exe"
     activate play
     expect_file "$game/played.txt" 20
     test "$(cat "$game/played.txt")" = ok

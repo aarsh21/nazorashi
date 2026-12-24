@@ -13,10 +13,11 @@ pub struct Found {
 priv const FOUND_MAX: u64 = 24
 priv const TERM_MAX: u64 = 100
 
-pub fn lookup_url(query: str) -> str {
+pub fn lookup_url(query: str, tag: u64) -> str {
     let q = query.trim()
     if q.len() > TERM_MAX { q = q[0..q.floor_char_boundary(TERM_MAX)].clone() }
-    let games = "\"filters\":{\"type_filters\":{\"include_games\":true}}"
+    let genre = if tag == 0 { "" } else { ",\"tagids_must_match\":[{\"tagids\":[\"$tag\"]}]" }
+    let games = "\"filters\":{\"type_filters\":{\"include_games\":true}$genre}"
     let want = "\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{\"include_assets\":true,\"include_release\":true,\"include_basic_info\":true}"
     let method = if q.is_empty() { "Query" } else { "SearchSuggestions" }
     let ask = if q.is_empty() {

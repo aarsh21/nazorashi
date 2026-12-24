@@ -1,11 +1,11 @@
 namespace naz
 
 test "a search is one encoded address on Steam" {
-    let u = lookup_url("  Baldur's \"Gate\" & more ")
+    let u = lookup_url("  Baldur's \"Gate\" & more ", 0)
     assert u.starts_with("https://api.steampowered.com/IStoreQueryService/SearchSuggestions/v1/?input_json=%7B")
     assert u.contains("Baldur%27s%20%5C%22Gate%5C%22%20%26%20more%22")
     assert !u[60..].contains("&") && !u.contains(" ")
-    assert lookup_url(" ").contains("/Query/v1/")
+    assert lookup_url(" ", 0).contains("/Query/v1/")
 }
 
 test "answers keep what the window shows" {

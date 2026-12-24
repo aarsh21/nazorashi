@@ -1,0 +1,41 @@
+namespace engine
+
+priv fn owned_shortcut(id: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let base = library_data_base() catch { EngineError { .. } => return "" }
+    let key = std.enc.hex_32(std.hash.blake3(id))
+    let path = std.path.join(base, "applications/nazorashi-${key}.desktop")
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
+    if !(info.kind is .File) || info.len > 65536 { return "" }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return "",
+        std.Malformed { .. } => return "",
+    }
+    if text.contains("\nX-Nazorashi-Id=$key\n") { path } else { "" }
+}
+
+priv fn forget_metadata(id: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let state = library_state_paths()?
+    if !(std.sys.Fs.exists(state.file) ?? false) { return }
+    let lock = library_lock_meta(state)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let entries = library_load_meta(state)?
+    let kept: Vec<LibraryMeta> = []
+    for item in entries {
+        if item.id != id { kept.push(item.clone()) }
+    }
+    if kept.len() != entries.len() { library_write_meta(state, kept)? }
+}
+
+priv fn forget_game(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { EngineError } {
+    update_library(id, .Remove)?
+    let _ = try forget_metadata(id)
+    if !valid_game_id(id) { return }
+    let config = (try runtime_config_path(id)).ok() ?? ""
+    let log = (try runtime_log_path(id)).ok() ?? ""
+    for path in [owned_shortcut(id), config, log] {
+        if path.is_empty() { continue }
+        let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => continue }
+        if path != real { continue }
+        let _ = try std.sys.Fs.remove(path)
+    }
+}

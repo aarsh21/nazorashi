@@ -1,0 +1,225 @@
+namespace engine
+
+priv fn rit_listing(listing: str) -> str {
+    let result: Result<str, EngineError> = try { ri_check_listing(listing)? }
+    match result {
+        .Ok(top) => top,
+        .Err(EngineError { text }) => "error:$text",
+    }
+}
+
+priv fn rit_digest(raw: str) -> str {
+    let result: Result<RunnerExpected, EngineError> = try { ri_parse_digest(raw)? }
+    match result {
+        .Ok(value) => "${value.algorithm}:${value.hex}",
+        .Err(EngineError { text }) => "error:$text",
+    }
+}
+
+priv fn rit_checksum(text: str, name: str, length: u64) -> str {
+    ri_parse_checksum_text(text, name, length) ?? ""
+}
+
+priv fn rit_call(kind: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let result: Result<str, EngineError> = try { runner_install(kind)? }
+    match result {
+        .Ok(path) => path,
+        .Err(EngineError { text }) => "error:$text",
+    }
+}
+
+priv fn rit_run(argv: Vec<str>, what: str) -> std.sys.Output
+    needs { std.sys.Process } fails { EngineError } {
+    if argv.is_empty() { fail EngineError { text: "$what has no program." } }
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "$what failed: ${kind.message()}" },
+    }
+    if !(out.status is std.sys.Exit.Code { code: 0u8 }) {
+        fail EngineError { text: "$what failed." }
+    }
+    out
+}
+
+priv fn rit_write_exec(path: str, text: str) -> ()
+    needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Fixture write failed: ${kind.message()}" },
+    }
+    let _ = rit_run(["/bin/chmod", "755", path.clone()], "Fixture chmod")?
+}
+
+priv fn rit_sha(tool: str, path: str) -> str
+    needs { std.sys.Process } fails { EngineError } {
+    let out = rit_run([tool.clone(), path.clone()], "Fixture hash")?
+    ri_first_word(out.stdout.trim())
+}
+
+test "runner install validates member paths, links, digests and checksum lines" {
+    assert ri_label("ge-proton") == "GE-Proton"
+    assert ri_label("wine-ge") == "Wine-GE"
+    assert ri_archive_stem("GE-Proton-test-x86_64.tar.gz") == "GE-Proton-test-x86_64"
+    assert ri_archive_stem("wine-test.tar.xz") == "wine-test"
+    assert ri_archive_stem("plain") == ""
+    assert ri_check_listing("runner/\nrunner/proton\nrunner/files/bin/wine\n")? == "runner"
+    assert ri_check_listing("./runner/\n./runner/file\n")? == "runner"
+    assert ri_contains_error(rit_listing(""), "empty")
+    assert ri_contains_error(rit_listing("../escape/file"), "parent")
+    assert ri_contains_error(rit_listing("/absolute/file"), "absolute")
+    assert ri_contains_error(rit_listing("one/file\ntwo/file\n"), "one runner folder")
+    assert ri_contains_error(rit_listing("runner/../escape\n"), "parent")
+    assert ri_contains_error(rit_listing("runner//file\n"), "invalid path")
+    assert ri_contains_error(rit_listing(".hidden/file\n"), "hidden")
+    assert ri_check_listing("runner\n")? == "runner"
+    assert ri_contains_error(rit_listing("runner/\n../runner/file\n"), "parent")
+
+    assert ri_safe_link("libfoo.so.1", "lib64")
+    assert ri_safe_link("../target", "sub/dir")
+    assert ri_safe_link("./same", "")
+    assert !ri_safe_link("/etc/passwd", "")
+    assert !ri_safe_link("../../outside", "sub")
+    assert !ri_safe_link("bad\\target", "")
+    assert !ri_safe_link("", "sub")
+
+    let sixty_four = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let one_twenty_eight = "${sixty_four}${sixty_four}"
+    assert rit_digest("sha256:$sixty_four") == "sha256:$sixty_four"
+    assert rit_digest("sha512:$one_twenty_eight") == "sha512:$one_twenty_eight"
+    assert ri_contains_error(rit_digest("sha256:abc"), "not a valid")
+    assert ri_contains_error(rit_digest("md5:$sixty_four"), "not a valid")
+
+    assert rit_checksum("$sixty_four  archive.tar.gz\n", "archive.tar.gz", 64u64) == sixty_four
+    assert rit_checksum("$sixty_four *archive.tar.gz\n", "archive.tar.gz", 64u64) == sixty_four
+    assert rit_checksum("$sixty_four\n", "archive.tar.gz", 64u64) == sixty_four
+    assert rit_checksum("$sixty_four  other.tar.gz\n", "archive.tar.gz", 64u64) == ""
+    assert rit_checksum("notahash  archive.tar.gz\n", "archive.tar.gz", 64u64) == ""
+    assert rit_checksum("$sixty_four  archive.tar.gz\n", "archive.tar.gz", 128u64) == ""
+    assert rit_checksum("$one_twenty_eight  archive.tar.xz\n", "archive.tar.xz", 128u64) == one_twenty_eight
+
+    let release_text = "{\"tag_name\":\"GE-Proton-test\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"GE-Proton-test-aarch64.tar.gz\",\"digest\":\"sha256:$sixty_four\",\"browser_download_url\":\"https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton-test/GE-Proton-test-aarch64.tar.gz\",\"size\":100},{\"name\":\"GE-Proton-test-x86_64.tar.gz\",\"digest\":\"sha256:$sixty_four\",\"browser_download_url\":\"https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton-test/GE-Proton-test-x86_64.tar.gz\",\"size\":100},{\"name\":\"GE-Proton-test-x86_64.sha512sum\",\"digest\":null,\"browser_download_url\":\"https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton-test/GE-Proton-test-x86_64.sha512sum\",\"size\":160}]}"
+    let release = std.json.decode<RunnerRelease>(release_text)?
+    let choice = ri_choose(release, "ge-proton")?
+    assert choice.asset_name == "GE-Proton-test-x86_64.tar.gz"
+    assert choice.digest.is_some()
+    assert choice.checksum.is_none()
+
+    let checksum_release_text = "{\"tag_name\":\"GE-Proton-test\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"wine-lutris-GE-test-x86_64.tar.xz\",\"digest\":null,\"browser_download_url\":\"https://github.com/GloriousEggroll/wine-ge-custom/releases/download/GE-Proton-test/wine-lutris-GE-test-x86_64.tar.xz\",\"size\":100},{\"name\":\"wine-lutris-GE-test-x86_64.sha256sum\",\"digest\":null,\"browser_download_url\":\"https://github.com/GloriousEggroll/wine-ge-custom/releases/download/GE-Proton-test/wine-lutris-GE-test-x86_64.sha256sum\",\"size\":120}]}"
+    let wine_release = std.json.decode<RunnerRelease>(checksum_release_text)?
+    let wine_choice = ri_choose(wine_release, "wine-ge")?
+    assert wine_choice.asset_name == "wine-lutris-GE-test-x86_64.tar.xz"
+    assert wine_choice.digest.is_none()
+    let .Some(check) = wine_choice.checksum else { assert false; fail EngineError { text: "missing checksum" } }
+    assert check.algorithm == "sha256"
+}
+
+priv fn ri_contains_error(value: str, needle: str) -> bool {
+    value.starts_with("error:") && value.contains(needle)
+}
+
+test "runner install stages verifies publishes and refuses overwrite" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    let real_sha = provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        std.sys.which("sha256sum", std.sys.WhichMode.BinaryOnly) ?? "/usr/bin/sha256sum"
+    }
+    let real_tar = provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        std.sys.which("bsdtar", std.sys.WhichMode.BinaryOnly) ?? "/usr/bin/bsdtar"
+    }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Random.Live, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-runner-install")?
+        defer { td.close_quiet() }
+        let work = td.path()
+        let home = std.path.join(work, "home")
+        let data = std.path.join(work, "data")
+        let bin = std.path.join(work, "bin")
+        let fixtures = std.path.join(work, "fixtures")
+        let source = std.path.join(work, "source")
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(data)?
+        std.sys.Fs.make_dir_all(bin)?
+        std.sys.Fs.make_dir_all(fixtures)?
+        let proton_top = "GE-Proton-test-x86_64"
+        let proton_dir = std.path.join(source, proton_top)
+        std.sys.Fs.make_dir_all(std.path.join(proton_dir, "files/bin"))?
+        std.sys.Fs.write(std.path.join(proton_dir, "proton"), std.bytes.of_str("#!/bin/sh\n"))?
+        std.sys.Fs.write(std.path.join(proton_dir, "files/bin/wine"), std.bytes.of_str("#!/bin/sh\n"))?
+        let proton_archive_name = "GE-Proton-test-x86_64.tar.gz"
+        let proton_archive = std.path.join(fixtures, proton_archive_name)
+        let _ = rit_run([real_tar.clone(), "-czf", proton_archive.clone(), "-C", source.clone(), proton_top.clone()], "Fixture archive")?
+        let proton_hash = rit_sha(real_sha, proton_archive)?
+        let proton_size = std.sys.Fs.stat(proton_archive)?.len
+        let proton_release = "{\"tag_name\":\"GE-Proton-test\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"$proton_archive_name\",\"digest\":\"sha256:$proton_hash\",\"browser_download_url\":\"https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton-test/$proton_archive_name\",\"size\":$proton_size}]}"
+        std.sys.Fs.write(std.path.join(fixtures, "proton-release.json"), std.bytes.of_str(proton_release))?
+
+        let wine_top = "lutris-GE-Proton-test-x86_64"
+        let wine_dir = std.path.join(source, wine_top)
+        std.sys.Fs.make_dir_all(std.path.join(wine_dir, "bin"))?
+        std.sys.Fs.write(std.path.join(wine_dir, "bin/wine"), std.bytes.of_str("#!/bin/sh\n"))?
+        let wine_archive_name = "wine-lutris-GE-test-x86_64.tar.xz"
+        let wine_archive = std.path.join(fixtures, wine_archive_name)
+        let _ = rit_run([real_tar.clone(), "-cJf", wine_archive.clone(), "-C", source.clone(), wine_top.clone()], "Fixture wine archive")?
+        let wine_hash = rit_sha(real_sha, wine_archive)?
+        let wine_size = std.sys.Fs.stat(wine_archive)?.len
+        let wine_checksum_name = "wine-lutris-GE-test-x86_64.sha256sum"
+        std.sys.Fs.write(std.path.join(fixtures, wine_checksum_name), std.bytes.of_str("$wine_hash  $wine_archive_name\n"))?
+        let wine_release = "{\"tag_name\":\"GE-Proton-test\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"$wine_archive_name\",\"digest\":null,\"browser_download_url\":\"https://github.com/GloriousEggroll/wine-ge-custom/releases/download/GE-Proton-test/$wine_archive_name\",\"size\":$wine_size},{\"name\":\"$wine_checksum_name\",\"digest\":null,\"browser_download_url\":\"https://github.com/GloriousEggroll/wine-ge-custom/releases/download/GE-Proton-test/$wine_checksum_name\",\"size\":120}]}"
+        std.sys.Fs.write(std.path.join(fixtures, "wine-release.json"), std.bytes.of_str(wine_release))?
+
+        let fake_curl = "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$$*\" >> \"$$RI_LOG\"\nout=\"\"\nurl=\"\"\nwhile [ \"$$#\" -gt 0 ]; do\n  case \"$$1\" in\n    --output) out=\"$$2\"; shift 2 ;;\n    --header|--max-time|--connect-timeout|--max-filesize|--max-redirs|--proto|--proto-redir) shift 2 ;;\n    --) shift; url=\"$${1-}\"; break ;;\n    -*) shift ;;\n    *) url=\"$$1\"; shift ;;\n  esac\ndone\ncase \"$$url\" in\n  https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest) cat \"$$RI_DIR/proton-release.json\" ;;\n  https://api.github.com/repos/GloriousEggroll/wine-ge-custom/releases/latest) cat \"$$RI_DIR/wine-release.json\" ;;\n  *) name=\"$${url##*/}\"; if [ ! -f \"$$RI_DIR/$$name\" ]; then exit 22; fi; if [ -n \"$$out\" ]; then cp \"$$RI_DIR/$$name\" \"$$out\"; else cat \"$$RI_DIR/$$name\"; fi ;;\nesac\n"
+        let fake_sha = "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> \"$$RI_LOG\"\nexec ${real_sha} \"$$@\"\n"
+        let fake_tar = "#!/bin/sh\nprintf '%s\\n' \"$$*\" >> \"$$RI_LOG\"\nexec ${real_tar} \"$$@\"\n"
+        rit_write_exec(std.path.join(bin, "curl"), fake_curl)?
+        rit_write_exec(std.path.join(bin, "sha256sum"), fake_sha)?
+        rit_write_exec(std.path.join(bin, "bsdtar"), fake_tar)?
+        let log = std.path.join(work, "tools.log")
+        std.sys.Fs.write(log, std.bytes.of_str(""))?
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("RI_DIR", fixtures)
+        std.sys.Env.Test.set("RI_LOG", log)
+        std.sys.Env.Test.set("PATH", "$bin:/usr/bin:/bin")
+
+        let proton_path = rit_call("ge-proton")
+        assert proton_path == std.path.join(home, ".local/share/Steam/compatibilitytools.d/$proton_top")
+        assert std.sys.Fs.exists(std.path.join(proton_path, "proton"))?
+        let compat_root = std.path.join(home, ".local/share/Steam/compatibilitytools.d")
+        let compat_entries = std.sys.Fs.list(compat_root)?
+        assert compat_entries.len() == 1u64 && compat_entries[0].name == proton_top
+        let log_text = std.sys.Fs.read_text(log)?
+        assert log_text.contains("--safe-writes")
+        assert log_text.contains("--no-same-owner")
+        assert log_text.contains("--no-same-permissions")
+        assert log_text.contains("--max-time 30")
+        assert log_text.contains("--max-filesize 2097152")
+        assert !log_text.contains("-P ")
+
+        let marker = std.path.join(proton_path, "keep.txt")
+        std.sys.Fs.write(marker, std.bytes.of_str("keep"))?
+        let again = rit_call("ge-proton")
+        assert again.starts_with("error:")
+        assert again.contains("already installed")
+        assert std.sys.Fs.exists(marker)?
+
+        let wine_path = rit_call("wine-ge")
+        assert wine_path == std.path.join(data, "lutris/runners/wine/$wine_top")
+        assert std.sys.Fs.exists(std.path.join(wine_path, "bin/wine"))?
+        let wine_entries = std.sys.Fs.list(std.path.join(data, "lutris/runners/wine"))?
+        assert wine_entries.len() == 1u64 && wine_entries[0].name == wine_top
+
+        let zero_hash = "0000000000000000000000000000000000000000000000000000000000000000"
+        let bad_release = "{\"tag_name\":\"GE-Proton-test\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"$proton_archive_name\",\"digest\":\"sha256:$zero_hash\",\"browser_download_url\":\"https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton-test/$proton_archive_name\",\"size\":$proton_size}]}"
+        std.sys.Fs.write(std.path.join(fixtures, "proton-release.json"), std.bytes.of_str(bad_release))?
+        let failed = rit_call("ge-proton")
+        assert failed.starts_with("error:")
+        assert failed.contains("checksum verification")
+        let after = std.sys.Fs.list(compat_root)?
+        assert after.len() == 1u64 && after[0].name == proton_top
+        assert std.sys.Fs.exists(marker)?
+
+        let bad_kind = rit_call("ge-proton2")
+        assert bad_kind.starts_with("error:")
+        assert bad_kind.contains("Unknown runner kind")
+    }
+}

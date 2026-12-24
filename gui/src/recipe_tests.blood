@@ -1,0 +1,47 @@
+namespace naz
+
+priv fn sample_recipes() -> Vec<RcItem> {
+    [
+        RcItem { name: "Quiet", arguments: "/VERYSILENT /NORESTART" },
+        RcItem { name: "dusk", memory: true },
+    ]
+}
+
+test "recipes decode in name order" {
+    let list = rc_parse("[{\"name\":\"Quiet\",\"arguments\":\"/S\",\"memory\":false,\"directx\":true,\"vcredist\":false},{\"name\":\"dusk\",\"arguments\":\"\",\"memory\":true,\"directx\":false,\"vcredist\":false}]")?
+    assert list.len() == 2 && list[0].name == "dusk" && list[1].directx && list[1].arguments == "/S"
+}
+
+test "a recipe survives a round trip" {
+    let r = RcItem { name: "A \"b\"", arguments: "/DIR=\"C:\\Games\" /S", vcredist: true }
+    assert std.json.decode<RcItem>(std.json.encode<RcItem>(r))? == r
+}
+
+test "saving replaces a recipe whatever its letter case" {
+    let list = rc_with(sample_recipes(), RcItem { name: "QUIET", arguments: "/S" })
+    assert list.len() == 2 && list[1].name == "QUIET" && list[1].arguments == "/S"
+    assert rc_without(list, "quiet").len() == 1
+}
+
+test "recipe names are checked" {
+    assert !rc_name_fault("", []).is_empty() && !rc_name_fault("quiet", sample_recipes()).is_empty()
+    assert !rc_name_fault("ab".repeat(129), []).is_empty()
+    assert rc_name_fault("Loud", sample_recipes()) == ""
+}
+
+test "long recipe names shorten on a character" {
+    assert rc_label("Quiet") == "Quiet"
+    let short_name = rc_label("ゲ".repeat(60))
+    assert short_name.ends_with("…") && short_name.len() == 42 * 3 + 3
+}
+
+test "arguments the engine would misread are caught" {
+    for good in ["", "/VERYSILENT /NORESTART", "/DIR=\"C:\\Games\\Dusk\"", "/DIR='C:\\Games\\'", "/DIR=\"C:\\Games\\\\\"", "one\\ word"] { assert rc_args_fault(good) == "" }
+    for bad in ["/DIR=\"C:\\Games", "/DIR=\"C:\\Games\\\"", "/DIR=C:\\Games", "/S\\", "it's", "/S\n/Q"] { assert rc_args_fault(bad) != "" }
+}
+
+test "arguments reach the engine as one string" {
+    assert rc_setup_args("/s.exe", "/p", RtInstall {}, "").len() == 3
+    let args = rc_setup_args("/s.exe", "/p", RtInstall { memory: true }, "/S \"/D=C:\\A B\"")
+    assert args.len() == 4 && args[3] == "{\"memory\":true,\"directx\":false,\"vcredist\":false,\"arguments\":\"/S \\\"/D=C:\\\\A B\\\"\"}"
+}

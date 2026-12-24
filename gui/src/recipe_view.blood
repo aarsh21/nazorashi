@@ -1,0 +1,112 @@
+namespace naz
+
+@derive(Copy, Default)
+pub struct RcUi {
+    pub pick_row: u64 = 0
+    pub pick: u64 = 0
+    pub args: u64 = 0
+    pub args_note: u64 = 0
+    pub acts: u64 = 0
+    pub update: u64 = 0
+    pub save: u64 = 0
+    pub remove: u64 = 0
+    pub clear: u64 = 0
+    pub undo: u64 = 0
+    pub name_row: u64 = 0
+    pub name: u64 = 0
+    pub note: u64 = 0
+    pub sum: u64 = 0
+}
+
+priv fn rc_labelled(name: std.ffi.CStr, control: u64) -> u64 needs { Gtk } {
+    let row = vbox(5, c"field")
+    let l = text(name, c"field-name")
+    Gtk.label_mnemonic(l, control)
+    Gtk.append(row, l)
+    Gtk.append(row, control)
+    row
+}
+
+priv fn rc_note() -> u64 needs { Gtk } {
+    let n = prose(c"", c"small")
+    Gtk.css(n, c"bad")
+    Gtk.label_max(n, 48)
+    Gtk.visible(n, 0)
+    n
+}
+
+pub fn rc_pick_field(page: u64) needs { Gtk } {
+    let nothing: [u64; 1] = [0]
+    let d = Gtk.dropdown(nothing)
+    Gtk.css(d, c"rt-pick")
+    let row = rc_labelled(c"Recipe", d)
+    Gtk.visible(row, 0)
+    Gtk.append(page, row)
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.rc.w = RcUi { pick_row: row, pick: d } }
+}
+
+pub fn rc_args_field(page: u64) needs { Gtk } {
+    let w = rc_ui()
+    w.args = Gtk.entry()
+    Gtk.entry_hint(w.args, c"/VERYSILENT /NORESTART")
+    let row = rc_labelled(c"Installer arguments", w.args)
+    w.args_note = rc_note()
+    Gtk.append(row, w.args_note)
+    Gtk.m_top(row, 4)
+    Gtk.append(page, row)
+
+    w.acts = hbox(4, c"rc-acts")
+    Gtk.size_req(w.acts, -1, 36)
+    w.update = button(c"Update recipe", c"line", c"app.rc-update")
+    w.save = button(c"Save recipe…", c"line", c"app.rc-save")
+    w.remove = button(c"Delete", c"plain", c"app.rc-remove")
+    w.clear = button(c"Clear", c"plain", c"app.rc-clear")
+    w.undo = button(c"Undo delete", c"line", c"app.rc-undo")
+    for b in [w.undo, w.update, w.save, w.remove, w.clear] {
+        Gtk.visible(b, 0)
+        Gtk.append(w.acts, b)
+    }
+    Gtk.append(page, w.acts)
+
+    w.name = Gtk.entry()
+    let line_up = hbox(8, c"field-row")
+    Gtk.append(line_up, grow(w.name))
+    Gtk.append(line_up, button(c"Save", c"line", c"app.rc-keep"))
+    Gtk.append(line_up, button(c"Cancel", c"plain", c"app.rc-cancel"))
+    w.name_row = vbox(5, c"field")
+    let l = text(c"Recipe name", c"field-name")
+    Gtk.label_mnemonic(l, w.name)
+    Gtk.append(w.name_row, l)
+    Gtk.append(w.name_row, line_up)
+    Gtk.visible(w.name_row, 0)
+    Gtk.append(page, w.name_row)
+    w.note = rc_note()
+    Gtk.append(page, w.note)
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.rc.w = w }
+}
+
+pub fn rc_summary(page: u64) needs { Gtk, Cb } {
+    let sum = middle(c"", c"small")
+    Gtk.label_max(sum, 60)
+    Gtk.m_top(sum, 14)
+    Gtk.visible(sum, 0)
+    Gtk.append(page, sum)
+    let (w, f) = std.hot.with_box_mut<S, (RcUi, RtSetup)>(st()) { mut s =>
+        s.rc.w.sum = sum
+        (s.rc.w, s.rt.setup)
+    }
+    on(w.args, c"changed", Cb.rc_event(), RC_E_ARGS)
+    on(w.name, c"changed", Cb.rc_event(), RC_E_NAME)
+    on(w.name, c"activate", Cb.rc_event(), RC_E_KEEP)
+    for c in [f.memory, f.directx, f.vcredist] { on(c, c"toggled", Cb.rc_event(), RC_E_CHECK) }
+    on(w.pick, c"notify::selected", Cb.rc_notify(), RC_N_PICK)
+    on(f.more, c"notify::expanded", Cb.rc_notify(), RC_N_MORE)
+    for e in [w.args, w.name] {
+        let c = Gtk.rc_focus_ctl()
+        on(c, c"enter", Cb.rc_event(), RC_E_FOCUS)
+        Gtk.controller(e, c)
+    }
+    let k = Gtk.key_ctl()
+    on(k, c"key-pressed", Cb.rc_key(), 0)
+    Gtk.controller(w.name_row, k)
+}

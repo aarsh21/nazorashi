@@ -30,6 +30,21 @@ expect_library() {
     "$engine" list >&2
     return 1
 }
+press_until() {
+    combo=$1
+    shift
+    for attempt in 1 2 3 4; do
+        xdotool key --clearmodifiers "$combo"
+        for poll in $(seq 1 20); do
+            if "$@"; then return 0; fi
+            sleep 0.1
+        done
+    done
+    echo "$combo had no effect" >&2
+    return 1
+}
+is_favorite() { "$engine" list | jq -e '.[0].favorite == true' >/dev/null; }
+has_quit() { timeout 0.1 tail --pid="$pid" -f /dev/null; }
 mkdir -p "$profile/Native Game"
 game="$profile/Native Game/launch"
 printf '%s\n' '#!/bin/sh' 'pwd > "$HOME/played"' > "$game"
@@ -40,12 +55,11 @@ sleep 0.5
 xdotool type --clearmodifiers --delay 12 "$game"
 xdotool key Return
 expect_library 'length == 1 and .[0].title == "Native Game"'
-sleep 0.5
-xdotool key --clearmodifiers ctrl+d
-expect_library '.[0].favorite == true'
+press_until ctrl+d is_favorite
 sleep 0.3
 xdotool key --clearmodifiers ctrl+Return
 expect_library '.[0].last_played > 0'
+timeout 8 sh -c 'until test -s "$HOME/played"; do sleep 0.1; done'
 test "$(cat "$profile/played")" = "$profile/Native Game"
 xdotool key --clearmodifiers ctrl+3
 gdbus call --session --dest io.github.nazorashi.Nazorashi --object-path /io/github/nazorashi/Nazorashi --method org.gtk.Actions.Activate look-steam '[]' '{}' >/dev/null
@@ -61,7 +75,6 @@ xdotool key Return
 expect_library 'length == 2 and any(.[]; .title == "Summit" and .path == "/usr/bin/true")'
 rm "$XDG_CACHE_HOME/nazorashi/steam/7.png"
 cmp "$TEST_ART" "$("$engine" list | jq -er '.[] | select(.title=="Summit") | .cover')"
-xdotool key --clearmodifiers ctrl+q
-timeout 8 tail --pid="$pid" -f /dev/null
+press_until ctrl+q has_quit
 wait "$pid"
 echo 'X11 startup, resize, add, favorite, launch, search, cover persistence and quit passed.'

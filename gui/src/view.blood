@@ -91,6 +91,8 @@ priv fn action(app: u64, name: std.ffi.CStr, code: u64, detailed: std.ffi.CStr, 
 }
 
 pub fn actions(app: u64) needs { Gtk, Cb } {
+    lib_actions(app)
+    dl_actions(app)
     action(app, c"play", A_PLAY, c"app.play", c"<Control>Return")
     action(app, c"fav", A_FAV, c"app.fav", c"<Control>d")
     action(app, c"edit", A_EDIT, c"app.edit", c"<Control>e")
@@ -136,11 +138,20 @@ pub fn actions(app: u64) needs { Gtk, Cb } {
     action(app, c"look-store", A_LOOK_STORE, c"app.look-store", c"")
     action(app, c"look-game", A_LOOK_GAME, c"app.look-game", c"")
     action(app, c"look-free", A_LOOK_FREE, c"app.look-free", c"")
+    action(app, c"dc-open", A_DC_OPEN, c"app.dc-open", c"<Alt>Return")
+    action(app, c"dc-close", A_DC_CLOSE, c"app.dc-close", c"")
+    action(app, c"dc-prev", A_DC_PREV, c"app.dc-prev", c"")
+    action(app, c"dc-next", A_DC_NEXT, c"app.dc-next", c"")
+    action(app, c"dc-zoom", A_DC_ZOOM, c"app.dc-zoom", c"")
+    action(app, c"dc-retry", A_DC_RETRY, c"app.dc-retry", c"")
+    action(app, c"dc-hide", A_DC_HIDE, c"app.dc-hide", c"")
     action(app, c"look-carry", A_LOOK_CARRY, c"app.look-carry", c"")
     action(app, c"scan-downloads", A_SCAN_DOWNLOADS, c"app.scan-downloads", c"")
     action(app, c"setup-back", A_SETUP_BACK, c"app.setup-back", c"")
     action(app, c"setup-look", A_SETUP_LOOK, c"app.setup-look", c"")
     action(app, c"setup-free", A_SETUP_FREE, c"app.setup-free", c"")
+    rt_actions(app)
+    rc_actions(app)
 }
 
 pub fn canvas(what: u64, w: i32, h: i32) -> u64 needs { Gtk, Cb } {
@@ -163,13 +174,17 @@ pub fn game_menu() -> u64 needs { Gtk } {
     let a = Gtk.g_menu()
     Gtk.g_menu_append(a, c"Edit details", c"app.edit")
     Gtk.g_menu_append(a, c"Launch options…", c"app.options")
+    Gtk.g_menu_append(a, c"Compatibility…", c"app.rt-open")
     Gtk.g_menu_append(a, c"Look up title and cover", c"app.look-game")
     Gtk.g_menu_append(a, c"Open game folder", c"app.folder")
+    let library = lib_menu()
     let b = Gtk.g_menu()
     Gtk.g_menu_append(b, c"Remove from library…", c"app.remove")
     Gtk.g_menu_append(b, c"Uninstall…", c"app.uninstall")
     Gtk.g_menu_section(m, 0, a)
+    Gtk.g_menu_section(m, 0, library)
     Gtk.g_menu_section(m, 0, b)
+    Gtk.g_unref(library)
     Gtk.g_unref(a)
     Gtk.g_unref(b)
     m
@@ -230,6 +245,9 @@ priv fn header(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.bar_end(bar, add)
     u.add = add
 
+    let downloads = icon_button(c"folder-download-symbolic", c"Downloads (Ctrl+J)", c"app.downloads")
+    Gtk.valign(downloads, CENTER)
+    Gtk.bar_end(bar, downloads)
     let wine = Gtk.menu_button()
     Gtk.css(wine, c"plain")
     Gtk.valign(wine, CENTER)
@@ -334,6 +352,8 @@ priv fn tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     u.filter_fav = tab(c"Favorites", c"app.favorites", u.filter_all)
     Gtk.append(filters, u.filter_all)
     Gtk.append(filters, u.filter_fav)
+    u.lib = lib_filter()
+    Gtk.append(filters, u.lib.filter)
     Gtk.append(bar, filters)
     u.shown = text(c"", c"small")
     Gtk.m_start(u.shown, 6)
@@ -357,6 +377,7 @@ priv fn tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     on(u.search, c"stop-search", Cb.event(), E_SEARCH_STOP)
     on(u.search, c"search-started", Cb.event(), E_SEARCH_START)
     Gtk.append(bar, u.search)
+    Gtk.append(bar, lib_more())
     bar
 }
 
@@ -606,12 +627,21 @@ pub fn game_dialog(edit: bool) -> Dlg needs { Gtk, Cb } {
     Gtk.append(more, f5)
     Gtk.append(more, f6)
     d.options = Gtk.expander(c"Launch options")
-    Gtk.expander_child(d.options, more)
-    Gtk.append(col, d.options)
+    d.more = more
+    Gtk.visible(more, 0)
+    let launch = vbox(0, c"launch-options")
+    Gtk.append(launch, d.options)
+    Gtk.append(launch, more)
+    Gtk.append(col, launch)
     Gtk.append(row, grow(col))
     Gtk.append(page, row)
     let foot = hbox(8, c"dialog-foot")
     pad(foot, 12, 28, 24, 28)
+    if !edit {
+        let import = button(c"Import games…", c"line", c"app.lib-import")
+        Gtk.valign(import, CENTER)
+        Gtk.append(foot, import)
+    }
     d.note = prose(c"", c"small")
     Gtk.css(d.note, c"bad")
     Gtk.valign(d.note, CENTER)

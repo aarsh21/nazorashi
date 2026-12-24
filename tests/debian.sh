@@ -16,6 +16,7 @@ export LAUNCHER=/usr/bin/nazorashi ENGINE=/usr/bin/nazorashi-engine CATALOG=/usr
 runuser -u player -- sh tests/catalog.sh
 runuser -u player -- xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/window.sh
 runuser -u player -- xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/game-actions.sh
+runuser -u player -- xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/desktop-features.sh
 runuser -u player -- xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discover.sh
 runuser -u player -- xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/match.sh
 runuser -u player -- xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/lifecycle.sh /usr

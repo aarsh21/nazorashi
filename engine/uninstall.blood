@@ -202,5 +202,5 @@ priv fn uninstall(id: str, token: str) needs { std.sys.Env, std.sys.Fs, std.sys.
     if plan.kind == "none" { fail EngineError { text: plan.reason } }
     if plan.token != token { fail EngineError { text: "The uninstall target changed. Review it again before continuing." } }
     execute_uninstall(plan, g, storage)?
-    update_library(id, .Remove)?
+    forget_game(id)?
 }

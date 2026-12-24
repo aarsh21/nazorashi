@@ -1,0 +1,921 @@
+namespace engine
+
+const RUNTIME_MAX_CONFIG_BYTES: u64 = 65536
+const RUNTIME_MAX_RUNNER: u64 = 4096
+const RUNTIME_MAX_GPU: u64 = 256
+const RUNTIME_MAX_CORES: u64 = 4096
+const RUNTIME_VERBS: [str; 6] = ["dxvk", "vkd3d", "vcrun2022", "d3dx9", "corefonts", "dotnet48"]
+const RUNTIME_EMULATORS: [str; 29] = [
+    "retroarch",
+    "dolphin-emu",
+    "pcsx2-qt",
+    "pcsx2",
+    "ppsspp",
+    "PPSSPPSDL",
+    "ppsspp-sdl",
+    "rpcs3",
+    "RPCS3",
+    "duckstation-qt",
+    "duckstation",
+    "melonDS",
+    "desmume",
+    "citra",
+    "citra-qt",
+    "yuzu",
+    "ryujinx",
+    "cemu",
+    "flycast",
+    "mupen64plus",
+    "bsnes",
+    "snes9x",
+    "mgba",
+    "mgba-qt",
+    "mednafen",
+    "scummvm",
+    "dosbox",
+    "dosbox-staging",
+    "qemu-system-x86_64",
+]
+
+@derive(std.Json, Eq)
+struct RuntimeConfig {
+    runner: str
+    dxvk: bool
+    vkd3d: bool
+    esync: bool
+    fsync: bool
+    gamemode: bool
+    mangohud: bool
+    gamescope: bool
+    gpu: str
+    cores: u64
+}
+
+@derive(std.Json, Eq)
+struct RunnerInfo {
+    name: str
+    path: str
+    kind: str
+}
+
+@derive(std.Json, Eq)
+struct RuntimeReport {
+    config: RuntimeConfig
+    runners: Vec<RunnerInfo>
+    tools: Vec<str>
+    log: str
+}
+
+priv fn default_runtime_config() -> RuntimeConfig {
+    RuntimeConfig {
+        runner: ""
+        dxvk: false
+        vkd3d: false
+        esync: false
+        fsync: false
+        gamemode: false
+        mangohud: false
+        gamescope: false
+        gpu: ""
+        cores: 0u64
+    }
+}
+
+priv fn home_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty("HOME") {
+        .Some(home) => if std.path.is_abs(home) && !has_nul(home) { std.path.normalize(home) } else { "" },
+        .None => "",
+    }
+}
+
+priv fn data_home() -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(raw) => if std.path.is_abs(raw) && !has_nul(raw) {
+            std.path.normalize(raw)
+        } else {
+            let home = home_dir()
+            if home.is_empty() { "" } else { std.path.join(home, ".local/share") }
+        },
+        .None => {
+            let home = home_dir()
+            if home.is_empty() { "" } else { std.path.join(home, ".local/share") }
+        },
+    }
+}
+
+priv fn valid_game_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 128u64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && c != '-' && c != '_' { return false }
+    }
+    true
+}
+
+priv fn runtime_config_path(id: str) -> str needs { std.sys.Env } fails { EngineError } {
+    let storage = storage_paths()?
+    std.path.join(storage.root, "runtime/${id}.json")
+}
+
+priv fn runtime_log_path(id: str) -> str needs { std.sys.Env } fails { EngineError } {
+    let storage = storage_paths()?
+    let name = std.enc.hex_32(std.hash.blake3(id))
+    std.path.join(storage.root, "logs/$name.log")
+}
+
+priv fn valid_gpu(gpu: str) -> bool {
+    if gpu.is_empty() { return true }
+    if gpu.len() > RUNTIME_MAX_GPU || has_nul(gpu) { return false }
+    for i in 0..gpu.len() {
+        let c = gpu.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && c != '-' && c != '_' && c != ':' && c != '.' && c != '!' { return false }
+    }
+    true
+}
+
+priv fn is_regular_file(raw: str) -> bool needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) { return false }
+    let resolved = std.sys.Fs.resolve(raw) catch { std.sys.IoError { .. } => return false }
+    let st = std.sys.Fs.stat(resolved) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.File
+}
+
+priv fn executable_path(raw: str) -> str needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) { return "" }
+    let resolved = std.sys.Fs.resolve(raw) catch { std.sys.IoError { .. } => return "" }
+    let st = std.sys.Fs.stat(resolved) catch { std.sys.IoError { .. } => return "" }
+    if !(st.kind is std.sys.FileKind.File) { return "" }
+    if st.mode != 0u16 && (st.mode & 73u16) == 0u16 { return "" }
+    resolved
+}
+
+priv fn is_directory(raw: str) -> bool needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) { return false }
+    let resolved = std.sys.Fs.resolve(raw) catch { std.sys.IoError { .. } => return false }
+    let st = std.sys.Fs.stat(resolved) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.Dir
+}
+
+priv fn find_tool(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(found) = std.sys.which(name, std.sys.WhichMode.BinaryOnly) else { return .None }
+    let resolved = executable_path(found)
+    if !resolved.is_empty() { return .Some(resolved) }
+    .Some(found)
+}
+
+priv fn find_any_tool(names: Vec<str>) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for name in names {
+        let .Some(found) = find_tool(name) else { continue }
+        return .Some(found)
+    }
+    .None
+}
+
+priv fn add_runner(mut runners: Vec<RunnerInfo>, name: str, path: str, kind: str) {
+    if path.is_empty() { return }
+    for runner in runners {
+        if runner.path == path { return }
+    }
+    let shown = if name.trim().is_empty() { base_name(path) } else { name.trim().clone() }
+    runners.push(RunnerInfo { name: shown, path: path.clone(), kind: kind.clone() })
+}
+
+priv fn list_subdirs(raw: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    let entries = std.sys.Fs.list(raw) catch { std.sys.IoError { .. } => return out }
+    for entry in entries {
+        if !(entry.kind is std.sys.FileKind.Dir) { continue }
+        out.push((std.path.join(raw, entry.name), entry.name.clone()))
+    }
+    out
+}
+
+priv fn wine_binary_in(dir: str) -> str needs { std.sys.Fs } {
+    let has_i386 = std.sys.Fs.exists("/lib/ld-linux.so.2") ?? false
+    let choices = if has_i386 { ["bin/wine", "bin/wine64", "wine", "wine64"] } else { ["bin/wine64", "bin/wine", "wine64", "wine"] }
+    for rel in choices {
+        let found = executable_path(std.path.join(dir, rel))
+        if !found.is_empty() { return found }
+    }
+    ""
+}
+
+priv fn add_wine_builds(mut runners: Vec<RunnerInfo>, root: str) needs { std.sys.Fs } {
+    if root.is_empty() { return }
+    let own = wine_binary_in(root)
+    if !own.is_empty() {
+        add_runner(mut runners, base_name(root), own, "wine")
+    }
+    for (path, name) in list_subdirs(root) {
+        let found = wine_binary_in(path)
+        if !found.is_empty() {
+            add_runner(mut runners, name, found, "wine")
+        }
+    }
+}
+
+priv fn scan_path_wines(mut runners: Vec<RunnerInfo>, system_path: str) needs { std.sys.Env, std.sys.Fs } {
+    let raw = match std.sys.Env.var_non_empty("PATH") {
+        .Some(value) => value,
+        .None => return,
+    }
+    for dir in raw.split(":") {
+        if dir.is_empty() { continue }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue }
+        for entry in entries {
+            let lower = std.text.lower(entry.name)
+            let candidate = lower == "wine" || lower == "wine64" || lower.starts_with("wine-") || lower.starts_with("wine_") || lower.starts_with("wine64-")
+            if !candidate { continue }
+            let full = std.path.join(dir, entry.name)
+            let found = executable_path(full)
+            if found.is_empty() || found == system_path { continue }
+            let name = if lower == "wine" || lower == "wine64" {
+                let parent = parent_dir(found)
+                if base_name(parent) == "bin" { base_name(parent_dir(parent)) } else { base_name(parent) }
+            } else { entry.name.clone() }
+            add_runner(mut runners, name, found, "wine")
+        }
+    }
+}
+
+priv fn proton_program_in(dir: str) -> str needs { std.sys.Fs } {
+    let script = std.path.join(dir, "proton")
+    if is_regular_file(script) { return script }
+    let nested = std.path.join(dir, "files/bin/wine")
+    if is_regular_file(nested) { return nested }
+    let root_wine = std.path.join(dir, "wine")
+    if is_regular_file(root_wine) { return root_wine }
+    ""
+}
+
+priv fn add_proton_builds(mut runners: Vec<RunnerInfo>, root: str) needs { std.sys.Fs } {
+    if root.is_empty() { return }
+    for (path, name) in list_subdirs(root) {
+        let found = proton_program_in(path)
+        if !found.is_empty() {
+            add_runner(mut runners, name, found, "proton")
+        }
+    }
+}
+
+priv fn add_named_proton_builds(mut runners: Vec<RunnerInfo>, root: str) needs { std.sys.Fs } {
+    if root.is_empty() { return }
+    for (path, name) in list_subdirs(root) {
+        let lower = std.text.lower(name)
+        if lower.starts_with("ge-proton") || lower.starts_with("proton-") || lower.starts_with("proton_") {
+            let found = proton_program_in(path)
+            if !found.is_empty() {
+                add_runner(mut runners, name, found, "proton")
+            }
+        }
+    }
+}
+
+priv fn add_emulators(mut runners: Vec<RunnerInfo>) needs { std.sys.Env, std.sys.Fs } {
+    for name in RUNTIME_EMULATORS {
+        let .Some(path) = find_tool(name) else { continue }
+        add_runner(mut runners, name, path, "native")
+    }
+}
+
+priv fn discover_runners() -> Vec<RunnerInfo> needs { std.sys.Env, std.sys.Fs } {
+    let runners: Vec<RunnerInfo> = []
+    let home = home_dir()
+    let data = data_home()
+    let system_path = match find_any_tool(["wine", "wine64"]) {
+        .Some(found) => found,
+        .None => "",
+    }
+    if !system_path.is_empty() {
+        add_runner(mut runners, "System Wine", system_path, "wine")
+    }
+    scan_path_wines(mut runners, system_path)
+
+    let wine_roots: Vec<str> = []
+    if !data.is_empty() {
+        for sub in ["lutris/runners/wine", "wine", "wine-builds", "nazorashi/runners"] {
+            wine_roots.push(std.path.join(data, sub))
+        }
+    }
+    if !home.is_empty() {
+        for sub in [
+            ".local/share/lutris/runners/wine",
+            ".var/app/net.lutris.Lutris/data/lutris/runners/wine",
+            ".local/share/wine",
+            ".local/share/wine-builds",
+            ".local/share/nazorashi/runners",
+            ".local/opt",
+            ".wine-builds",
+        ] {
+            wine_roots.push(std.path.join(home, sub))
+        }
+    }
+    wine_roots.push("/opt")
+    for root in wine_roots {
+        add_wine_builds(mut runners, root)
+    }
+
+    let proton_roots: Vec<str> = []
+    if !data.is_empty() {
+        for sub in [
+            "Steam/compatibilitytools.d",
+            "Steam/steamapps/common",
+            "lutris/runners/proton",
+            "heroic/tools/proton",
+        ] {
+            proton_roots.push(std.path.join(data, sub))
+        }
+    }
+    if !home.is_empty() {
+        for sub in [
+            ".steam/root/compatibilitytools.d",
+            ".steam/steam/compatibilitytools.d",
+            ".steam/steam/steamapps/common",
+            ".local/share/Steam/compatibilitytools.d",
+            ".local/share/Steam/steamapps/common",
+            ".local/share/lutris/runners/proton",
+            ".config/heroic/tools/proton",
+            ".var/app/com.valvesoftware.Steam/data/Steam/compatibilitytools.d",
+            ".var/app/com.valvesoftware.Steam/data/Steam/steamapps/common",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam/compatibilitytools.d",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common",
+            ".var/app/com.heroicgameslauncher.hgl/config/heroic/tools/proton",
+        ] {
+            proton_roots.push(std.path.join(home, sub))
+        }
+    }
+    for root in proton_roots {
+        add_proton_builds(mut runners, root)
+    }
+    if !data.is_empty() {
+        add_named_proton_builds(mut runners, data)
+    }
+    if !home.is_empty() {
+        add_named_proton_builds(mut runners, std.path.join(home, ".local/share"))
+        add_named_proton_builds(mut runners, home)
+    }
+    add_emulators(mut runners)
+    runners
+}
+
+priv fn discover_tools() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let tools: Vec<str> = []
+    for name in ["wine", "wine64", "wineserver", "winetricks", "umu-run", "gamemoderun", "mangohud", "gamescope", "taskset", "lutris", "steam"] {
+        if find_tool(name).is_some() {
+            tools.push(name.clone())
+        }
+    }
+    tools
+}
+
+priv fn allowed_verb(verb: str) -> bool {
+    for allowed in RUNTIME_VERBS {
+        if verb == allowed { return true }
+    }
+    false
+}
+
+priv fn parse_runtime_config(text: str) -> RuntimeConfig fails { EngineError } {
+    if text.is_empty() || text.len() > RUNTIME_MAX_CONFIG_BYTES {
+        fail EngineError { text: "The runner settings are not valid." }
+    }
+    let src = std.bytes.of_str(text)
+    let cursor = std.json.Cursor.new(src.view_of())
+    let kind = std.json.Cursor.kind(cursor) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The runner settings are not valid JSON." },
+    }
+    if !(kind is std.json.Kind.Object) {
+        fail EngineError { text: "The runner settings must be a JSON object." }
+    }
+    let runner_seen = false
+    let dxvk_seen = false
+    let vkd3d_seen = false
+    let esync_seen = false
+    let fsync_seen = false
+    let gamemode_seen = false
+    let mangohud_seen = false
+    let gamescope_seen = false
+    let gpu_seen = false
+    let cores_seen = false
+    let scan = cursor
+    loop {
+        let maybe = std.json.Cursor.next_field(mut scan) catch {
+            std.json.Bad { .. } => fail EngineError { text: "The runner settings are not valid JSON." },
+        }
+        let .Some(field) = maybe else { break }
+        let key = std.text.from_utf8_slice(field.key_raw) catch {
+            std.Malformed { .. } => fail EngineError { text: "The runner settings contain an invalid field name." },
+        }
+        if key == "runner" {
+            if runner_seen { fail EngineError { text: "The runner settings repeat \"runner\"." } }
+            runner_seen = true
+        } else if key == "dxvk" {
+            if dxvk_seen { fail EngineError { text: "The runner settings repeat \"dxvk\"." } }
+            dxvk_seen = true
+        } else if key == "vkd3d" {
+            if vkd3d_seen { fail EngineError { text: "The runner settings repeat \"vkd3d\"." } }
+            vkd3d_seen = true
+        } else if key == "esync" {
+            if esync_seen { fail EngineError { text: "The runner settings repeat \"esync\"." } }
+            esync_seen = true
+        } else if key == "fsync" {
+            if fsync_seen { fail EngineError { text: "The runner settings repeat \"fsync\"." } }
+            fsync_seen = true
+        } else if key == "gamemode" {
+            if gamemode_seen { fail EngineError { text: "The runner settings repeat \"gamemode\"." } }
+            gamemode_seen = true
+        } else if key == "mangohud" {
+            if mangohud_seen { fail EngineError { text: "The runner settings repeat \"mangohud\"." } }
+            mangohud_seen = true
+        } else if key == "gamescope" {
+            if gamescope_seen { fail EngineError { text: "The runner settings repeat \"gamescope\"." } }
+            gamescope_seen = true
+        } else if key == "gpu" {
+            if gpu_seen { fail EngineError { text: "The runner settings repeat \"gpu\"." } }
+            gpu_seen = true
+        } else if key == "cores" {
+            if cores_seen { fail EngineError { text: "The runner settings repeat \"cores\"." } }
+            cores_seen = true
+        } else {
+            fail EngineError { text: "The runner settings contain an unknown field \"$key\"." }
+        }
+    }
+    if !runner_seen || !dxvk_seen || !vkd3d_seen || !esync_seen || !fsync_seen || !gamemode_seen || !mangohud_seen || !gamescope_seen || !gpu_seen || !cores_seen {
+        fail EngineError { text: "The runner settings are missing a required field." }
+    }
+    std.json.decode<RuntimeConfig>(text) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The runner settings have an invalid value." },
+    }
+}
+
+priv fn runner_is_saved(runner: str, runners: Vec<RunnerInfo>, system_wine: Option<str>) -> bool needs { std.sys.Fs } {
+    if runner.is_empty() { return true }
+    for info in runners {
+        if info.name == runner || std.text.eq_ignore_ascii_case(info.name, runner) || info.path == runner { return true }
+    }
+    if runner == "system" || std.text.eq_ignore_ascii_case(runner, "system") {
+        if system_wine.is_some() { return true }
+    }
+    if std.path.is_abs(runner) {
+        if !executable_path(runner).is_empty() { return true }
+        if is_directory(runner) && !proton_program_in(runner).is_empty() { return true }
+        if is_regular_file(runner) && base_name(runner) == "proton" && !proton_program_in(parent_dir(runner)).is_empty() { return true }
+        return false
+    }
+    false
+}
+
+priv fn validate_config_shape(config: RuntimeConfig) -> () fails { EngineError } {
+    if config.runner.len() > RUNTIME_MAX_RUNNER || has_nul(config.runner) {
+        fail EngineError { text: "The runner path is not valid." }
+    }
+    if !valid_gpu(config.gpu) {
+        fail EngineError { text: "Enter a graphics device using letters, digits and - _ : . ! only." }
+    }
+    if config.cores > RUNTIME_MAX_CORES {
+        fail EngineError { text: "Processor cores must be between 0 and $RUNTIME_MAX_CORES." }
+    }
+}
+
+priv fn validate_config_values(config: RuntimeConfig, runners: Vec<RunnerInfo>, system_wine: Option<str>) -> () needs { std.sys.Fs } fails { EngineError } {
+    validate_config_shape(config)?
+    if !runner_is_saved(config.runner, runners, system_wine) {
+        fail EngineError { text: "The runner \"${config.runner}\" was not found or is not executable. Choose a discovered runner or an absolute program path." }
+    }
+}
+
+priv fn load_runtime_config(id: str) -> RuntimeConfig needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    if !valid_game_id(id) { fail EngineError { text: "That game ID is not valid." } }
+    let path = runtime_config_path(id)?
+    let present = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the runner settings: ${kind.message()}" },
+    }
+    if !present { return default_runtime_config() }
+    let st = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the runner settings: ${kind.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.File) {
+        fail EngineError { text: "The runner settings file is not a regular file." }
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read the runner settings: ${kind.message()}" },
+        std.Malformed { .. } => fail EngineError { text: "The runner settings file is damaged." },
+    }
+    let config = parse_runtime_config(text) catch {
+        EngineError { .. } => fail EngineError { text: "The runner settings for this game are damaged. Save them again." },
+    }
+    validate_config_shape(config)?
+    config
+}
+
+priv fn save_runtime_config(id: str, config: RuntimeConfig) -> () needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    if !valid_game_id(id) { fail EngineError { text: "That game ID is not valid." } }
+    let storage = storage_paths()?
+    let dir = std.path.join(storage.root, "runtime")
+    let path = std.path.join(dir, "${id}.json")
+    ensure_private_dir(storage.root)?
+    ensure_private_dir(dir)?
+    let text = std.json.encode(config)
+    let bytes = std.bytes.of_str(text)
+    let staged = std.sys.AtomicFile.create(path, 384u32) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot save the runner settings: ${kind.message()}" },
+    }
+    let write_err: Option<std.sys.IoError> = try {
+        std.sys.AtomicFile.write_all(staged, bytes)?
+        Option.None
+    } catch {
+        e => Option.Some { value: e },
+    }
+    if write_err is Option.Some { value: e } {
+        std.sys.AtomicFile.abort(move staged)
+        fail EngineError { text: "Cannot save the runner settings: ${e.kind.message()}" }
+    }
+    std.sys.AtomicFile.commit_durable(move staged, std.os.SyncMode.Stable) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot save the runner settings: ${kind.message()}" },
+    }
+}
+
+priv fn effective_config(config: RuntimeConfig) -> RuntimeConfig needs { std.sys.Env } {
+    let out = config.clone()
+    if out.gpu.is_empty() {
+        let .Some(gpu) = std.sys.Env.var_non_empty("DRI_PRIME") else { return out }
+        if valid_gpu(gpu) { out.gpu = gpu }
+    }
+    out
+}
+
+priv fn write_runtime_json(value: RuntimeReport) needs { std.sys.Stdio } fails { EngineError } {
+    let text = std.json.encode(value)
+    let with_nl = "$text\n"
+    let result: Result<(), std.sys.IoError> = try { std.sys.Stdio.write_out(with_nl)? }
+    match result {
+        .Ok(_) => (),
+        .Err(e) => fail EngineError { text: "Cannot write output: ${e.kind.message()}" },
+    }
+}
+
+priv fn setup_prefix(storage: Storage, game: Game) -> str needs { std.sys.Fs } fails { EngineError } {
+    let prefix = if !game.prefix.is_empty() {
+        game.prefix.clone()
+    } else if is_windows_path(game.path) {
+        storage.prefix.clone()
+    } else {
+        fail EngineError { text: "That game does not use a Wine prefix." }
+    }
+    if prefix.is_empty() || !std.path.is_abs(prefix) || has_nul(prefix) {
+        fail EngineError { text: "The game's Wine prefix path is not valid." }
+    }
+    let present = std.sys.Fs.exists(prefix) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the game's Wine prefix: ${kind.message()}" },
+    }
+    if present {
+        let st = std.sys.Fs.stat(prefix) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the game's Wine prefix: ${kind.message()}" },
+        }
+        if !(st.kind is std.sys.FileKind.Dir) {
+            fail EngineError { text: "The game's Wine prefix is not a folder." }
+        }
+    }
+    prefix
+}
+
+priv fn run_setup_verb(id: str, verb: str) -> ()
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    if !allowed_verb(verb) {
+        fail EngineError { text: "Unknown setup component \"$verb\". Use dxvk, vkd3d, vcrun2022, d3dx9, corefonts or dotnet48." }
+    }
+    let storage = storage_paths()?
+    let gate = acquire(storage, "maintenance", .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    let games = load_games(storage)?
+    let idx = require_game(games, id)?
+    let game = games[idx].clone()
+    let prefix = setup_prefix(storage, game)?
+    let .Some(tool) = find_tool("winetricks") else {
+        fail EngineError { text: "winetricks is not installed. Install winetricks, then try again." }
+    }
+    ensure_private_dir(prefix)?
+    let cmd = std.sys.command(tool)
+    std.sys.arg(mut cmd, "-q")
+    std.sys.arg(mut cmd, verb)
+    cmd.cwd = prefix.clone()
+    cmd.env = Option.Some(env_with_prefix(prefix))
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => if kind is std.sys.IoKind.NotFound {
+            fail EngineError { text: "winetricks is not installed. Install winetricks, then try again." }
+        } else {
+            fail EngineError { text: "winetricks could not start: ${kind.message()}" }
+        },
+    }
+    match output.status {
+        std.sys.Exit.Code { code } => if code != 0u8 {
+            fail EngineError { text: "winetricks $verb exited with code $code." }
+        },
+        std.sys.Exit.Signal { number } => fail EngineError { text: "winetricks $verb stopped with signal $number." },
+        std.sys.Exit.Unknown => fail EngineError { text: "winetricks $verb did not finish." },
+    }
+}
+
+pub fn runtime_cli(args: Vec<str>) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { EngineError } {
+    if args.len() == 0u64 { return false }
+    if args[0] == "runtime-list" {
+        if args.len() != 2u64 { fail EngineError { text: "Usage: runtime-list ID" } }
+        let storage = storage_paths()?
+        let games = load_games(storage)?
+        let _ = require_game(games, args[1])?
+        let stored = load_runtime_config(args[1])?
+        let config = effective_config(stored)
+        let runners = discover_runners()
+        let tools = discover_tools()
+        let log = runtime_log_path(args[1])?
+        write_runtime_json(RuntimeReport { config, runners, tools, log })?
+        return true
+    }
+    if args[0] == "runtime-save" {
+        if args.len() != 3u64 { fail EngineError { text: "Usage: runtime-save ID JSON" } }
+        let storage = storage_paths()?
+        let games = load_games(storage)?
+        let _ = require_game(games, args[1])?
+        let config = parse_runtime_config(args[2])?
+        let runners = discover_runners()
+        let system_wine = find_any_tool(["wine", "wine64"])
+        validate_config_values(config, runners, system_wine)?
+        save_runtime_config(args[1], config)?
+        return true
+    }
+    if args[0] == "runtime-setup" {
+        if args.len() != 3u64 { fail EngineError { text: "Usage: runtime-setup ID VERB" } }
+        run_setup_verb(args[1], args[2])?
+        return true
+    }
+    false
+}
+
+priv fn env_list(env: Option<Vec<str>>) -> Vec<str> needs { std.sys.Env } {
+    match env {
+        .Some(entries) => entries.clone(),
+        .None => {
+            let out: Vec<str> = []
+            for pair in std.sys.Env.vars() {
+                out.push("${pair.0}=${pair.1}")
+            }
+            out
+        },
+    }
+}
+
+priv fn env_put(mut entries: Vec<str>, key: str, value: str) {
+    let start = "${key}="
+    entries.retain(|entry| !entry.starts_with(start))
+    entries.push("$start$value")
+}
+
+priv fn env_get(entries: Vec<str>, key: str) -> Option<str> {
+    let start = "${key}="
+    for entry in entries {
+        if entry.starts_with(start) {
+            return .Some(entry[start.len()..entry.len()].clone())
+        }
+    }
+    .None
+}
+
+priv fn apply_runtime_environment(move cmd: std.sys.Command, config: RuntimeConfig, windows: bool) -> std.sys.Command needs { std.sys.Env } {
+    let needs_change = !config.gpu.is_empty() || (windows && (config.dxvk || config.vkd3d || config.esync || config.fsync))
+    if !needs_change { return cmd }
+    let out = move cmd
+    let entries = env_list(out.env)
+    let overrides = ""
+    if config.dxvk {
+        overrides.push("d3d9,d3d10core,d3d11,dxgi=n,b")
+    }
+    if config.vkd3d {
+        if !overrides.is_empty() { overrides.push(";") }
+        overrides.push("d3d12,d3d12core=n,b")
+    }
+    if !overrides.is_empty() {
+        let existing = match env_get(entries, "WINEDLLOVERRIDES") {
+            .Some(value) => value,
+            .None => "",
+        }
+        let combined = if existing.is_empty() { overrides.clone() } else { "${existing};${overrides}" }
+        env_put(mut entries, "WINEDLLOVERRIDES", combined)
+    }
+    if !config.gpu.is_empty() {
+        env_put(mut entries, "DRI_PRIME", config.gpu)
+    }
+    if windows && config.esync {
+        env_put(mut entries, "WINEESYNC", "1")
+    }
+    if windows && config.fsync {
+        env_put(mut entries, "WINEFSYNC", "1")
+    }
+    out.env = Option.Some(entries)
+    out
+}
+
+priv fn wrap_command(move source: std.sys.Command, program: str, prefix_args: Vec<str>) -> std.sys.Command {
+    let args: Vec<str> = Vec.with_capacity(prefix_args.len() + source.args.len() + 1u64)
+    for arg in prefix_args { args.push(arg.clone()) }
+    args.push(source.program.clone())
+    for arg in source.args { args.push(arg.clone()) }
+    std.sys.Command {
+        program: program.clone()
+        args: args
+        cwd: source.cwd.clone()
+        env: source.env.clone()
+        stdout: source.stdout
+        stderr: source.stderr
+        timeout_ns: source.timeout_ns
+        raw_win_args: source.raw_win_args.clone()
+    }
+}
+
+priv fn require_wrapper(name: str, label: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let .Some(tool) = find_tool(name) else {
+        fail EngineError { text: "$label is enabled for this game, but $name was not found. Install it or turn $label off." }
+    }
+    tool
+}
+
+priv fn apply_runtime_wrappers(move cmd: std.sys.Command, config: RuntimeConfig) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let out = move cmd
+    if config.cores > 0u64 {
+        let taskset = require_wrapper("taskset", "the processor core limit")?
+        let count = if config.cores == 1u64 { "0" } else { "0-${config.cores - 1u64}" }
+        out = wrap_command(move out, taskset, ["-c", count])
+    }
+    if config.mangohud {
+        let tool = require_wrapper("mangohud", "MangoHud")?
+        out = wrap_command(move out, tool, [])
+    }
+    if config.gamemode {
+        let tool = require_wrapper("gamemoderun", "GameMode")?
+        out = wrap_command(move out, tool, [])
+    }
+    if config.gamescope {
+        let tool = require_wrapper("gamescope", "Gamescope")?
+        out = wrap_command(move out, tool, ["--"])
+    }
+    out
+}
+
+priv fn proton_root(runner_path: str) -> str needs { std.sys.Fs } {
+    if is_directory(runner_path) { return runner_path.clone() }
+    if base_name(runner_path) == "proton" { return parent_dir(runner_path) }
+    let parent = parent_dir(runner_path)
+    if base_name(parent) == "bin" {
+        let files = parent_dir(parent)
+        if base_name(files) == "files" { return parent_dir(files) }
+    }
+    parent
+}
+
+priv fn umu_command(proton_path: str, target: str, prefix: str, dir: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let .Some(umu) = find_tool("umu-run") else {
+        fail EngineError { text: "umu-run is required for this Proton runner. Install umu-launcher or choose another runner." }
+    }
+    let cmd = std.sys.command(umu)
+    std.sys.arg(mut cmd, target)
+    std.sys.in_dir(mut cmd, dir)
+    cmd.env = Option.Some(env_with_prefix(prefix))
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    let entries = env_list(cmd.env)
+    env_put(mut entries, "PROTONPATH", proton_root(proton_path))
+    cmd.env = Option.Some(entries)
+    cmd
+}
+
+priv fn direct_wine_command(program: str, prefix: str, target: str, dir: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let resolved = executable_path(program)
+    if resolved.is_empty() {
+        fail EngineError { text: "The selected Wine runner \"$program\" was not found or is not executable." }
+    }
+    let cmd = std.sys.command(resolved)
+    std.sys.arg(mut cmd, target)
+    std.sys.in_dir(mut cmd, dir)
+    cmd.env = Option.Some(env_with_prefix(prefix))
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    cmd
+}
+
+priv fn select_runner(config_runner: str, runners: Vec<RunnerInfo>) -> Option<RunnerInfo> {
+    if config_runner.is_empty() { return .None }
+    for info in runners {
+        if info.path == config_runner { return .Some(info.clone()) }
+    }
+    for info in runners {
+        if info.name == config_runner || std.text.eq_ignore_ascii_case(info.name, config_runner) { return .Some(info.clone()) }
+    }
+    .None
+}
+
+priv fn custom_runner_kind(path: str) -> str needs { std.sys.Fs } {
+    if is_directory(path) { return "proton" }
+    if base_name(path).starts_with("proton") { return "proton" }
+    "wine"
+}
+
+priv fn windows_base_command(game: Game, config: RuntimeConfig, dir: str, prefix: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    if prefix.is_empty() { fail EngineError { text: "The game has no Wine prefix." } }
+    if config.runner.is_empty() {
+        let .Some(program) = find_wine() else {
+            fail EngineError { text: "Wine is not installed. Install Wine and try again." }
+        }
+        return direct_wine_command(program, prefix, game.path, dir)?
+    }
+    let runners = discover_runners()
+    if std.path.is_abs(config.runner) {
+        let kind = custom_runner_kind(config.runner)
+        if kind == "proton" {
+            if !is_directory(config.runner) && proton_program_in(parent_dir(config.runner)).is_empty() && executable_path(config.runner).is_empty() {
+                fail EngineError { text: "The selected Proton runner \"${config.runner}\" is missing. Choose another runner or install it again." }
+            }
+            return umu_command(config.runner, game.path, prefix, dir)?
+        }
+        return direct_wine_command(config.runner, prefix, game.path, dir)?
+    }
+    if std.text.eq_ignore_ascii_case(config.runner, "system") {
+        let .Some(program) = find_wine() else {
+            fail EngineError { text: "Wine is not installed. Install Wine and try again." }
+        }
+        return direct_wine_command(program, prefix, game.path, dir)?
+    }
+    let .Some(info) = select_runner(config.runner, runners) else {
+        fail EngineError { text: "The selected runner \"${config.runner}\" was not found. Choose another runner or install it again." }
+    }
+    if info.kind == "proton" {
+        return umu_command(info.path, game.path, prefix, dir)?
+    }
+    if info.kind == "wine" {
+        return direct_wine_command(info.path, prefix, game.path, dir)?
+    }
+    fail EngineError { text: "The selected runner \"${info.name}\" does not run Windows programs." }
+}
+
+priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    if config.runner.is_empty() {
+        if emulator_media(game.path) {
+            fail EngineError { text: "This game is a ROM and needs an emulator. Choose a discovered emulator or an emulator program." }
+        }
+        return native_command(game.path, dir)
+    }
+    let runners = discover_runners()
+    if std.path.is_abs(config.runner) {
+        for item in runners {
+            if item.path == config.runner {
+                if item.kind != "native" {
+                    fail EngineError { text: "The selected runner \"${item.name}\" runs Windows programs. Choose a native emulator for this game." }
+                }
+                break
+            }
+        }
+        let program = executable_path(config.runner)
+        if program.is_empty() {
+            fail EngineError { text: "The selected runner \"${config.runner}\" was not found or is not executable." }
+        }
+        let cmd = std.sys.command(program)
+        std.sys.arg(mut cmd, game.path)
+        std.sys.in_dir(mut cmd, dir)
+        cmd.stdout = std.sys.Stream.Null
+        cmd.stderr = std.sys.Stream.Null
+        return cmd
+    }
+    let .Some(info) = select_runner(config.runner, runners) else {
+        fail EngineError { text: "The selected runner \"${config.runner}\" was not found. Choose another runner or install it again." }
+    }
+    if info.kind != "native" {
+        fail EngineError { text: "The selected runner \"${info.name}\" runs Windows programs. Choose a native emulator for this game." }
+    }
+    let cmd = std.sys.command(info.path)
+    std.sys.arg(mut cmd, game.path)
+    std.sys.in_dir(mut cmd, dir)
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    cmd
+}
+
+pub fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let config = load_runtime_config(game.id)?
+    let windows = is_windows_path(game.path)
+    let base = if windows {
+        windows_base_command(game, config, dir, prefix)?
+    } else {
+        native_base_command(game, config, dir, prefix)?
+    }
+    let with_env = apply_runtime_environment(move base, config, windows)
+    let wrapped = apply_runtime_wrappers(move with_env, config)?
+    prepared_command(move wrapped, dir, game.launch)?
+}

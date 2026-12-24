@@ -1,0 +1,44 @@
+namespace naz
+
+test "library metadata decodes and round trips" {
+    let m = parse_metas("[{\"id\":\"a\",\"collections\":[\"Cozy\"],\"saves\":\"/s\",\"remote\":\"cloud:games/Dusk\"}]")?
+    assert m.len() == 1 && m[0].collections[0] == "Cozy" && m[0].remote == "cloud:games/Dusk"
+    assert parse_metas("[${std.json.encode<Meta>(m[0])}]")? == m
+}
+
+test "collections are sorted and listed once" {
+    let a = Meta { id: "a", collections: ["cozy", "RPG"], saves: "", remote: "" }
+    let b = Meta { id: "b", collections: ["Arcade", "RPG", " "], saves: "", remote: "" }
+    assert collection_names([a, b]) == ["Arcade", "cozy", "RPG"]
+}
+
+test "a typed collection reuses the existing name" {
+    assert with_collection(["RPG"], ["Cozy", "RPG"], "  cozy ") == ["RPG", "Cozy"]
+    assert with_collection(["RPG"], ["RPG"], "rpg") == ["RPG"]
+    assert with_collection([], ["RPG"], " ").is_empty()
+    assert with_collection([], [], "旅") == ["旅"]
+}
+
+test "import leaves out owned and repeated games" {
+    let a = Source { source: "Steam", title: "A", path: "/a", prefix: "", cover: "" }
+    let b = Source { source: "GOG", title: "B", path: "/b", prefix: "", cover: "" }
+    let left = new_sources([a, b.clone(), b], ["/a"])
+    assert left.len() == 1 && left[0].title == "B"
+}
+
+test "backup destinations are folders or named remotes" {
+    assert is_remote("/mnt/saves") && is_remote("cloud:games/Dusk") && is_remote("cloud:")
+    assert !is_remote("") && !is_remote("/") && !is_remote("saves") && !is_remote(":x") && !is_remote("a/b:c") && !is_remote("-v:x")
+}
+
+test "roms are recognised and named after their file" {
+    assert is_rom("/r/Moon.SFC") && is_rom("/r/Disc.chd") && !is_rom("/r/game.exe") && !is_rom("/r/nes")
+    assert guess_title("/home/a/roms/Moon_Patrol (USA).nes") == "Moon Patrol"
+    assert guess_title("/home/a/roms/[tag].nes") == "[tag]"
+}
+
+test "menu names and counts read well" {
+    assert menu_text("My_games") == "My__games"
+    assert import_label(0) == "Import" && import_label(1) == "Import 1 game" && import_label(1200) == "Import 1,200 games"
+    assert failed_text(1) == "1 game wasn't imported" && failed_text(2) == "2 games weren't imported"
+}

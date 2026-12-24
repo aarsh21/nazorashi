@@ -46,6 +46,15 @@ entry:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
 .tabs button:active, .filters button:active { background: var(--press); }
 .tabs button:checked, .filters button:checked { color: var(--ink); background: var(--press); }
 
+.filters .chosen > button { color: var(--ink); background: var(--press); }
+
+.checks checkbutton, .sources checkbutton { padding: 7px 8px; border-radius: 9px; border-spacing: 12px; }
+.checks checkbutton:hover, .sources checkbutton:hover { background: var(--hover); }
+.checks checkbutton > check, .sources checkbutton > check { box-shadow: none; background: var(--press); color: transparent; }
+.checks checkbutton > check:checked, .sources checkbutton > check:checked { background: var(--ink); color: var(--paper); }
+.checks checkbutton:focus:focus-visible, .sources checkbutton:focus:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 9px; }
+.check-name { font-size: 10.5pt; }
+
 button.tool, button.plain, .plain > button, .tool > button {
   background: none; box-shadow: none; border-radius: 9px; color: var(--ink);
   min-height: 34px; padding: 0 12px; font-size: 10.5pt; font-weight: 550;
@@ -104,6 +113,16 @@ gridview > child:not(:selected):focus:focus-visible .game .cover { box-shadow: 0
 
 .look-side { border-left: 1px solid var(--rule); }
 
+button.shot {
+  padding: 0; min-width: 0; min-height: 0; border-radius: 9px; background: var(--hover); box-shadow: var(--object);
+  transition: transform 140ms cubic-bezier(.23,1,.32,1), box-shadow 160ms ease;
+}
+button.shot:hover { box-shadow: var(--object-near); }
+button.shot:active { transform: scale(.985); }
+.details-copy { font-size: 11.25pt; line-height: 1.5; }
+.details-heading { font-size: 12.75pt; line-height: 1.3; }
+.viewer-bar { border-top: 1px solid var(--rule); }
+
 .display { font-size: 25.5pt; font-weight: 700; line-height: 1.1; letter-spacing: -0.9px; }
 .head { font-size: 15pt; font-weight: 650; line-height: 1.2; letter-spacing: -0.4px; }
 .copy { font-size: 11.25pt; color: var(--soft); line-height: 1.45; }
@@ -127,6 +146,23 @@ list.found > row { padding: 9px 12px; border-radius: 9px; }
 list.found > row:hover { background: var(--hover); }
 
 entry { min-height: 36px; border-radius: 9px; background: var(--hover); box-shadow: none; }
+.rt-pick > button {
+  background: var(--press); box-shadow: none; border-radius: 9px; color: var(--ink);
+  min-height: 36px; padding: 0 12px; font-size: 10.5pt; font-weight: 500;
+  transition: background-color 120ms ease;
+}
+.rt-pick > button:hover { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+.rt-page checkbutton, .prefix checkbutton { padding: 3px 0; border-spacing: 10px; }
+.rt-page checkbutton > check, .prefix checkbutton > check { box-shadow: none; background: color-mix(in srgb, var(--ink) 42%, transparent); color: transparent; }
+.rt-page checkbutton > check:checked, .prefix checkbutton > check:checked { background: var(--ink); color: var(--paper); }
+checkbutton:focus:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+.rt-name { font-size: 10.5pt; font-weight: 500; }
+button.plain.rt-link { margin: 0 -12px; min-height: 40px; }
+.rt-offer { padding: 9px 0; }
+.rt-log text { background: none; color: var(--ink); }
+.rt-log textview { background: none; }
+.rt-log:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
+
 .wine-dot { min-width: 7px; min-height: 7px; border-radius: 4px; background: var(--rule); }
 .wine-dot.ok { background: #3E9B6C; }
 .wine-dot.off { background: var(--trace); }

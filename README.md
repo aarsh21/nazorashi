@@ -13,12 +13,12 @@ A Linux desktop launcher for native games and Windows repacks. The GTK 4 interfa
 
 ## Download and install a game
 
-1. Open **Discover** and search FitGirl or choose **Latest repacks**. Use the arrows to browse more results. Switch to Steam for cover art and store information.
-2. Choose **Download…** to see the destination. The folder button lets you choose another drive. Confirming starts a peer-to-peer transfer with [btorrent](https://github.com/nexxeln/btorrent). Only download files you have permission to use. Peers can see your IP address and receive pieces from you.
-3. The bottom of the window shows the transfer across all tabs. You can pause and resume it. Closing the app pauses it. Dismissing a paused transfer leaves files on disk. Starting the same download in the same folder rechecks existing files.
+1. Open **Discover** and search FitGirl or choose **Latest repacks**. Use the arrows to browse more results. Switch to Steam for cover art, genres, descriptions and screenshots.
+2. Choose **Download…** to see the destination. The folder button lets you choose another drive. **Choose files…** reads the file list first, so you can leave parts out. Confirming starts a peer-to-peer transfer with [btorrent](https://github.com/nexxeln/btorrent). Only download files you have permission to use. Peers can see your IP address and receive pieces from you.
+3. The bottom of the window shows the transfer across all tabs. You can pause and resume it. Closing the app pauses it. Dismissing a paused transfer leaves files on disk. Starting the same download in the same folder rechecks existing files. Open **Downloads** to reorder, remove or edit what’s waiting, or choose **Add link…** to save a file from a direct HTTPS link.
 4. Choose **Review installer** when the transfer finishes. Select the setup program, check the Wine prefix and choose **Run installer** only if you trust it. When setup exits, choose the game executable and save it to your library. Nothing you download runs automatically.
 
-The desktop handles one transfer at a time and downloads all files. It uses the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. A pending transfer is recorded in `$XDG_DATA_HOME/nazorashi/download.json`.
+The desktop runs one transfer at a time unless you allow up to four in **Downloads** settings, where you can also limit the speed of each transfer. Limits apply when a transfer starts or resumes. After you add a game from a reviewed download, **Clean up installer…** offers to move its installer folder to Trash. The app never deletes a download on its own. Torrents use the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. The queue is recorded in `$XDG_DATA_HOME/nazorashi/download.json` and its settings in `download-settings.json` beside it.
 
 **Release status.** The built-in transfer client is experimental. [btorrent 0.1.0](https://github.com/nexxeln/btorrent/tree/d442a5ce63c1868b9a41815b7b968781b19eb6c7) warns against production deployment. Local installation and the game library work offline.
 
@@ -87,9 +87,16 @@ The archive includes the four compiled executables, original illustrations, lice
 | Select and play | Arrow keys, then Enter |
 | Add or edit | Ctrl+N or Ctrl+E |
 | Toggle favorite | Ctrl+D |
+| Open game menu | Shift+F10 |
+| Import games | Ctrl+I |
+| Edit collections | Ctrl+L |
+| Back up or restore saves | Ctrl+B |
 | Choose an installer | Ctrl+O |
 | Library, Install, Discover | Ctrl+1, Ctrl+2, Ctrl+3 |
 | Refresh | F5 |
+| Downloads | Ctrl+J |
+| Steam game details | Alt+Enter, then Esc to go back |
+| Screenshots | Left and Right to step, + and - to zoom, arrow keys to pan while zoomed |
 | Quit | Ctrl+Q |
 
 ## Using the launcher
@@ -99,10 +106,29 @@ The archive includes the four compiled executables, original illustrations, lice
 - Select an installer and use **Find cover** to match the game on Steam, or choose **Match an installer** on a Discover result. An ambiguous match lets you choose from the scanned files.
 - Choose a Wine prefix and run setup. A prefix is a directory containing a Windows environment. It is not a security sandbox. After setup finishes, select the game executable from the suggested files or browse for it. Review the title, cover and prefix before adding the game. The suggestions use file names and sizes, so verify which program starts the game.
 - Discover sends searches only to the selected source and fetches artwork from its image servers. Find cover in Install and Look up title and cover in Library use Steam.
+- On Steam, choose a genre beside the search field to narrow a search or the popular games. **View details** shows the full description, release, genres, systems, review score and screenshots. Select a screenshot to enlarge it, step through the rest and zoom in. Screenshots Steam marks as mature are left out. Nothing is fetched until you open the details.
 - The FitGirl catalog contacts fitgirl-repacks.site. Cover requests go to ImageBan and are cached under `$XDG_CACHE_HOME/nazorashi/covers` or `~/.cache/nazorashi/covers`. The catalog returns one page at a time and skips entries tagged Adult. Site markup and network availability can change.
 - Windows game compatibility depends on Wine, drivers and the game. Wine may need extra components for particular titles. Run Nazorashi as your regular desktop user.
 
 Closing the window during play or installation keeps the launcher running in the background until the process exits.
+
+## Organizing a library
+
+- **Import games…** checks local Steam, GOG, Heroic, Legendary and Lutris files and desktop shortcuts. You can also scan a folder. Review the proposed executable before adding a game. This reads local installations only. Games that depend on store authentication may still need their own client.
+- **Collections…** assigns a game to one or more collections. The filter appears when the first collection has a game. **Add to app menu** creates a desktop shortcut that uses this game’s launch settings.
+- **Move game…** previews the source and destination. It supports a dedicated game folder, a standalone ROM or an AppImage. It will refuse an occupied destination or shared folder. External clients may keep their own records of where a game lives.
+- **Back up saves…** copies a chosen folder to another directory or a configured rclone location such as `cloud:games/Summit`. **Restore…** first copies the current saves to `$XDG_STATE_HOME/nazorashi/save-backups` (by default `~/.local/state/nazorashi/save-backups`). Both operations are manual. They overwrite matching files and leave unrelated files in place. Use a separate destination for each game.
+- **Clear downloaded artwork…** clears Discover’s cache. The covers copied into the library stay in place.
+
+## Runners and installation
+
+**Compatibility…** lets each game use a different Wine build, a Proton build through `umu-run`, or an emulator you have installed. Add a ROM as a game and choose its emulator before pressing Play. Some emulators also require launch arguments or a core.
+
+**Get a build** downloads Wine-GE or GE-Proton from the upstream GitHub release, checks the published digest, and extracts it with `bsdtar`. Choose **Use build** to select it. Wine-GE goes under `$XDG_DATA_HOME/lutris/runners/wine` and GE-Proton under `~/.local/share/Steam/compatibilitytools.d`. Older Wine builds may need 32-bit libraries. These builds are shared with other launchers and remain installed if you remove Nazorashi.
+
+Use **Windows components** to install dependencies in the selected Wine prefix with Winetricks. DXVK and VKD3D switches set DLL preferences. Install the components in the prefix before enabling them. Esync and Fsync depend on the runner. GPU selection sets `DRI_PRIME`. GameMode, MangoHud, Gamescope and CPU affinity use the corresponding installed programs. **Last launch log** shows up to 64 KiB of the last run’s output. Check logs for private information before sharing them.
+
+Under **Install**, open the advanced controls to enter installer arguments, prepare DirectX 9 or Visual C++ with Winetricks, or use a 2 GiB systemd user scope. The memory limit can terminate a demanding installer. A saved recipe reuses your arguments and options. Check what the installer supports before using unattended flags. The launcher never runs a downloaded script to configure a game.
 
 ## Per-game launch options
 
@@ -126,6 +152,8 @@ For a standalone AppImage, Nazorashi offers to move just that file to Trash. For
 
 ## Library and catalog
 
+In the FitGirl search field, combine a title with `genre:action`, `min:500MB`, `max:5GB` or `size:original`. The default size is the repack. Use underscores for spaces within genre names. Filters apply to one result page at a time. Size filters omit results that lack a size. The catalog helper also accepts `details URL` for descriptions, sizes and cached images from supported hosts. The desktop gallery is available for Steam.
+
 By default the library is stored in `~/.local/share/nazorashi/library.json` and the shared Wine prefix is in `~/.local/share/nazorashi/wineprefix`. Setting `XDG_DATA_HOME` changes the base directory. Back up the library and any prefixes that hold games or saves. The JSON file contains game paths, settings and play history. It does not contain the games themselves.
 
 From a source build, these commands print the configured locations, list local installers and search the online catalog.
@@ -147,13 +175,13 @@ The catalog accepts an empty query for recent results. The optional page number 
 | --- | --- |
 | `make check` | Blood checks, lint and desktop file validation |
 | `make test` | Blood unit tests |
-| `make smoke` | Offline engine, launch options, uninstall, storage and catalog tests |
+| `make smoke` | Offline imports, backups, runners, shortcuts, moves, HTTPS and catalog tests |
 | `make window-test` | X11 keyboard, catalog browsing, installer matching, cover persistence and launch with Xvfb and xdotool |
 | `make wayland-test` | Headless Wayland desktop actions with Cage |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |
 | `make installer-test` | Desktop file picker, Wine setup, game registration and launch under Xvfb |
-| `make transfer-test` | Isolated loopback seeding, progress, pause, resume and shutdown |
-| `make download-test` | Discover, a local torrent, app restart, Wine setup and explicit launch |
+| `make transfer-test` | Isolated metadata, file selection, rate limits, pause, resume and shutdown |
+| `make download-test` | Discover, a local torrent, restart, Wine setup, confirmed cleanup and explicit launch |
 | `make package` | Linux archive and SHA-256 checksum under `dist/` |
 | `make arch-package` | Local pacman package on Arch Linux |
 | `make deb-package` | Debian package using dpkg-deb |
@@ -161,6 +189,6 @@ The catalog accepts an empty query for recent results. The optional page number 
 | `sh tests/installed-window.sh` | Desktop entry, paths with spaces, background play and relaunch |
 | `sh tests/debian.sh` | Install, run and purge the Debian package in a clean Docker container |
 
-Tests use jq. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). They install a harmless test program into a temporary Wine prefix, launch it and check its output. No commercial game or installer is bundled.
+Tests use jq and bsdtar. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). They install a harmless test program into a temporary Wine prefix, launch it and check its output. No commercial game or installer is bundled.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris), [Fit Launcher](https://github.com/CarrotRub/Fit-Launcher) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).

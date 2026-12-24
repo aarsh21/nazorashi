@@ -1,0 +1,883 @@
+namespace engine
+
+@derive(std.Json, Eq)
+struct SourceEntry {
+    source: str
+    title: str
+    path: str
+    prefix: str
+    cover: str
+}
+
+const SOURCE_MAX_DEPTH: u64 = 6
+const SOURCE_MAX_DIRS: u64 = 512
+const SOURCE_MAX_ENTRIES: u64 = 8192
+const SOURCE_MAX_EXES: u64 = 128
+const SOURCE_MAX_RESULTS: u64 = 512
+
+struct SourceDirItem {
+    path: str
+    depth: u64
+}
+
+struct SourceExe {
+    path: str
+    rank: u64
+}
+
+priv fn source_env_base(name: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty(name) {
+        .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
+        .None => "",
+    }
+}
+
+priv fn source_home() -> str needs { std.sys.Env } {
+    source_env_base("HOME")
+}
+
+priv fn source_fallback(base: str, leaf: str) -> str needs { std.sys.Env } {
+    let given = source_env_base(base)
+    if !given.is_empty() { return given }
+    let home = source_home()
+    if home.is_empty() { return "" }
+    std.path.join(home, leaf)
+}
+
+priv fn source_xdg_data() -> str needs { std.sys.Env } {
+    source_fallback("XDG_DATA_HOME", ".local/share")
+}
+
+priv fn source_xdg_config() -> str needs { std.sys.Env } {
+    source_fallback("XDG_CONFIG_HOME", ".config")
+}
+
+priv fn source_xdg_cache() -> str needs { std.sys.Env } {
+    source_fallback("XDG_CACHE_HOME", ".cache")
+}
+
+priv fn source_has_control(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 32u8 || b == 127u8 { return true }
+    }
+    false
+}
+
+priv fn source_dir_exists(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || has_nul(path) { return false }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.Dir
+}
+
+priv fn source_file_exists(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || has_nul(path) { return false }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.File
+}
+
+priv fn source_is_exec_file(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || has_nul(path) { return false }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    if !(st.kind is std.sys.FileKind.File) { return false }
+    st.mode == 0u16 || (st.mode & 73u16) != 0u16
+}
+
+priv fn source_canonical(raw: str) -> str needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) || raw.len() > 4096 || source_has_control(raw) { return "" }
+    if !std.path.is_abs(raw) { return "" }
+    let path = std.sys.Fs.resolve(raw) catch { std.sys.IoError { .. } => return "" }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
+    if !(st.kind is std.sys.FileKind.File) { return "" }
+    path
+}
+
+priv fn source_within(path: str, dir: str) -> bool {
+    path == dir || path.starts_with("$dir/")
+}
+
+priv fn source_protected(path: str) -> bool {
+    if !std.path.is_abs(path) || path == "/" || path != std.path.normalize(path) || has_nul(path) || source_has_control(path) { return true }
+    for root in ["/bin", "/dev", "/etc", "/proc", "/root", "/sbin", "/sys", "/usr/bin", "/usr/sbin", "/usr/lib", "/lib", "/lib64", "/boot", "/run"] {
+        if source_within(path, root) { return true }
+    }
+    false
+}
+
+priv fn source_is_rom_name(name: str) -> bool {
+    for ext in [".nes", ".sfc", ".smc", ".gba", ".gb", ".gbc", ".n64", ".z64", ".nds", ".cue", ".iso", ".chd", ".gcm", ".rvz", ".wbfs", ".cso", ".3ds", ".cia", ".nsp", ".xci", ".rom"] {
+        if ascii_ends_with(name, ext) { return true }
+    }
+    false
+}
+
+priv fn source_bad_exe_extension(name: str) -> bool {
+    for ext in [".so", ".dll", ".dylib", ".pak", ".dat", ".bin", ".json", ".txt", ".cfg", ".ini", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".icns", ".desktop", ".msi", ".py", ".js", ".jar", ".db", ".log", ".md", ".pdf", ".ttf", ".otf"] {
+        if ascii_ends_with(name, ext) { return true }
+    }
+    let lower = source_lower_name(name)
+    if ascii_starts_with(lower, "lib") && lower.contains(".so") { return true }
+    false
+}
+
+priv fn source_lower_name(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() { out.push_byte(ascii_lower(s.byte(i))) }
+    out.to_str() ?? s.clone()
+}
+
+priv fn source_norm_key(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c < 128u32 {
+            let b = c.to_u8()
+            if std.text.is_ascii_alnum(b) { out.push(std.text.from_scalar(c)) }
+        }
+    }
+    out
+}
+
+priv fn source_limit_title(raw: str) -> str {
+    let s = raw.replace("\n", " ").replace("\r", " ").replace("\t", " ").trim().clone()
+    if s.len() <= 512u64 { return s }
+    let n = 512u64
+    while n > 0u64 && !s.is_char_boundary(n) { n -= 1u64 }
+    s[0..n].trim().clone()
+}
+
+priv fn source_safe_title(raw: str, fallback: str) -> str {
+    let clean = source_limit_title(raw)
+    if !clean.is_empty() && !has_nul(clean) && !source_has_control(clean) { return clean }
+    let other = source_limit_title(fallback)
+    if !other.is_empty() && !has_nul(other) && !source_has_control(other) { return other }
+    "Game"
+}
+
+priv fn source_default_title(path: str) -> str {
+    let title = source_limit_title(default_title(path))
+    if title.is_empty() || source_has_control(title) { "Game" } else { title }
+}
+
+priv fn source_dir_title(dir: str) -> str {
+    let name = base_name(dir)
+    let t = source_limit_title(tidy_title(name))
+    if t.is_empty() || source_has_control(t) { "Game" } else { t }
+}
+
+priv fn source_plumbing(name: str) -> bool {
+    if skip_candidate_dir(name) { return true }
+    for word in ["bin", "bin32", "bin64", "binaries", "win32", "win64", "x32", "x64", "x86", "x86_64", "amd64", "release", "retail", "game", "games", "build", "shipping", "linux", "data", "content", "engine", "launcher"] {
+        if ascii_equals(name, word) { return true }
+    }
+    ascii_ends_with(name, "_data") || ascii_ends_with(name, "-data") || ascii_ends_with(name, " data")
+}
+
+priv fn source_skip_dir(name: str) -> bool {
+    if name.starts_with(".") { return true }
+    for word in ["_commonredist", "commonredist", "redist", "redistributable", "support", "installers", "installer", "directx", "dotnet", "vcredist", "node_modules", "__pycache__", "__macosx", "prefix", "pfx", "drive_c", "dosdevices", "windows", "system32", "syswow64", "windowsapps", "temp", "tmp", "cache", "logs", "crashdumps", "saves", "savegames"] {
+        if ascii_equals(name, word) { return true }
+    }
+    false
+}
+
+priv fn source_skip_exe_name(name: str) -> bool {
+    if skip_candidate_exe(name) { return true }
+    let lower = source_lower_name(name)
+    if lower == "crashhandler.exe" || lower == "crashreportclient.exe" || lower == "unins000.exe" || lower == "launcher.exe" && false { return true }
+    false
+}
+
+priv fn source_is_windows_exe_name(name: str) -> bool {
+    is_windows_path(name)
+}
+
+priv fn source_is_plausible_exe(path: str, name: str) -> bool needs { std.sys.Fs } {
+    if name.is_empty() || source_has_control(name) || source_skip_exe_name(name) { return false }
+    if source_is_windows_exe_name(name) {
+        let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+        st.kind is std.sys.FileKind.File
+    } else {
+        if source_bad_exe_extension(name) || source_is_rom_name(name) { return false }
+        source_is_exec_file(path)
+    }
+}
+
+priv fn source_rank_for(path: str, want: str, depth: u64) -> u64 {
+    let stem = source_norm_key(stem_of(base_name(path)))
+    let target = source_norm_key(want)
+    let match_rank = if target.is_empty() || stem.is_empty() {
+        2u64
+    } else if stem == target {
+        0u64
+    } else if stem.len() >= 3u64 && target.len() >= 3u64 && (stem.contains(target) || target.contains(stem)) {
+        1u64
+    } else {
+        2u64
+    }
+    let ext_rank = if ascii_ends_with(base_name(path), ".sh") { 0u64 } else { 1u64 }
+    match_rank * 10000u64 + depth * 100u64 + ext_rank
+}
+
+priv fn source_best_exe_in(dir: str, want: str) -> str needs { std.sys.Fs } {
+    if !source_dir_exists(dir) { return "" }
+    let queue: Vec<SourceDirItem> = [SourceDirItem { path: dir.clone(), depth: 0u64 }]
+    let best = ""
+    let best_rank = std.u64.MAX
+    let next = 0u64
+    let dirs = 0u64
+    let entries_seen = 0u64
+    let exes = 0u64
+    while next < queue.len() {
+        if dirs >= SOURCE_MAX_DIRS || entries_seen >= SOURCE_MAX_ENTRIES || exes >= SOURCE_MAX_EXES { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        dirs += 1u64
+        let entries = std.sys.Fs.list(current) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            entries_seen += 1u64
+            if entries_seen > SOURCE_MAX_ENTRIES || exes >= SOURCE_MAX_EXES { break }
+            if e.kind is std.sys.FileKind.Symlink { continue }
+            let full = std.path.join(current, e.name)
+            if e.kind is std.sys.FileKind.Dir {
+                if depth < SOURCE_MAX_DEPTH && queue.len() < SOURCE_MAX_DIRS && !source_skip_dir(e.name) {
+                    queue.push(SourceDirItem { path: full, depth: depth + 1u64 })
+                }
+            } else if e.kind is std.sys.FileKind.File {
+                if source_is_plausible_exe(full, e.name) {
+                    exes += 1u64
+                    let rank = source_rank_for(full, want, depth)
+                    if best.is_empty() || rank < best_rank || (rank == best_rank && full < best) {
+                        best = full.clone()
+                        best_rank = rank
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+priv fn source_add(mut out: Vec<SourceEntry>, mut seen: Vec<str>, entry: SourceEntry) {
+    if entry.path.is_empty() || out.len() >= SOURCE_MAX_RESULTS { return }
+    if seen.contains(entry.path) { return }
+    seen.push(entry.path.clone())
+    out.push(entry.clone())
+}
+
+priv fn source_quoted_tokens(line: str) -> Vec<str> {
+    let tokens: Vec<str> = []
+    let i = 0u64
+    while i < line.len() {
+        if line.byte(i) != '"' { i += 1u64; continue }
+        i += 1u64
+        let tok = ""
+        let closed = false
+        while i < line.len() {
+            let b = line.byte(i)
+            if b == '\\' && i + 1u64 < line.len() {
+                let nb = line.byte(i + 1u64)
+                if nb == '"' || nb == '\\' {
+                    tok.push(line[i + 1u64..i + 2u64])
+                    i += 2u64
+                    continue
+                }
+            }
+            if b == '"' {
+                closed = true
+                i += 1u64
+                break
+            }
+            let end = i + 1u64
+            while end < line.len() && !line.is_char_boundary(end) { end += 1u64 }
+            tok.push(line[i..end])
+            i = end
+        }
+        if closed { tokens.push(move tok) }
+    }
+    tokens
+}
+
+priv fn source_vdf_get(text: str, key: str) -> str {
+    for line in text.lines() {
+        let tokens = source_quoted_tokens(line)
+        if tokens.len() >= 2u64 && ascii_equals(tokens[0], key) { return tokens[1].clone() }
+    }
+    ""
+}
+
+priv fn source_vdf_paths(text: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    for line in text.lines() {
+        let tokens = source_quoted_tokens(line)
+        if tokens.len() >= 2u64 && ascii_equals(tokens[0], "path") { paths.push(tokens[1].clone()) }
+    }
+    paths
+}
+
+priv fn source_read_text(path: str) -> str needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
+    if !(st.kind is std.sys.FileKind.File) || st.len > 4194304u64 { return "" }
+    let read: Result<Vec<u8>, std.sys.IoError> = try { std.sys.Fs.read(path)? }
+    let data = match read {
+        .Ok(v) => v,
+        .Err(_) => return "",
+    }
+    let decoded: Result<str, std.Malformed> = try { std.text.from_utf8(data)? }
+    match decoded {
+        .Ok(v) => v,
+        .Err(_) => "",
+    }
+}
+
+priv fn source_dir_cover(dir: str) -> str needs { std.sys.Fs } {
+    for name in ["cover.png", "cover.jpg", "cover.jpeg", "cover.webp", "Cover.png", "Cover.jpg"] {
+        let path = std.path.join(dir, name)
+        if source_file_exists(path) { return std.path.normalize(path) }
+    }
+    ""
+}
+
+priv fn source_steam_cover(appid: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if appid.is_empty() { return "" }
+    let cache = source_xdg_cache()
+    if cache.is_empty() { return "" }
+    let dir = std.path.join(std.path.join(cache, "nazorashi"), "steam")
+    for ext in [".png", ".jpg", ".jpeg", ".webp"] {
+        let path = std.path.join(dir, "$appid$ext")
+        if source_file_exists(path) { return std.path.normalize(path) }
+    }
+    ""
+}
+
+priv fn source_title_for_custom(root: str, file: str) -> str {
+    let dir = parent_dir(file)
+    let steps = 0u64
+    while dir != root && steps < 4u64 && source_plumbing(base_name(dir)) {
+        let up = parent_dir(dir)
+        if up == dir { break }
+        dir = up
+        steps += 1u64
+    }
+    if dir != root && dir != "/" {
+        let title = source_dir_title(dir)
+        if title != "Game" { return title }
+    }
+    source_default_title(file)
+}
+
+priv fn source_scan_folder(root_raw: str, mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Fs } fails { EngineError } {
+    if has_nul(root_raw) || source_has_control(root_raw) || root_raw.len() > 4096u64 {
+        fail EngineError { text: "That folder path is not valid." }
+    }
+    let root = std.sys.Fs.resolve(root_raw) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That folder can't be read: ${kind.message()}" },
+    }
+    let st = std.sys.Fs.stat(root) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That folder doesn't exist: ${kind.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.Dir) {
+        fail EngineError { text: "That isn't a folder." }
+    }
+    let queue: Vec<SourceDirItem> = [SourceDirItem { path: root.clone(), depth: 0u64 }]
+    let next = 0u64
+    let dirs = 0u64
+    let entries_seen = 0u64
+    while next < queue.len() {
+        if dirs >= SOURCE_MAX_DIRS || entries_seen >= SOURCE_MAX_ENTRIES || out.len() >= SOURCE_MAX_RESULTS { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        let first = next == 0u64
+        next += 1u64
+        dirs += 1u64
+        let entries = std.sys.Fs.list(current) catch {
+            std.sys.IoError { kind, .. } => if first {
+                fail EngineError { text: "That folder can't be read: ${kind.message()}" }
+            } else { continue },
+        }
+        let subdirs: Vec<SourceDirItem> = []
+        let exes: Vec<SourceExe> = []
+        let cover = source_dir_cover(current)
+        for e in entries {
+            entries_seen += 1u64
+            if entries_seen > SOURCE_MAX_ENTRIES || out.len() >= SOURCE_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink { continue }
+            let full = std.path.join(current, e.name)
+            if e.kind is std.sys.FileKind.Dir {
+                if depth < SOURCE_MAX_DEPTH && queue.len() + subdirs.len() < SOURCE_MAX_DIRS && !source_skip_dir(e.name) {
+                    subdirs.push(SourceDirItem { path: full, depth: depth + 1u64 })
+                }
+            } else if e.kind is std.sys.FileKind.File {
+                if source_is_rom_name(e.name) {
+                    let path = source_canonical(full)
+                    if !path.is_empty() && !source_protected(path) {
+                        let title = source_default_title(path)
+                        let entry_cover = if cover.is_empty() { "" } else { cover.clone() }
+                        source_add(mut out, mut seen, SourceEntry { source: "Folder", title, path, prefix: "", cover: entry_cover })
+                    }
+                } else if source_is_plausible_exe(full, e.name) {
+                    let rank = source_rank_for(full, base_name(current), 0u64)
+                    exes.push(SourceExe { path: full, rank })
+                }
+            }
+        }
+        if !exes.is_empty() {
+            exes.sort_by { a, b =>
+                let order = a.rank.cmp(b.rank)
+                if order is .Equal { a.path.cmp(b.path) } else { order }
+            }
+            let pick_all = depth == 0u64 && subdirs.is_empty() && exes.len() > 1u64
+            let limit = if pick_all { exes.len() } else { 1u64 }
+            for i in 0..limit {
+                let path = source_canonical(exes[i].path)
+                if path.is_empty() || source_protected(path) { continue }
+                let title = source_title_for_custom(root, path)
+                let entry_cover = if cover.is_empty() { source_dir_cover(parent_dir(path)) } else { cover.clone() }
+                if title.is_empty() { continue }
+                source_add(mut out, mut seen, SourceEntry { source: "Folder", title, path, prefix: "", cover: entry_cover })
+            }
+        } else {
+            for d in subdirs { queue.push(d.clone()) }
+        }
+    }
+}
+
+priv fn source_scan_steam(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    if home.is_empty() { return }
+    let data = source_xdg_data()
+    let roots: Vec<str> = []
+    for candidate in [
+        std.path.join(home, ".local/share/Steam"),
+        std.path.join(home, ".steam/steam"),
+        std.path.join(home, ".steam/debian-installation"),
+        std.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+        std.path.join(data, "Steam"),
+    ] {
+        if source_dir_exists(candidate) && !roots.contains(candidate) { roots.push(candidate.clone()) }
+    }
+    let apps_dirs: Vec<str> = []
+    for root in roots {
+        let apps = std.path.join(root, "steamapps")
+        if !source_dir_exists(apps) { continue }
+        if !apps_dirs.contains(apps) { apps_dirs.push(apps.clone()) }
+        let folders = source_read_text(std.path.join(apps, "libraryfolders.vdf"))
+        if folders.is_empty() { continue }
+        for p in source_vdf_paths(folders) {
+            if !std.path.is_abs(p) || has_nul(p) { continue }
+            let lib = std.path.join(std.path.normalize(p), "steamapps")
+            if source_dir_exists(lib) && !apps_dirs.contains(lib) { apps_dirs.push(lib.clone()) }
+        }
+    }
+    for apps in apps_dirs {
+        if out.len() >= SOURCE_MAX_RESULTS { break }
+        let entries = std.sys.Fs.list(apps) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            if out.len() >= SOURCE_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) { continue }
+            if !e.name.starts_with("appmanifest_") || !ascii_ends_with(e.name, ".acf") { continue }
+            let appid = e.name[12..e.name.len() - 4u64].clone()
+            if appid.is_empty() { continue }
+            let text = source_read_text(std.path.join(apps, e.name))
+            if text.is_empty() { continue }
+            let name = source_vdf_get(text, "name")
+            let install_dir = source_vdf_get(text, "installdir")
+            if install_dir.is_empty() || has_nul(install_dir) || install_dir.contains("/") || install_dir.contains("\\") || install_dir == "." || install_dir == ".." { continue }
+            let common = std.path.join(apps, "common")
+            let install = std.path.join(common, install_dir)
+            if !source_dir_exists(install) { continue }
+            let exe = source_best_exe_in(install, name)
+            if exe.is_empty() { continue }
+            let path = source_canonical(exe)
+            if path.is_empty() || source_protected(path) { continue }
+            let title = source_safe_title(name, source_dir_title(install))
+            let compat = std.path.join(std.path.join(apps, "compatdata"), appid)
+            let pfx = std.path.join(compat, "pfx")
+            let prefix = if source_dir_exists(pfx) { std.path.normalize(pfx) } else { "" }
+            let cover = source_steam_cover(appid)
+            source_add(mut out, mut seen, SourceEntry { source: "Steam", title, path, prefix, cover })
+        }
+    }
+}
+
+priv fn source_scan_gog(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    if home.is_empty() { return }
+    let base = std.path.join(home, "GOG Games")
+    if !source_dir_exists(base) { return }
+    let entries = std.sys.Fs.list(base) catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if out.len() >= SOURCE_MAX_RESULTS { break }
+        if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.Dir) { continue }
+        let dir = std.path.join(base, e.name)
+        let exe = source_best_exe_in(dir, e.name)
+        if exe.is_empty() { continue }
+        let path = source_canonical(exe)
+        if path.is_empty() || source_protected(path) { continue }
+        let pfx_dir = std.path.join(dir, "prefix")
+        let prefix = if source_dir_exists(pfx_dir) { std.path.normalize(pfx_dir) } else { "" }
+        let cover = source_dir_cover(dir)
+        source_add(mut out, mut seen, SourceEntry { source: "GOG", title: source_dir_title(dir), path, prefix, cover })
+    }
+}
+
+priv fn source_json_key(f: std.json.Field) -> str {
+    let parsed: Result<str, std.json.Bad> = try { std.json.key_str(f.key_raw)? }
+    match parsed {
+        .Ok(v) => v,
+        .Err(_) => "",
+    }
+}
+
+priv fn source_cursor_str(c: std.json.Cursor, key: str) -> str {
+    let parsed: Result<str, std.json.Bad> = try { c.str_or(key, "")? }
+    match parsed {
+        .Ok(v) => v,
+        .Err(_) => "",
+    }
+}
+
+priv fn source_expand_path(raw: str, home: str) -> str {
+    if raw == "~" { return home.clone() }
+    if raw.starts_with("~/") { let rest = raw[2..raw.len()].clone(); return std.path.join(home, rest) }
+    if raw.starts_with("$$HOME/") { let rest = raw[6..raw.len()].clone(); return std.path.join(home, rest) }
+    if raw.starts_with("$${HOME}/") { let rest = raw[8..raw.len()].clone(); return std.path.join(home, rest) }
+    raw.clone()
+}
+
+priv fn source_resolve_relative(base: str, raw: str) -> str needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) || source_has_control(raw) { return "" }
+    let path = if std.path.is_abs(raw) { std.path.normalize(raw) } else {
+        if base.is_empty() { return "" }
+        std.path.normalize(std.path.join(base, raw))
+    }
+    source_canonical(path)
+}
+
+priv fn source_configured_exe(install: str, configured: str) -> str needs { std.sys.Fs } {
+    if !configured.is_empty() {
+        let path = source_resolve_relative(install, configured)
+        if !path.is_empty() && source_within(path, install) && source_is_plausible_exe(path, base_name(path)) { return path }
+    }
+    ""
+}
+
+priv fn source_prefix_value(raw: str, home: str) -> str {
+    if raw.is_empty() || has_nul(raw) || source_has_control(raw) || raw.len() > 4096u64 { return "" }
+    let expanded = source_expand_path(raw, home)
+    if !std.path.is_abs(expanded) { return "" }
+    let norm = std.path.normalize(expanded)
+    if norm == "/" { return "" }
+    norm
+}
+
+priv fn source_scan_heroic(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    let config = source_xdg_config()
+    let dirs: Vec<str> = []
+    if !config.is_empty() {
+        let a = std.path.join(config, "heroic/GamesConfig")
+        if source_dir_exists(a) { dirs.push(a.clone()) }
+    }
+    if !home.is_empty() {
+        let b = std.path.join(home, ".var/app/com.heroicgameslauncher.hgl/config/heroic/GamesConfig")
+        if source_dir_exists(b) && !dirs.contains(b) { dirs.push(b.clone()) }
+    }
+    for dir in dirs {
+        if out.len() >= SOURCE_MAX_RESULTS { break }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            if out.len() >= SOURCE_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) || !ascii_ends_with(e.name, ".json") { continue }
+            let text = source_read_text(std.path.join(dir, e.name))
+            if text.is_empty() { continue }
+            let c = std.json.Cursor.new(text)
+            let install_raw = source_cursor_str(c, "install_path")
+            if install_raw.is_empty() { install_raw = source_cursor_str(c, "installPath") }
+            if install_raw.is_empty() || has_nul(install_raw) || !std.path.is_abs(install_raw) { continue }
+            let install = std.path.normalize(install_raw)
+            if !source_dir_exists(install) { continue }
+            let title = source_cursor_str(c, "title")
+            let app_name = source_cursor_str(c, "app_name")
+            let runner_raw = source_cursor_str(c, "runner")
+            let exe_cfg = source_cursor_str(c, "executable")
+            let exe = if !exe_cfg.is_empty() {
+                source_configured_exe(install, exe_cfg)
+            } else {
+                source_best_exe_in(install, if title.is_empty() { base_name(install) } else { title.clone() })
+            }
+            if exe.is_empty() { continue }
+            let path = source_canonical(exe)
+            if path.is_empty() || source_protected(path) { continue }
+            let prefix_raw = source_cursor_str(c, "winePrefix")
+            let mut_prefix = if prefix_raw.is_empty() { source_cursor_str(c, "wine_prefix") } else { prefix_raw }
+            if mut_prefix.is_empty() { mut_prefix = source_cursor_str(c, "prefix") }
+            let expanded_prefix = source_prefix_value(mut_prefix, home)
+            let mut_prefix_path = expanded_prefix
+            if mut_prefix_path.is_empty() && !app_name.is_empty() && !home.is_empty() {
+                let guessed = std.path.join(std.path.join(home, "Games/Heroic/Prefixes"), app_name)
+                if source_dir_exists(guessed) { mut_prefix_path = std.path.normalize(guessed) }
+            }
+            let source = if ascii_equals(runner_raw, "gog") { "GOG" } else { "Heroic" }
+            let safe_title = source_safe_title(title, source_dir_title(install))
+            let cover = source_dir_cover(install)
+            source_add(mut out, mut seen, SourceEntry { source: source.clone(), title: safe_title, path, prefix: mut_prefix_path, cover })
+        }
+    }
+}
+
+priv fn source_scan_legendary(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let config = source_xdg_config()
+    if config.is_empty() { return }
+    let base = std.path.join(config, "legendary")
+    let file = std.path.join(base, "installed.json")
+    let text = source_read_text(file)
+    if text.is_empty() { return }
+    let c = std.json.Cursor.new(text)
+    let keep_going = true
+    while keep_going && out.len() < SOURCE_MAX_RESULTS {
+        let next = try { c.next_field()? } catch { std.json.Bad { .. } => { keep_going = false; Option<std.json.Field>.None } }
+        let .Some(f) = next else { break }
+        let key = source_json_key(f)
+        let install_raw = source_cursor_str(f.value, "install_path")
+        if install_raw.is_empty() { install_raw = source_cursor_str(f.value, "installPath") }
+        if install_raw.is_empty() || has_nul(install_raw) || !std.path.is_abs(install_raw) { continue }
+        let install = std.path.normalize(install_raw)
+        if !source_dir_exists(install) { continue }
+        let title = source_cursor_str(f.value, "title")
+        let exe_cfg = source_cursor_str(f.value, "executable")
+        let exe = if !exe_cfg.is_empty() {
+            source_configured_exe(install, exe_cfg)
+        } else {
+            source_best_exe_in(install, if title.is_empty() { base_name(install) } else { title.clone() })
+        }
+        if exe.is_empty() { continue }
+        let path = source_canonical(exe)
+        if path.is_empty() || source_protected(path) { continue }
+        let prefix = ""
+        if !key.is_empty() {
+            for root in [std.path.join(base, "Prefixes"), std.path.join(source_xdg_data(), "legendary/Prefixes")] {
+                let candidate = std.path.join(root, key)
+                if source_dir_exists(candidate) { prefix = std.path.normalize(candidate); break }
+            }
+        }
+        let safe_title = source_safe_title(title, source_dir_title(install))
+        let cover = source_dir_cover(install)
+        source_add(mut out, mut seen, SourceEntry { source: "Legendary", title: safe_title, path, prefix, cover })
+    }
+}
+
+priv fn source_unquote(raw: str) -> str {
+    let s = raw.trim()
+    if s.len() >= 2u64 {
+        let first = s.byte(0)
+        let last = s.byte(s.len() - 1u64)
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            return s[1..s.len() - 1u64].clone()
+        }
+    }
+    s.clone()
+}
+
+priv fn source_scan_lutris(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    let config = source_xdg_config()
+    let dirs: Vec<str> = []
+    if !config.is_empty() {
+        let a = std.path.join(config, "lutris/games")
+        if source_dir_exists(a) { dirs.push(a.clone()) }
+    }
+    if !home.is_empty() {
+        let b = std.path.join(home, ".local/share/lutris/games")
+        if source_dir_exists(b) && !dirs.contains(b) { dirs.push(b.clone()) }
+    }
+    for dir in dirs {
+        if out.len() >= SOURCE_MAX_RESULTS { break }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            if out.len() >= SOURCE_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) { continue }
+            if !ascii_ends_with(e.name, ".yml") && !ascii_ends_with(e.name, ".yaml") { continue }
+            let text = source_read_text(std.path.join(dir, e.name))
+            if text.is_empty() { continue }
+            let name = ""
+            let exe_raw = ""
+            let directory_raw = ""
+            let prefix_raw = ""
+            for line in text.lines() {
+                let t = line.trim()
+                if t.is_empty() || t.starts_with("#") || t.starts_with("-") { continue }
+                let colon = t.find(":") catch { NotFound => continue }
+                let key = t[0..colon].trim().clone()
+                let value = source_unquote(t[colon + 1u64..t.len()])
+                if ascii_equals(key, "name") && name.is_empty() { name = value }
+                else if ascii_equals(key, "game_name") && name.is_empty() { name = value }
+                else if ascii_equals(key, "exe") && exe_raw.is_empty() { exe_raw = value }
+                else if ascii_equals(key, "executable") && exe_raw.is_empty() { exe_raw = value }
+                else if ascii_equals(key, "directory") && directory_raw.is_empty() { directory_raw = value }
+                else if (ascii_equals(key, "prefix") || ascii_equals(key, "wineprefix")) && prefix_raw.is_empty() { prefix_raw = value }
+            }
+            let directory = source_expand_path(directory_raw, home)
+            let exe_value = source_expand_path(exe_raw, home)
+            let install = if !directory.is_empty() && std.path.is_abs(directory) { std.path.normalize(directory) } else { "" }
+            let exe = if !exe_value.is_empty() {
+                let target = if std.path.is_abs(exe_value) {
+                    std.path.normalize(exe_value)
+                } else if !install.is_empty() {
+                    std.path.normalize(std.path.join(install, exe_value))
+                } else { "" }
+                if target.is_empty() { "" } else { source_canonical(target) }
+            } else { "" }
+            let path = if !exe.is_empty() && source_is_plausible_exe(exe, base_name(exe)) { exe } else if !install.is_empty() && source_dir_exists(install) {
+                source_canonical(source_best_exe_in(install, if name.is_empty() { base_name(install) } else { name.clone() }))
+            } else { "" }
+            if path.is_empty() || source_protected(path) { continue }
+            let prefix = source_prefix_value(prefix_raw, home)
+            let fallback_title = if !install.is_empty() { source_dir_title(install) } else { source_default_title(path) }
+            let safe_title = source_safe_title(name, fallback_title)
+            let cover_dir = if !install.is_empty() { install.clone() } else { parent_dir(path) }
+            let cover = source_dir_cover(cover_dir)
+            source_add(mut out, mut seen, SourceEntry { source: "Lutris", title: safe_title, path, prefix, cover })
+        }
+    }
+}
+
+priv fn source_desktop_unescape(raw: str) -> str {
+    let s = raw.trim()
+    let out = ""
+    let i = 0u64
+    while i < s.len() {
+        if s.byte(i) == '\\' && i + 1u64 < s.len() {
+            let n = s.byte(i + 1u64)
+            if n == 's' { out.push(" ") } else if n == 'n' || n == 't' || n == 'r' { out.push(" ") } else if n == '\\' { out.push("\\") } else { out.push(s[i + 1u64..i + 2u64]) }
+            i += 2u64
+            continue
+        }
+        let end = i + 1u64
+        while end < s.len() && !s.is_char_boundary(end) { end += 1u64 }
+        out.push(s[i..end])
+        i = end
+    }
+    out
+}
+
+priv fn source_exec_program(exec: str) -> str {
+    let s = exec.trim()
+    if s.is_empty() { return "" }
+    let i = 0u64
+    let out = ""
+    let quote = 0u8
+    let b0 = s.byte(0)
+    if b0 == '"' || b0 == '\'' {
+        quote = b0
+        i = 1u64
+    }
+    while i < s.len() {
+        let b = s.byte(i)
+        if quote != 0u8 {
+            if b == quote { break }
+            if b == '\\' && i + 1u64 < s.len() {
+                i += 1u64
+                let end = i + 1u64
+                while end < s.len() && !s.is_char_boundary(end) { end += 1u64 }
+                out.push(s[i..end])
+                i = end
+                continue
+            }
+        } else if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
+            break
+        }
+        let end = i + 1u64
+        while end < s.len() && !s.is_char_boundary(end) { end += 1u64 }
+        out.push(s[i..end])
+        i = end
+    }
+    if out.contains("%") || has_nul(out) || !std.path.is_abs(out) { return "" }
+    out
+}
+
+priv fn source_scan_desktop(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    let data = source_xdg_data()
+    let dirs: Vec<str> = []
+    if !data.is_empty() {
+        let a = std.path.join(data, "applications")
+        if source_dir_exists(a) { dirs.push(a.clone()) }
+    }
+    if !home.is_empty() {
+        let b = std.path.join(home, ".local/share/applications")
+        if source_dir_exists(b) && !dirs.contains(b) { dirs.push(b.clone()) }
+    }
+    for dir in dirs {
+        if out.len() >= SOURCE_MAX_RESULTS { break }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            if out.len() >= SOURCE_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) || !ascii_ends_with(e.name, ".desktop") { continue }
+            if e.name.starts_with("nazorashi-") { continue }
+            let text = source_read_text(std.path.join(dir, e.name))
+            if text.is_empty() { continue }
+            let name = ""
+            let exec = ""
+            let icon = ""
+            let categories = ""
+            let app_type = ""
+            let nodisplay = false
+            let in_entry = false
+            for line in text.lines() {
+                let t = line.trim()
+                if t.is_empty() || t.starts_with("#") { continue }
+                if t.starts_with("[") {
+                    in_entry = t == "[Desktop Entry]"
+                    continue
+                }
+                if !in_entry { continue }
+                let equals = t.find("=") catch { NotFound => continue }
+                let key = t[0..equals].trim().clone()
+                let value = t[equals + 1u64..t.len()].trim().clone()
+                if key == "Name" && name.is_empty() { name = source_desktop_unescape(value) }
+                else if key == "Exec" && exec.is_empty() { exec = value }
+                else if key == "Icon" && icon.is_empty() { icon = source_desktop_unescape(value) }
+                else if key == "Categories" && categories.is_empty() { categories = value }
+                else if key == "Type" && app_type.is_empty() { app_type = value }
+                else if key == "NoDisplay" { nodisplay = ascii_equals(value, "true") }
+            }
+            if !app_type.is_empty() && !ascii_equals(app_type, "Application") { continue }
+            if nodisplay { continue }
+            let program = source_exec_program(exec)
+            if program.is_empty() { continue }
+            let path = source_canonical(program)
+            if path.is_empty() || source_protected(path) { continue }
+            if !source_is_plausible_exe(path, base_name(path)) { continue }
+            let game_category = for part in categories.split(";") {
+                if ascii_equals(part, "Game") { break true }
+            } else { false }
+            if !game_category && !source_within(path, home) { continue }
+            let cover = if !icon.is_empty() && std.path.is_abs(icon) && source_file_exists(icon) { std.path.normalize(icon) } else { "" }
+            let safe_title = source_safe_title(name, source_default_title(path))
+            source_add(mut out, mut seen, SourceEntry { source: "Desktop", title: safe_title, path, prefix: "", cover })
+        }
+    }
+}
+
+pub fn sources_imports(folder: str) -> Vec<SourceEntry> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let out: Vec<SourceEntry> = []
+    let seen: Vec<str> = []
+    source_scan_steam(mut out, mut seen)
+    source_scan_gog(mut out, mut seen)
+    source_scan_heroic(mut out, mut seen)
+    source_scan_legendary(mut out, mut seen)
+    source_scan_lutris(mut out, mut seen)
+    source_scan_desktop(mut out, mut seen)
+    if !folder.is_empty() {
+        source_scan_folder(folder, mut out, mut seen)?
+    }
+    out.sort_by { a, b =>
+        let s = a.source.cmp(b.source)
+        if s is .Equal {
+            let t = a.title.cmp(b.title)
+            if t is .Equal { a.path.cmp(b.path) } else { t }
+        } else { s }
+    }
+    out
+}

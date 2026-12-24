@@ -1,0 +1,176 @@
+namespace engine
+
+@derive(std.Json)
+struct MovePlan {
+    from: str
+    to: str
+    token: str
+}
+
+@derive(std.Json)
+struct CleanupPlan {
+    path: str
+    token: str
+}
+
+priv fn relocated(path: str, mapping: MovePlan) -> str {
+    if !within(path, mapping.from) { return path.clone() }
+    let tail = path[mapping.from.len()..path.len()]
+    "${mapping.to}$tail"
+}
+
+priv fn identity_at(path: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let resolved = std.sys.Fs.resolve(path) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "The selected path is missing or inaccessible." }
+    }
+    if protected_path(path) || path != resolved { fail EngineError { text: "Choose a direct path outside system folders." } }
+    let target = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "Could not check the selected location." }
+    }
+    "${std.json.encode(path)}|${target.dev}:${target.inode}:${target.changed.ns}"
+}
+
+priv fn move_plan(storage: Storage, games: Vec<Game>, g: Game, dest: str) -> MovePlan needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
+    if dest.is_empty() { fail EngineError { text: "Choose a destination folder." } }
+    let parent = working_folder(dest)?
+    let single = ascii_ends_with(g.path, ".appimage") || (emulator_media(g.path) && !ascii_ends_with(g.path, ".cue"))
+    let root = if single { g.path.clone() } else { game_root(g) }
+    if !single && (reserved_directory(root, storage, g) || !matches_install(root, g)) {
+        fail EngineError { text: "Only a dedicated game folder, standalone ROM or AppImage can be moved here." }
+    }
+    let to = std.path.join(parent, base_name(root))
+    if within(to, root) || within(storage.root, to) || protected_path(to) { fail EngineError { text: "Choose a different destination." } }
+    for other in games {
+        if other.id == g.id { continue }
+        if within(other.path, root) || within(other.prefix, root) || within(other.cover, root) || within(other.cwd, root) {
+            fail EngineError { text: "The source is also used by ${other.title}." }
+        }
+    }
+    let file = identity_at(g.path)?
+    let from_info = identity_at(root)?
+    let dest_info = std.sys.Fs.stat(parent) catch { std.sys.IoError { .. } => fail EngineError { text: "Check the destination directory." } }
+    let taken = std.sys.Fs.exists(to) catch { std.sys.IoError { .. } => fail EngineError { text: "Could not check the destination." } }
+    if taken { fail EngineError { text: "The destination already contains an item with the same name." } }
+    let spec = "${std.json.encode(g)}|$file|$from_info|${dest_info.dev}:${dest_info.inode}|$to"
+    MovePlan { from: root, to, token: std.enc.hex_32(std.hash.blake3(spec)) }
+}
+
+priv fn relocate_files(source: str, dest: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command("/usr/bin/mv")
+    for arg in ["-nT", "--", source.clone(), dest.clone()] { std.sys.arg(mut cmd, arg) }
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return false }
+    if !(out.status is .Code(0)) { return false }
+    let remains = std.sys.Fs.exists(source) catch { std.sys.IoError { .. } => return false }
+    !remains && (std.sys.Fs.exists(dest) ?? false)
+}
+
+priv fn move_game(id: str, dest: str, token: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { EngineError } {
+    let storage = storage_paths()?
+    let gate = acquire(storage, "maintenance", .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    let games = load_games(storage)?
+    let g = games[require_game(games, id)?].clone()
+    let lock = game_lock(storage, g.path)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let mapping = move_plan(storage, games, g, dest)?
+    if mapping.token != token { fail EngineError { text: "The move has changed. Review the locations again." } }
+    let state = library_state_paths()?
+    let meta_lock = library_lock_meta(state)?
+    defer std.sys.Fs.close_quiet(move meta_lock)
+    let entries = library_load_meta(state)?
+    let moved = entries.clone()
+    for i in 0..entries.len() {
+        let meta = entries[i].clone()
+        let saves = relocated(meta.saves, mapping)
+        let remote = relocated(meta.remote, mapping)
+        if saves == meta.saves && remote == meta.remote { continue }
+        if meta.id != id { fail EngineError { text: "Another game keeps saves inside this folder." } }
+        moved[i].saves = saves
+        moved[i].remote = remote
+    }
+    if !relocate_files(mapping.from, mapping.to) {
+        fail EngineError { text: "The move failed. Check space and permissions at ${mapping.to}." }
+    }
+    publish_move(id, mapping, state, entries, moved) catch {
+        EngineError { text } => {
+            if !relocate_files(mapping.to, mapping.from) {
+                fail EngineError { text: "The library could not be updated. Reconnect the game at ${mapping.to}." }
+            }
+            fail EngineError { text }
+        }
+    }
+    if !owned_shortcut(id).is_empty() {
+        let _ = try library_shortcut(id)
+    }
+}
+
+priv fn publish_move(id: str, plan: MovePlan, state: LibraryState, original: Vec<LibraryMeta>, moved: Vec<LibraryMeta>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { EngineError } {
+    if moved != original { library_write_meta(state, moved)? }
+    update_library(id, .Relocate { plan: plan.clone() }) catch {
+        EngineError { text } => {
+            if moved != original { library_write_meta(state, original)? }
+            fail EngineError { text }
+        }
+    }
+}
+
+priv fn cleanup_plan(setup: str) -> CleanupPlan needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
+    let storage = storage_paths()?
+    let file = resolve_file(setup, "installer")?
+    let dir = parent_dir(file)
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let parent = parent_dir(dir)
+    let name = base_name(dir)
+    let reserved = ["downloads", "desktop", "pictures", "games", "documents", "home", "tmp", "public", "nazorashi", "data", "applications"]
+    if setup != file || parent == "/" || parent == home || name.starts_with(".") || within(storage.root, dir) || within(home, dir) || !is_setup_name(base_name(file)) {
+        fail EngineError { text: "Choose setup.exe in its own installer folder." }
+    }
+    for raw in reserved {
+        if ascii_equals(name, raw) { fail EngineError { text: "This looks like a shared folder." } }
+    }
+    for g in load_games(storage)? {
+        if within(g.path, dir) || within(g.prefix, dir) || within(g.cwd, dir) || within(g.cover, dir) {
+            fail EngineError { text: "This folder is used by ${g.title}." }
+        }
+    }
+    for meta in library_load_meta(library_state_paths()?)? {
+        if within(meta.saves, dir) || within(meta.remote, dir) {
+            fail EngineError { text: "This folder is used for game saves." }
+        }
+    }
+    let folder_identity = identity_at(dir)?
+    let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail EngineError { text: "Could not read the installer folder." } }
+    let spec = "$folder_identity|${identity_at(file)?}"
+    for entry in files {
+        let path = std.path.join(dir, entry.name)
+        if !(entry.kind is .File) || (path != file && !ascii_ends_with(entry.name, ".bin") && !ascii_ends_with(entry.name, ".md5") && !ascii_ends_with(entry.name, ".sfv")) {
+            fail EngineError { text: "This folder contains other items. Review it in your file manager." }
+        }
+        spec.push(identity_at(path)?)
+    }
+    CleanupPlan { path: dir, token: std.enc.hex_32(std.hash.blake3(spec)) }
+}
+
+priv fn location_cli(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Stdio } fails { EngineError } {
+    if args[0] == "move-plan" && args.len() == 3 {
+        let storage = storage_paths()?
+        let games = load_games(storage)?
+        let idx = require_game(games, args[1])?
+        write_json(move_plan(storage, games, games[idx], args[2])?)?
+    } else if args[0] == "move-game" && args.len() == 4 {
+        move_game(args[1], args[2], args[3])?
+    } else if args[0] == "cleanup-plan" && args.len() == 2 {
+        write_json(cleanup_plan(args[1])?)?
+    } else if args[0] == "cleanup" && args.len() == 3 {
+        let gate = acquire(storage_paths()?, "maintenance", .ExclusiveNonBlocking)?
+        defer std.sys.Fs.close_quiet(move gate)
+        let plan = cleanup_plan(args[1])?
+        if args[2] != plan.token { fail EngineError { text: "The installer folder changed. Review it again." } }
+        let cmd = std.sys.command("/usr/bin/gio")
+        for arg in ["trash", "--", plan.path.clone()] { std.sys.arg(mut cmd, arg) }
+        let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail EngineError { text: "Trash is unavailable." } }
+        if !(out.status is .Code(0)) { fail EngineError { text: "The installer folder could not be moved to Trash." } }
+    } else { return false }
+    true
+}

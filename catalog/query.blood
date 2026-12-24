@@ -1,0 +1,41 @@
+namespace catalog
+
+priv fn query_size(raw: str) -> u64 {
+    let i: u64 = 0
+    let dot = false
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '.' && !dot && i > 0 { dot = true }
+        else if !std.text.is_ascii_digit(b) { break }
+        i += 1
+    }
+    if i == 0 || i > 7 || raw.byte(i - 1) == '.' { return 0 }
+    for suffix in ["KB", "KiB", "MB", "MiB", "GB", "GiB", "TB", "TiB"] {
+        if std.text.eq_ignore_ascii_case(raw[i..raw.len()], suffix) { return bytes_at(raw, 0) }
+    }
+    0
+}
+
+fn query_text(raw: str, mut filter: Filter) -> Option<str> {
+    let term = ""
+    for word in raw.split(" ") {
+        if word.is_empty() { continue }
+        if starts_ci(word, 0, "genre:") {
+            if word.len() <= 6 || word.len() > 134 { return .None }
+            filter.genre = word[6..word.len()].clone().replace("_", " ")
+        } else if starts_ci(word, 0, "min:") || starts_ci(word, 0, "max:") {
+            let value = query_size(word[4..word.len()])
+            if value == 0 { return .None }
+            if starts_ci(word, 0, "min:") { filter.min = value } else { filter.max = value }
+        } else if std.text.eq_ignore_ascii_case(word, "size:original") {
+            filter.original = true
+        } else if std.text.eq_ignore_ascii_case(word, "size:packed") {
+            filter.original = false
+        } else {
+            if !term.is_empty() { term.push(" ") }
+            term.push(word)
+        }
+    }
+    if filter.max > 0 && filter.max < filter.min { return .None }
+    .Some(term)
+}

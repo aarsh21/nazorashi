@@ -183,10 +183,10 @@ priv fn find_wrapper(name: str, dir: str, variables: Vec<LaunchVariable>) -> str
     path
 }
 
-fn game_command(path: str, prefix: str, dir: str, launch: str) -> std.sys.Command
+fn prepared_command(move source: std.sys.Command, dir: str, launch: str) -> std.sys.Command
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let cmd = move source
     let plan = parse_launch(launch)?
-    let cmd = if is_windows_path(path) { wine_command(prefix, path, dir)? } else { native_command(path, dir) }
     if plan.variables.len() > 0u64 {
         cmd.env = Option.Some(launch_environment(cmd.env, plan.variables))
     }

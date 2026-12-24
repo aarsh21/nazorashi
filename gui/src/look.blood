@@ -32,6 +32,7 @@ pub fn look_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     let (fail, _, why, _) = look_words(c"That lookup didn't work", c"", c"Try again", c"app.look-again")
     u.look.fail_text = why
     Gtk.stack_add(u.look.pages, fail, c"fail")
+    Gtk.stack_add(u.look.pages, dc_page(), c"details")
     Gtk.append(page, u.look.pages)
     Gtk.search_capture(u.look.entry, u.look.pages)
     page
@@ -60,6 +61,7 @@ priv fn look_tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     pad(bar, 8, 28, 8, 28)
     u.look.bar = bar
     Gtk.append(bar, sources(mut u, false))
+    Gtk.append(bar, dc_genre_picker())
     u.look.entry = search_field(240)
     Gtk.append(bar, u.look.entry)
     Gtk.append(bar, button(c"Search", c"line", c"app.look-go"))
@@ -173,6 +175,7 @@ priv fn look_side(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.css(sc, c"look-side")
     Gtk.scroll_policy(sc, 2, 1)
     Gtk.size_req(sc, 272, -1)
+    dc_side(sc)
     let col = vbox(0, c"look-col")
     pad(col, 22, 24, 24, 24)
     let (frame, art, pic) = cover(DRAW_LOOK, 162, 216)
@@ -201,11 +204,12 @@ priv fn look_side(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.tooltip(use, c"For a copy you already have (Enter)")
     Gtk.m_top(use, 16)
     Gtk.append(col, use)
+    Gtk.append(col, dc_side_button())
     u.look.carry = button(c"Match an installer", c"line", c"app.look-carry")
     Gtk.tooltip(u.look.carry, c"Use this title and cover for an installer on this computer")
     Gtk.m_top(u.look.carry, 8)
     Gtk.append(col, u.look.carry)
-    let store = button(c"Open Steam page", c"line", c"app.look-store")
+    let store = button(c"Open Steam page", c"plain", c"app.look-store")
     u.look.store = store
     Gtk.tooltip(store, c"View the listing in your browser")
     Gtk.m_top(store, 8)
@@ -240,7 +244,7 @@ priv fn owned_id(title: str) -> str needs { Gtk } {
     }
 }
 
-priv fn owned(title: str) -> bool needs { Gtk } { !owned_id(title).is_empty() }
+pub fn owned(title: str) -> bool needs { Gtk } { !owned_id(title).is_empty() }
 
 pub fn sync_look() needs { Gtk, Cb } {
     let l = ui().look
@@ -261,18 +265,21 @@ pub fn sync_look() needs { Gtk, Cb } {
     enable(l.next, !asking && !last && page < 10000)
     fold_look(narrow)
     enable(l.pages, !asking || n == 0)
-    put(l.count, if asking { "Looking…" } else if !steam && (n > 0 || page > 1) { "Page $page" } else if n == 0 { "" } else if q.is_empty() { "Popular on Steam" } else { count(n, "game", "games") })
-    if n > 0 { Gtk.stack_show(l.pages, c"results") }
+    put(l.count, if asking { "Looking…" } else if !steam && (n > 0 || page > 1) { "Page $page" } else if n == 0 { "" } else if q.is_empty() { if dc_genre() == 0 { "Popular on Steam" } else { "Popular in ${dc_genre_name(dc_genre())}" } } else { count(n, "game", "games") })
+    if dc_showing() { Gtk.stack_show(l.pages, c"details") }
+    else if n > 0 { Gtk.stack_show(l.pages, c"results") }
     else if asking { Gtk.stack_show(l.pages, c"wait") }
     else if !fail.is_empty() {
         put(l.fail_text, fail)
         Gtk.stack_show(l.pages, c"fail")
     } else if asked.is_some() {
-        put(l.none_title, if q.is_empty() { "No games to show" } else { "No matches for “$q”" })
+        let kind = if steam && dc_genre() != 0 { "${dc_genre_name(dc_genre())} " } else { "" }
+        put(l.none_title, if q.is_empty() { "No ${kind}games to show" } else { "No ${kind}matches for “$q”" })
         Gtk.stack_show(l.pages, c"none")
     } else { Gtk.stack_show(l.pages, c"start") }
     sync_target()
     sync_found_one()
+    dc_sync()
 }
 
 pub fn sync_target() needs { Gtk } {
@@ -292,7 +299,7 @@ pub fn sync_found_one() needs { Gtk, Cb } {
     put(l.title, f.title)
     hint(l.title, f.title)
     let repack = is_repack(f.id)
-    let (target, busy, downloading) = std.hot.with_box_mut<S, (bool, bool, bool)>(st()) { mut s => (!s.look_for.is_empty() || !s.look_setup.is_empty(), s.opening, s.transfer.is_some()) }
+    let (target, busy, downloading) = std.hot.with_box_mut<S, (bool, bool, bool)>(st()) { mut s => (!s.look_for.is_empty() || !s.look_setup.is_empty(), s.opening, lists(s.dl, f.id)) }
     let offer = repack && !target && !downloading
     show(l.torrent, offer)
     enable(l.store, !busy)
@@ -300,8 +307,7 @@ pub fn sync_found_one() needs { Gtk, Cb } {
     Gtk.button_label(l.use_game, if f.art.is_empty() { c"Use title" } else { c"Use title and cover" })
     swap_class(l.use_game, c"go", !offer)
     swap_class(l.use_game, c"line", offer)
-    swap_class(l.store, c"plain", repack)
-    swap_class(l.store, c"line", !repack)
+    dc_offer(!repack)
     Gtk.m_top(l.use_game, if offer { 8 } else { 16 })
     put(l.by, if repack { "Posted ${posted_date(f.by)}" } else { f.by.clone() })
     show(l.by, !f.by.is_empty())
@@ -315,7 +321,7 @@ pub fn sync_found_one() needs { Gtk, Cb } {
     Gtk.draw_again(l.art)
 }
 
-priv fn released(f: Found) -> str needs { Gtk } {
+pub fn released(f: Found) -> str needs { Gtk } {
     if f.coming { return "Not released yet" }
     let day = day_of(f.released, c"%-d %B %Y")
     if day.is_empty() { "" } else { "Released $day" }
@@ -359,10 +365,11 @@ pub fn sync_found_cards() needs { Gtk, Cb } {
     std.hot.with_box_mut<S, ()>(st()) { mut s => for f in s.found_games { ids.push(f.id.clone()) } }
     for id in ids { redress(id) }
     sync_target()
+    dc_sync()
 }
 
 
-priv fn curl(more: Vec<str>, url: str, secs: str, move job: Job) -> bool needs { Gtk, Cb } {
+pub fn curl(more: Vec<str>, url: str, secs: str, move job: Job) -> bool needs { Gtk, Cb } {
     let args: Vec<str> = ["curl", "-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--show-error", "--connect-timeout", "8", "--max-time", secs.clone(), "--max-filesize", "4194304"]
     for m in more { args.push(m.clone()) }
     args.push("--")
@@ -374,6 +381,7 @@ pub fn fold_look(narrow: bool) needs { Gtk } {
     let l = ui().look
     let can_browse = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.found_games.is_empty() && !(s.asked.clone() ?? "").is_empty() }
     show(l.popular, !narrow && can_browse)
+    dc_fold(narrow)
     Gtk.size_req(l.entry, if narrow { 146 } else { 240 }, -1)
 }
 
@@ -394,6 +402,7 @@ pub fn select_source(steam: bool) needs { Gtk, Cb } {
     }
     let l = ui().look
     if changed {
+        dc_leave()
         let nothing: [u64; 1] = [0]
         Gtk.strings_splice(l.ids, 0, Gtk.g_n_items(l.ids), nothing)
         type_in(l.first, q)
@@ -406,6 +415,7 @@ pub fn browse_page(step: i32) needs { Gtk, Cb } {
     let (asked, page, blocked) = std.hot.with_box_mut<S, (Option<str>, u64, bool)>(st()) { mut s =>
         (s.asked.clone(), s.page, s.asking || (step != 0 && s.steam) || (step > 0 && (s.last_page || s.found_games.is_empty() || s.page >= 10000)))
     }
+    if step == 0 && dc_again() { return }
     if blocked || (step < 0 && page <= 1) { return }
     if asked is .Some(q) {
         type_in(ui().look.entry, q)
@@ -421,6 +431,9 @@ priv fn request_page(query: str, page: u64) needs { Gtk, Cb } {
         (s.asked.is_none(), s.steam, s.dir.clone(), s.asking && (s.asked.clone() ?? "") == q && page == s.page)
     }
     if duplicate { return }
+    dc_leave()
+    let aimed = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.look_for.is_empty() || !s.look_setup.is_empty() }
+    if aimed { dc_genre_reset() }
     if fresh { type_in(ui().look.entry, q) }
     let turn = std.hot.with_box_mut<S, u64>(st()) { mut s =>
         s.turn += 1
@@ -434,7 +447,7 @@ priv fn request_page(query: str, page: u64) needs { Gtk, Cb } {
     }
     sync_look()
     if fresh { let _ = Gtk.focus(ui().look.entry) }
-    let started = if steam { curl(["--compressed"], lookup_url(q), "20", Job.Lookup { turn }) }
+    let started = if steam { curl(["--compressed"], lookup_url(q, dc_genre_tag(dc_genre())), "20", Job.Lookup { turn }) }
         else { talk(["$dir/nazorashi-catalog", "search", q.clone(), "$page"], Job.Lookup { turn }) }
     if !started {
         looked_up(turn, false, "", "missing")

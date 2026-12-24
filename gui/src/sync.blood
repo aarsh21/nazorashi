@@ -49,8 +49,9 @@ pub fn dress(card: u64, g: Game) needs { Gtk, Cb } {
     put(Gtk.g_get(card, c"title"), g.title)
     put(Gtk.g_get(card, c"meta"), if g.play_seconds == 0 { "Not played yet" } else { played(g.play_seconds) })
     show(Gtk.g_get(card, c"heart"), g.favorite)
-    let leaving = is_uninstalling(g.id)
-    put(Gtk.g_get(card, c"run"), if leaving { "Uninstalling" } else { "Running" })
+    let work = lib_work(g.id)
+    let leaving = is_uninstalling(g.id) || !work.is_empty()
+    put(Gtk.g_get(card, c"run"), if !work.is_empty() { work } else if leaving { "Uninstalling" } else { "Running" })
     show(Gtk.g_get(card, c"run"), leaving || is_running(g.id))
     wear(Gtk.g_get(card, c"pic"), g.cover)
     Gtk.draw_again(Gtk.g_get(card, c"art"))
@@ -70,20 +71,22 @@ priv fn offer_changes(want: bool) needs { Gtk } {
         let a = Gtk.g_action_find(Gtk.g_app(), name)
         if a != 0 { Gtk.g_action_enable(a, if want { 1 } else { 0 }) }
     }
+    lib_offer(want)
 }
 
 pub fn sync_stage() needs { Gtk, Cb } {
     let u = ui()
     let .Some(g) = selected() else { return }
     let live = is_running(g.id)
-    let leaving = is_uninstalling(g.id)
+    let work = lib_work(g.id)
+    let leaving = is_uninstalling(g.id) || !work.is_empty()
     offer_changes(!leaving)
     put(u.stage_title, if g.title.trim().is_empty() { "Untitled game" } else { g.title.clone() })
     let when = ago(g.last_played)
-    put(u.stage_meta, if leaving { "Uninstalling now" } else if live { "Running now" } else if when.is_empty() { "Not played yet" } else if g.play_seconds == 0 { "Last played $when" } else { "${played(g.play_seconds)}, last $when" })
-    put(u.stage_kind, if is_windows(g.path) { "Windows" } else { "Linux" })
+    put(u.stage_meta, if !work.is_empty() { "$work now" } else if leaving { "Uninstalling now" } else if live { "Running now" } else if when.is_empty() { "Not played yet" } else if g.play_seconds == 0 { "Last played $when" } else { "${played(g.play_seconds)}, last $when" })
+    put(u.stage_kind, if is_rom(g.path) { "Console game" } else if is_windows(g.path) { "Windows" } else { "Linux" })
     hint(u.stage_kind, g.path)
-    put(u.play_label, if leaving { "Uninstalling" } else if live { "Running" } else { "Play" })
+    put(u.play_label, if !work.is_empty() { work } else if leaving { "Uninstalling" } else if live { "Running" } else { "Play" })
     Gtk.icon_set(u.play_icon, if live || leaving { c"content-loading-symbolic" } else { c"media-playback-start-symbolic" })
     let (has_wine, known) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (!s.wine.is_empty(), s.wine_known) }
     let blocked = is_windows(g.path) && known && !has_wine
@@ -102,9 +105,10 @@ pub fn sync_stage() needs { Gtk, Cb } {
 
 pub fn sync_shelf() needs { Gtk, Cb } {
     let u = ui()
+    lib_sync_filter()
     let (old, now) = std.hot.with_box_mut<S, (Vec<str>, Vec<str>)>(st()) { mut s =>
         let ids: Vec<str> = []
-        for i in shelf(s.games, s.query, s.favorites, s.sort) { ids.push(s.games[i].id.clone()) }
+        for i in shelf(s.games, s.query, s.favorites, s.sort) { if lib_shows(s, s.games[i].id) { ids.push(s.games[i].id.clone()) } }
         let was = s.order.clone()
         s.order = ids.clone()
         let kept = s.selected.clone()
@@ -134,6 +138,7 @@ pub fn sync_shelf() needs { Gtk, Cb } {
         (s.games.len(), s.query.trim().clone(), s.favorites)
     }
     let n = now.len()
+    let collection = std.hot.with_box_mut<S, str>(st()) { mut s => s.lib.collection.clone() }
     put(u.shown, if n == total { count(n, "game", "games") } else { "${grouped(n)} of ${count(total, "game", "games")}" })
     if n > 0 { Gtk.stack_show(u.shelf, c"grid") } else {
         if query.is_empty() {
@@ -141,7 +146,7 @@ pub fn sync_shelf() needs { Gtk, Cb } {
             put(u.none_text, "Press the star beside a game to keep it here.")
         } else {
             put(u.none_title, "Nothing matches “$query”")
-            put(u.none_text, if favorites { "Only favorites are being searched." } else { "Check the spelling, or try fewer words." })
+            put(u.none_text, if !collection.is_empty() { "Only ${one_line(collection)} is being searched." } else if favorites { "Only favorites are being searched." } else { "Check the spelling, or try fewer words." })
         }
         Gtk.stack_show(u.shelf, c"none")
     }

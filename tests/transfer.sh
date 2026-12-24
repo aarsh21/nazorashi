@@ -118,11 +118,56 @@ helper_contract() {
     test "$code" -eq 3 || fail "Magnet pause exited $code"
 }
 
+
+files_and_selection() {
+    listing="$root/files.json"
+    torrent="$root/Summit.torrent"
+    HOME="$root" "$fixture" files "$listing" "$torrent" || fail "Fixture metadata failed"
+    test -s "$torrent" || fail "Fixture torrent missing"
+    "$helper" files "$torrent" >"$root/local-files.json" || fail "Local files failed"
+    jq -e 'type == "array" and length == 2 and all(.[]; keys == ["bytes","index","path"] and (.index | type == "number") and (.bytes | type == "number") and (.path | type == "string"))' "$root/local-files.json" >/dev/null || fail "Unexpected local files JSON"
+    jq -S . "$listing" >"$root/files-a.json"
+    jq -S . "$root/local-files.json" >"$root/files-b.json"
+    cmp -s "$root/files-a.json" "$root/files-b.json" || fail "Magnet and local files differ"
+    expect 1 "$helper" files "$root/missing.torrent"
+    expect 1 "$helper" files "magnet:?xt=urn:btih:bad"
+    fg=$(jq -r '.[] | select(.path | endswith("fg-01.bin")) | .index' "$listing")
+    setup=$(jq -r '.[] | select(.path | endswith("setup.exe")) | .index' "$listing")
+    progress="$root/select.json"
+    dest="$root/Selected copy"
+    HOME="$root" "$fixture" ignored "$dest" "$progress" "{\"download\":0,\"upload\":0,\"skip\":[$fg]}"
+    jq -e '.phase == "Complete" and .done == 8 and .total == 8 and .ppm == 1000000' "$progress" >/dev/null || fail "Unexpected selective progress"
+    cmp -s "$root/Summit/setup.exe" "$dest/Summit/setup.exe" || fail "Selected file differs"
+    test ! -e "$dest/Summit/fg-01.bin" || fail "Skipped file was downloaded"
+    expect 2 "$helper" "$magnet" "$root/out" "" bad
+    expect 2 "$helper" "$magnet" "$root/out" "$progress" "{"
+    expect 2 "$helper" "$magnet" "$root/out" "$progress" '{"skip":[1000001]}'
+}
+
+limited() {
+    progress="$root/limits.json"
+    dest="$root/Limited copy"
+    began=$(date +%s%N)
+    HOME="$root" "$fixture" ignored "$dest" "$progress" '{"download":1048576,"upload":524288,"skip":[]}'
+    elapsed=$((($(date +%s%N) - began) / 1000000))
+    jq -e '.phase == "Complete" and .done == .total and .ppm == 1000000 and .total == 3145736' "$progress" >/dev/null || fail "Unexpected limited completion"
+    test "$elapsed" -ge 1500 || fail "Download limit did not hold ($elapsed ms)"
+    diff -r "$root/Summit" "$dest/Summit" || fail "Limited copy differs"
+    echo "Limited download finished in $elapsed ms."
+}
+
+timed_out_metadata() {
+    expect 1 timeout 20 "$helper" files "$magnet"
+}
+
+files_and_selection
 pause_and_resume & first=$!
 orphan "$helper" helper-orphan & second=$!
 orphan "$fixture" fixture-orphan & third=$!
 helper_contract & fourth=$!
+limited & fifth=$!
+timed_out_metadata & sixth=$!
 result=0
-for job in "$first" "$second" "$third" "$fourth"; do wait "$job" || result=1; done
+for job in "$first" "$second" "$third" "$fourth" "$fifth" "$sixth"; do wait "$job" || result=1; done
 test "$result" -eq 0
-echo 'Transfer pause, resume, completion, contents, exit codes and orphan cleanup passed offline.'
+echo 'Transfer pause, resume, selection, metadata, limits, exit codes and orphan cleanup passed offline.'

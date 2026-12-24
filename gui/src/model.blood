@@ -109,6 +109,10 @@ priv fn is_plumbing(name: str) -> bool {
 
 pub fn guess_title(path: str) -> str {
     let base = base_name(path)
+    if is_rom(path) {
+        let named = clean_title(stem(base))
+        return if named.is_empty() { tidy(stem(base)) } else { named }
+    }
     let raw: str = stem(base).clone()
     let dir = folder(path)
     for _ in 0..4 {

@@ -8,11 +8,15 @@ priv fn settings() -> btorrent.Settings {
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
-    if args.len() != 3 { return 2 }
+    let listing = args.len() >= 1 && args[0] == "files"
+    if listing {
+        if args.len() != 2 && args.len() != 3 { return 2 }
+    } else if args.len() != 3 && args.len() != 4 { return 2 }
     provide { std.tasks.PoolTasks, btorrent.device.System } {
         try {
             let root = std.sys.Env.var("HOME") ?? ""
             let made = btorrent.create_torrent("$root/Summit", btorrent.CreateOptions {}, btorrent.CreateProgress.new())?.write()?
+            if listing && args.len() == 3 { std.sys.Fs.write(args[2], made)? }
             let (seed, lanes) = btorrent.start(btorrent.Config { settings: settings(), lanes: 1 })?
             defer lanes.close()
             scope {
@@ -21,15 +25,54 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 defer seed.stop()
                 let torrent = seed.add(btorrent.AddTorrent.from_torrent(made, root)?)?.torrent
                 while !(seed.status(torrent)?.state is .Seeding) { let _ = seed.wait_alerts(100_000_000)? }
+                if listing {
+                    let source = btorrent.AddTorrent.from_torrent(made, ".")?
+                    let linked = btorrent.AddTorrent.from_magnet(source.to_magnet(), ".")?
+                    linked.peers = [std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, seed.listen_port())]
+                    let magnet = linked.to_magnet()
+                    let status = std.sync.Atomic.new(PENDING)
+                    scope {
+                        let task = fork {
+                            let code: u8 = try {
+                                let rows = transfer.inspect_files(magnet.clone(), 10_000_000_000, settings())?
+                                std.sys.Fs.write(args[1], std.bytes.of_str(std.json.encode(rows)))?
+                                0
+                            } catch {
+                                btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 },
+                                btorrent.Fault { message, .. } => { std.sys.Stdio.eprintln(message); 1 },
+                                std.sys.IoError { .. } => 1,
+                            }
+                            status.store(code.to_u32(), .Release)
+                        }
+                        defer task.join_ok()
+                        while status.load(.Acquire) == PENDING {
+                            let _ = seed.wait_alerts(100_000_000) catch {
+                                btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); std.sys.Process.exit(1); return 1 }
+                            }
+                        }
+                    }
+                    return status.load(.Acquire).to_u8()
+                }
+                let options = if args.len() == 4 {
+                    transfer.parse_options(args[3]) catch {
+                        std.json.Bad { .. } => { std.sys.Stdio.eprintln("Expected valid transfer options."); return 2 }
+                    }
+                } else { transfer.Options {} }
                 let source = btorrent.AddTorrent.from_torrent(made, args[1])?
                 let params = btorrent.AddTorrent.from_magnet(source.to_magnet(), args[1])?
                 params.peers = [std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, seed.listen_port())]
-                params.download_limit = 524288
+                if args.len() == 3 { params.download_limit = 524288 }
                 let status = std.sync.Atomic.new(PENDING)
                 scope {
                     let task = fork {
-                        let code = transfer.run(params.clone(), args[2], settings()) catch {
-                            btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 }
+                        let code = if args.len() == 4 {
+                            transfer.run_with(params.clone(), args[2], settings(), options) catch {
+                                btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 }
+                            }
+                        } else {
+                            transfer.run(params.clone(), args[2], settings()) catch {
+                                btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 }
+                            }
                         }
                         status.store(code.to_u32(), .Release)
                     }
@@ -45,6 +88,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         } catch {
             btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
             btorrent.Fault { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not write the test fixture."); return 1 },
         }
     }
 }

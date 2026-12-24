@@ -1,0 +1,276 @@
+namespace naz
+
+pub const A_LIB_IMPORT: u64 = 200
+pub const A_LIB_COLLECTIONS: u64 = 201
+pub const A_LIB_SAVES: u64 = 202
+pub const A_LIB_MOVE: u64 = 203
+pub const A_LIB_SHORTCUT: u64 = 204
+pub const A_LIB_CACHE: u64 = 205
+pub const A_LIB_SHOW: u64 = 206
+pub const A_LIB_CLOSE: u64 = 210
+pub const A_LIB_FOLDER: u64 = 211
+pub const A_LIB_ALL: u64 = 212
+pub const A_LIB_GO: u64 = 213
+pub const A_LIB_SAVES_AT: u64 = 214
+pub const A_LIB_REMOTE_AT: u64 = 215
+pub const A_LIB_RESTORE: u64 = 216
+pub const E_LIB_CLOSED: u64 = 200
+pub const E_LIB_TICK: u64 = 201
+pub const E_LIB_SAVES: u64 = 202
+pub const E_LIB_REMOTE: u64 = 203
+pub const T_LIB_SETTLED: u64 = 290
+pub const P_LIB_FOLDER: u64 = 200
+pub const P_LIB_MOVE: u64 = 201
+pub const P_LIB_SAVES: u64 = 202
+pub const P_LIB_REMOTE: u64 = 203
+
+const LIB_PX: i32 = 560
+
+pub fn lib_dlg() -> LibDlg needs { Gtk } { std.hot.with_box_mut<S, LibDlg>(st()) { mut s => s.lib.dlg } }
+pub fn lib_open() -> bool needs { Gtk } { lib_dlg().win != 0 }
+
+pub fn lib_actions(app: u64) needs { Gtk, Cb } {
+    action(app, c"lib-import", A_LIB_IMPORT, c"app.lib-import", c"<Control>i")
+    action(app, c"lib-collections", A_LIB_COLLECTIONS, c"app.lib-collections", c"<Control>l")
+    action(app, c"lib-saves", A_LIB_SAVES, c"app.lib-saves", c"<Control>b")
+    action(app, c"lib-move", A_LIB_MOVE, c"app.lib-move", c"")
+    action(app, c"lib-shortcut", A_LIB_SHORTCUT, c"app.lib-shortcut", c"")
+    action(app, c"lib-cache", A_LIB_CACHE, c"app.lib-cache", c"")
+    action(app, c"lib-close", A_LIB_CLOSE, c"app.lib-close", c"")
+    action(app, c"lib-folder", A_LIB_FOLDER, c"app.lib-folder", c"")
+    action(app, c"lib-all", A_LIB_ALL, c"app.lib-all", c"")
+    action(app, c"lib-go", A_LIB_GO, c"app.lib-go", c"")
+    action(app, c"lib-saves-at", A_LIB_SAVES_AT, c"app.lib-saves-at", c"")
+    action(app, c"lib-remote-at", A_LIB_REMOTE_AT, c"app.lib-remote-at", c"")
+    action(app, c"lib-restore", A_LIB_RESTORE, c"app.lib-restore", c"")
+    let a = Gtk.lib_action(c"lib-show", c"s", Gtk.lib_variant(c""))
+    on(a, c"activate", Cb.action(), A_LIB_SHOW)
+    Gtk.g_action_add(app, a)
+    Gtk.g_unref(a)
+}
+
+pub fn lib_menu() -> u64 needs { Gtk } {
+    let m = Gtk.g_menu()
+    Gtk.g_menu_append(m, c"Collections…", c"app.lib-collections")
+    Gtk.g_menu_append(m, c"Back up saves…", c"app.lib-saves")
+    Gtk.g_menu_append(m, c"Move game…", c"app.lib-move")
+    Gtk.g_menu_append(m, c"Add to app menu", c"app.lib-shortcut")
+    m
+}
+
+pub fn lib_offer(want: bool) needs { Gtk } {
+    for name in [c"lib-collections", c"lib-saves", c"lib-move", c"lib-shortcut"] {
+        let a = Gtk.g_action_find(Gtk.g_app(), name)
+        if a != 0 { Gtk.g_action_enable(a, if want { 1 } else { 0 }) }
+    }
+}
+
+pub fn lib_filter() -> LibUi needs { Gtk } {
+    let b = Gtk.menu_button()
+    let row = hbox(6, c"collection")
+    let name = text(c"Collections", c"collection-name")
+    Gtk.label_ellipsize(name, 3)
+    Gtk.label_width(name, 5)
+    Gtk.label_max(name, 16)
+    Gtk.append(row, name)
+    Gtk.append(row, glyph_icon(c"pan-down-symbolic", 12))
+    Gtk.menu_child(b, row)
+    Gtk.tooltip(b, c"Show a collection")
+    Gtk.visible(b, 0)
+    LibUi { filter: b, filter_label: name }
+}
+
+pub fn lib_more() -> u64 needs { Gtk } {
+    let b = Gtk.menu_button()
+    Gtk.menu_child(b, glyph_icon(c"view-more-symbolic", 16))
+    Gtk.css(b, c"tool")
+    Gtk.valign(b, CENTER)
+    Gtk.tooltip(b, c"Library actions")
+    let m = Gtk.g_menu()
+    Gtk.g_menu_append(m, c"Import games…", c"app.lib-import")
+    Gtk.g_menu_append(m, c"Clear downloaded artwork…", c"app.lib-cache")
+    Gtk.menu_model(b, m)
+    Gtk.g_unref(m)
+    b
+}
+
+priv fn lib_frame(name: std.ffi.CStr, go: std.ffi.CStr, inside: u64, scrolls: bool) -> LibDlg needs { Gtk, Cb } {
+    let d = LibDlg {}
+    d.win = Gtk.dlg()
+    Gtk.dlg_title(d.win, name)
+    Gtk.dlg_width(d.win, LIB_PX)
+    let page = vbox(0, c"library-dialog")
+    pad(page, 26, 28, 8, 28)
+    Gtk.append(page, text(name, c"head"))
+    Gtk.m_top(inside, 16)
+    Gtk.append(page, inside)
+    d.foot = hbox(8, c"dialog-foot")
+    pad(d.foot, 12, 28, 24, 28)
+    d.note = prose(c"", c"small")
+    Gtk.css(d.note, c"bad")
+    Gtk.valign(d.note, CENTER)
+    Gtk.append(d.foot, grow(d.note))
+    d.cancel = button(c"Cancel", c"plain", c"app.lib-close")
+    Gtk.valign(d.cancel, CENTER)
+    Gtk.append(d.foot, d.cancel)
+    d.go = button(go, c"go", c"app.lib-go")
+    Gtk.valign(d.go, CENTER)
+    Gtk.append(d.foot, d.go)
+    d.body = vbox(0, c"dialog-body")
+    if scrolls {
+        let sc = Gtk.scroll()
+        Gtk.scroll_policy(sc, 2, 1)
+        Gtk.scroll_natural(sc, 1)
+        Gtk.scroll_max(sc, 900)
+        Gtk.scroll_child(sc, page)
+        Gtk.vexpand(sc, 1)
+        Gtk.append(d.body, sc)
+    } else {
+        Gtk.vexpand(page, 1)
+        Gtk.append(d.body, page)
+    }
+    Gtk.append(d.body, d.foot)
+    Gtk.dlg_child(d.win, d.body)
+    Gtk.dlg_default(d.win, d.go)
+    on(d.win, c"closed", Cb.event(), E_LIB_CLOSED)
+    d
+}
+
+pub fn lib_fit() needs { Gtk } {
+    let d = lib_dlg()
+    if d.win == 0 || d.pages != 0 { return }
+    let least: i32 = 0
+    let best: i32 = 0
+    Gtk.measure(d.body, 1, LIB_PX, mut least, mut best, 0, 0)
+    Gtk.dlg_height(d.win, best)
+}
+
+pub fn lib_present(d: LibDlg) needs { Gtk } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.lib.dlg = d }
+    lib_fit()
+    Gtk.dlg_present(d.win, ui().win)
+}
+
+priv fn lib_game_line(title: str) -> u64 needs { Gtk } {
+    let l = line(c"copy", 3)
+    put(l, title)
+    hint(l, title)
+    l
+}
+
+pub fn collections_dialog(title: str, names: Vec<str>, chosen: Vec<str>) -> (LibDlg, Vec<u64>) needs { Gtk, Cb } {
+    let col = vbox(16, c"fields")
+    Gtk.append(col, lib_game_line(title))
+    let checks: Vec<u64> = []
+    if !names.is_empty() {
+        let list = vbox(2, c"checks")
+        for n in names {
+            let l = line(c"check-name", 3)
+            put(l, one_line(n))
+            hint(l, n)
+            let b = Gtk.lib_check()
+            Gtk.lib_check_child(b, l)
+            Gtk.lib_check_set(b, if chosen.contains(n) { 1 } else { 0 })
+            Gtk.append(list, b)
+            checks.push(b)
+        }
+        Gtk.append(col, list)
+    }
+    let (row, e, _) = field(c"New collection", c"", c"")
+    Gtk.append(col, row)
+    let d = lib_frame(c"Collections", c"Save", col, true)
+    d.entry = e
+    Gtk.dlg_focus(d.win, if checks.is_empty() { e } else { checks[0] })
+    (d, checks)
+}
+
+pub fn saves_dialog(title: str, m: Meta) -> LibDlg needs { Gtk, Cb } {
+    let col = vbox(16, c"fields")
+    Gtk.append(col, lib_game_line(title))
+    let (one, e1, n1) = field(c"Save folder", c"app.lib-saves-at", c"")
+    let (two, e2, n2) = field(c"Backup location", c"app.lib-remote-at", c"")
+    Gtk.entry_hint(e2, c"Folder or rclone remote, like cloud:games")
+    Gtk.append(col, one)
+    Gtk.append(col, two)
+    let d = lib_frame(c"Back up saves", c"Back up", col, true)
+    d.saves = e1
+    d.saves_note = n1
+    d.remote = e2
+    d.remote_note = n2
+    d.restore = button(c"Restore…", c"line", c"app.lib-restore")
+    Gtk.valign(d.restore, CENTER)
+    Gtk.lib_box_after(d.foot, d.restore, d.cancel)
+    type_in(e1, short(m.saves))
+    type_in(e2, short(m.remote))
+    show(d.restore, !m.saves.is_empty() && !m.remote.is_empty())
+    on(e1, c"changed", Cb.event(), E_LIB_SAVES)
+    on(e2, c"changed", Cb.event(), E_LIB_REMOTE)
+    Gtk.dlg_focus(d.win, if m.saves.is_empty() || m.remote.is_empty() { e1 } else { d.go })
+    d
+}
+
+pub fn import_dialog() -> LibDlg needs { Gtk, Cb } {
+    let col = vbox(8, c"import")
+    Gtk.vexpand(col, 1)
+    let top = hbox(8, c"import-top")
+    Gtk.size_req(top, -1, 34)
+    let number = line(c"small", 2)
+    Gtk.append(top, grow(number))
+    let all = button(c"Clear selection", c"plain", c"app.lib-all")
+    Gtk.append(top, all)
+    Gtk.append(col, top)
+    let sc = Gtk.scroll()
+    Gtk.scroll_policy(sc, 2, 1)
+    Gtk.vexpand(sc, 1)
+    let wait = vbox(12, c"import-wait")
+    Gtk.valign(wait, CENTER)
+    let spin = Gtk.spinner()
+    Gtk.size_req(spin, 24, 24)
+    Gtk.halign(spin, CENTER)
+    Gtk.append(wait, spin)
+    Gtk.append(wait, middle(c"Looking for games", c"copy"))
+    let none = vbox(6, c"import-none")
+    Gtk.valign(none, CENTER)
+    let why_title = middle(c"", c"head")
+    let why = middle(c"", c"copy")
+    Gtk.label_max(why, 48)
+    Gtk.append(none, why_title)
+    Gtk.append(none, why)
+    let pages = Gtk.stack()
+    Gtk.vexpand(pages, 1)
+    Gtk.stack_add(pages, wait, c"wait")
+    Gtk.stack_add(pages, sc, c"list")
+    Gtk.stack_add(pages, none, c"none")
+    Gtk.append(col, pages)
+    let d = lib_frame(c"Import games", c"Import", col, false)
+    Gtk.dlg_height(d.win, 600)
+    d.pages = pages
+    d.scroll = sc
+    d.top = top
+    d.count = number
+    d.all = all
+    d.why_title = why_title
+    d.why = why
+    d.folder = button(c"Choose folder…", c"line", c"app.lib-folder")
+    Gtk.valign(d.folder, CENTER)
+    Gtk.lib_box_after(d.foot, d.folder, 0)
+    Gtk.dlg_focus(d.win, d.folder)
+    d
+}
+
+pub fn source_row(f: Source) -> u64 needs { Gtk, Cb } {
+    let words = vbox(1, c"source")
+    let t = line(c"strong", 3)
+    put(t, if f.title.trim().is_empty() { guess_title(f.path) } else { one_line(f.title) })
+    let m = line(c"small", 2)
+    let where = one_line(short(f.path))
+    put(m, if f.source.is_empty() { where } else { "${f.source}, $where" })
+    Gtk.append(words, t)
+    Gtk.append(words, m)
+    let b = Gtk.lib_check()
+    Gtk.lib_check_child(b, words)
+    Gtk.lib_check_set(b, 1)
+    hint(b, f.path)
+    on(b, c"toggled", Cb.event(), E_LIB_TICK)
+    b
+}

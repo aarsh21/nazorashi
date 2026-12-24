@@ -131,3 +131,101 @@ fn covers(mut rows: Vec<Listing>) needs { std.sys.Process, std.sys.Env, std.sys.
         }
     }
 }
+
+fn screens_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let root = std.sys.Env.var("XDG_CACHE_HOME").unwrap_or("")
+    if !root.starts_with("/") {
+        let home = std.sys.Env.var("HOME").unwrap_or("")
+        if !home.starts_with("/") { return "" }
+        root = "$home/.cache"
+    }
+    let path = "$root/nazorashi/screens"
+    std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { .. } => return "" }
+    path
+}
+
+fn bounded_png(data: [u8]) -> bool {
+    let n = data.len()
+    if n < 24 || n > 2097152 { return false }
+    let sig = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    for i in 0..8 {
+        if data[i] != sig[i] { return false }
+    }
+    if data[12] != 73 || data[13] != 72 || data[14] != 68 || data[15] != 82 { return false }
+    let w = data[16].to_u64() * 16777216 + data[17].to_u64() * 65536 + data[18].to_u64() * 256 + data[19].to_u64()
+    let h = data[20].to_u64() * 16777216 + data[21].to_u64() * 65536 + data[22].to_u64() * 256 + data[23].to_u64()
+    w > 0 && w <= 4096 && h > 0 && h <= 4096
+}
+
+fn base_name(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() == 0 { return "" }
+    parts[parts.len() - 1].clone()
+}
+
+fn bounded_screen(data: [u8], name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    if lower.ends_with(".png") { return bounded_png(data) }
+    bounded_jpeg(data)
+}
+
+fn cached_screen(path: str) -> bool needs { std.sys.Fs } {
+    let meta = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    if !(meta.kind is .File) || meta.len > 2097152 { return false }
+    let data = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return false }
+    bounded_screen(data, base_name(path))
+}
+
+fn collect_screens(slots: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..slots.len() {
+        if !slots[i].is_empty() { out.push(slots[i].clone()) }
+    }
+    out
+}
+
+fn cache_screens(urls: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let dir = screens_dir()
+    if dir.is_empty() { return [] }
+    let slots: Vec<str> = []
+    let requests: Vec<std.sys.Command> = []
+    let indices: Vec<u64> = []
+    let paths: Vec<str> = []
+    for i in 0..urls.len() {
+        slots.push("")
+        let name = shot_name(urls[i])
+        if name.is_empty() { continue }
+        let path = "$dir/$name"
+        if cached_screen(path) {
+            slots[i] = path.clone()
+        } else {
+            requests.push(request(urls[i], 4))
+            indices.push(i)
+            paths.push(move path)
+        }
+    }
+    if requests.is_empty() { return collect_screens(slots) }
+    let replies = std.sys.run_capture_batch(requests, 10) catch { std.sys.IoError { .. } => return collect_screens(slots) }
+    for i in 0..replies.len() {
+        if replies[i].status is .Code(0) && bounded_screen(replies[i].stdout, base_name(paths[i])) {
+            std.sys.Fs.write_atomic(paths[i], replies[i].stdout) catch { std.sys.IoError { .. } => continue }
+            slots[indices[i]] = paths[i].clone()
+        }
+    }
+    collect_screens(slots)
+}
+
+fn details_page(page: str) -> Details needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let area = content_region(page)
+    let article = article_region(page)
+    let meta_text = plain_text(article)
+    let genre = genre_from(meta_text)
+    let packed = size_value(meta_text, "repack size", "packed size")
+    let original = size_value(meta_text, "original size", "game size")
+    let title = page_title(page)
+    let fallback = meta_content(page)
+    let description = description_from(area, title, fallback)
+    let urls = screen_urls(area)
+    let screens = cache_screens(urls)
+    Details { description: move description, genre: move genre, packed: packed, original: original, screens: move screens }
+}

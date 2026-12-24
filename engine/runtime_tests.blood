@@ -1,0 +1,539 @@
+namespace engine
+
+priv fn rt_write_exec(path: str, text: str) -> ()
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, "755")
+    std.sys.arg(mut cmd, path)
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    match out.status {
+        std.sys.Exit.Code { code } => if code != 0u8 {
+            fail std.sys.io(std.sys.IoKind.Other { code: code.to_i32() }, path)
+        },
+        _ => fail std.sys.io(std.sys.IoKind.Invalid, path),
+    }
+}
+
+priv fn rt_seed_game(data: str, id: str, path: str, prefix: str, launch: str) -> ()
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.path.join(data, "nazorashi")
+    std.sys.Fs.make_dir_all(root)?
+    let games: Vec<Game> = [Game {
+        id: id.clone()
+        title: "Runtime Test"
+        path: path.clone()
+        prefix: prefix.clone()
+        favorite: false
+        last_played: 0u64
+        play_seconds: 0u64
+        cover: ""
+        launch: launch.clone()
+        cwd: ""
+    }]
+    std.sys.Fs.write(std.path.join(root, "library.json"), std.bytes.of_str(std.json.encode(games)))?
+}
+
+priv fn rt_clear_stdio() needs { std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+}
+
+priv fn rt_config_text(runner: str, dxvk: bool, vkd3d: bool, esync: bool, fsync: bool, gamemode: bool, mangohud: bool, gamescope: bool, gpu: str, cores: u64) -> str {
+    std.json.encode(RuntimeConfig {
+        runner: runner.clone()
+        dxvk
+        vkd3d
+        esync
+        fsync
+        gamemode
+        mangohud
+        gamescope
+        gpu: gpu.clone()
+        cores
+    })
+}
+
+priv fn rt_cli_error(args: Vec<str>) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } {
+    let result: Result<bool, EngineError> = try { runtime_cli(args)? }
+    match result {
+        .Ok(_) => "",
+        .Err(e) => e.text.clone(),
+    }
+}
+
+priv fn rt_count_prefix(entries: Vec<str>, start: str) -> u64 {
+    let count = 0u64
+    for entry in entries {
+        if entry.starts_with(start) { count += 1u64 }
+    }
+    count
+}
+
+priv fn rt_has_runner(report: RuntimeReport, path: str, kind: str) -> bool {
+    for item in report.runners {
+        if item.path == path && item.kind == kind { return true }
+    }
+    false
+}
+
+priv fn rt_has_tool(report: RuntimeReport, name: str) -> bool {
+    for tool in report.tools {
+        if tool == name { return true }
+    }
+    false
+}
+
+test "runtime config text rejects malformed and unknown shapes" {
+    let valid = rt_config_text("", true, false, true, false, false, false, false, "1", 4u64)
+    let parsed = parse_runtime_config(valid)?
+    assert parsed.dxvk && parsed.esync && !parsed.vkd3d && parsed.cores == 4u64
+    let cases = [
+        "",
+        "{",
+        "[]",
+        "{}",
+        valid.replace("}", ",\"extra\":true}"),
+        valid.replace("\"dxvk\":true", "\"dxvk\":\"yes\""),
+        valid.replace("\"cores\":4", "\"cores\":-1"),
+        valid.replace("\"runner\":\"\"", "\"runner\":\"runner\",\"runner\":\"second\""),
+    ]
+    for text in cases {
+        let result: Result<RuntimeConfig, EngineError> = try { parse_runtime_config(text)? }
+        match result {
+            .Ok(_) => assert false,
+            .Err(e) => assert !e.text.is_empty(),
+        }
+    }
+    validate_config_shape(parsed)?
+    let bad_gpu = RuntimeConfig {
+        runner: ""
+        dxvk: false
+        vkd3d: false
+        esync: false
+        fsync: false
+        gamemode: false
+        mangohud: false
+        gamescope: false
+        gpu: "a;b"
+        cores: 0u64
+    }
+    let gpu_result: Result<(), EngineError> = try { validate_config_shape(bad_gpu)? }
+    assert gpu_result is .Err { .. }
+    let too_many = RuntimeConfig {
+        runner: ""
+        dxvk: false
+        vkd3d: false
+        esync: false
+        fsync: false
+        gamemode: false
+        mangohud: false
+        gamescope: false
+        gpu: "10de:2684!"
+        cores: RUNTIME_MAX_CORES + 1u64
+    }
+    let cores_result: Result<(), EngineError> = try { validate_config_shape(too_many)? }
+    assert cores_result is .Err { .. }
+}
+
+test "runtime CLI saves, validates and lists per-game runner settings" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-runtime-list")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let bin = std.path.join(home, "bin")
+        std.sys.Fs.create_dir_mode(bin, 448u32)?
+        let wine = std.path.join(bin, "wine")
+        let winetricks = std.path.join(bin, "winetricks")
+        let umu = std.path.join(bin, "umu-run")
+        let gamemoderun = std.path.join(bin, "gamemoderun")
+        let mangohud = std.path.join(bin, "mangohud")
+        let gamescope = std.path.join(bin, "gamescope")
+        let taskset = std.path.join(bin, "taskset")
+        let retroarch = std.path.join(bin, "retroarch")
+        for tool in [wine.clone(), winetricks.clone(), umu.clone(), gamemoderun.clone(), mangohud.clone(), gamescope.clone(), taskset.clone(), retroarch.clone()] {
+            rt_write_exec(tool, "#!/bin/sh\nexit 0\n")?
+        }
+        let lutris_build = std.path.join(home, ".local/share/lutris/runners/wine/Wine-GE 8/bin/wine")
+        let proton = std.path.join(home, ".local/share/Steam/compatibilitytools.d/GE-Proton10/proton")
+        std.sys.Fs.make_dir_all(parent_dir(lutris_build))?
+        std.sys.Fs.make_dir_all(parent_dir(proton))?
+        rt_write_exec(lutris_build, "#!/bin/sh\nexit 0\n")?
+        rt_write_exec(proton, "#!/bin/sh\nexit 0\n")?
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        std.sys.Env.Test.set("XDG_CACHE_HOME", std.path.join(home, "cache"))
+        std.sys.Env.Test.set("PATH", bin)
+        std.sys.Env.Test.unset("DRI_PRIME")
+        let game = std.path.join(home, "Games/Game.exe")
+        std.sys.Fs.make_dir_all(parent_dir(game))?
+        std.sys.Fs.write(game, std.bytes.of_str("exe"))?
+        rt_seed_game(data, "rt-game", game, std.path.join(home, "prefix"), "")?
+
+        assert !runtime_cli(["list"])?
+        let usage = rt_cli_error(["runtime-list"])
+        assert usage.contains("Usage: runtime-list ID")
+        let missing_game = rt_cli_error(["runtime-list", "missing"])
+        assert missing_game.contains("no game with that ID")
+
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-list", "rt-game"])?
+        let report = std.json.decode<RuntimeReport>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert report.config.runner == "" && report.config.gpu == "" && report.config.cores == 0u64
+        assert !report.config.dxvk && !report.config.vkd3d && !report.config.esync && !report.config.fsync
+        assert !report.config.gamemode && !report.config.mangohud && !report.config.gamescope
+        assert rt_has_runner(report, wine, "wine")
+        assert rt_has_runner(report, lutris_build, "wine")
+        assert rt_has_runner(report, proton, "proton")
+        assert rt_has_runner(report, retroarch, "native")
+        assert rt_has_tool(report, "wine") && rt_has_tool(report, "winetricks") && rt_has_tool(report, "umu-run")
+        assert rt_has_tool(report, "gamemoderun") && rt_has_tool(report, "mangohud") && rt_has_tool(report, "gamescope") && rt_has_tool(report, "taskset")
+        assert report.log.ends_with(".log") && report.log.contains("/nazorashi/logs/")
+
+        std.sys.Env.Test.set("DRI_PRIME", "1")
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-list", "rt-game"])?
+        let dri = std.json.decode<RuntimeReport>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert dri.config.gpu == "1"
+        std.sys.Env.Test.unset("DRI_PRIME")
+
+        rt_clear_stdio()
+        let saved_text = rt_config_text(lutris_build, true, true, true, true, true, true, true, "pci-0000_03_00_0", 4u64)
+        assert runtime_cli(["runtime-save", "rt-game", saved_text.clone()])?
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        let config_path = std.path.join(data, "nazorashi/runtime/rt-game.json")
+        let config_dir = std.path.join(data, "nazorashi/runtime")
+        assert std.sys.Fs.exists(config_path)?
+        assert (std.sys.Fs.stat(config_path)?.mode & 511u16) == 384u16
+        assert (std.sys.Fs.stat(config_dir)?.mode & 511u16) == 448u16
+        let stored = std.json.decode<RuntimeConfig>(std.sys.Fs.read_text(config_path)?)?
+        assert stored.runner == lutris_build && stored.dxvk && stored.vkd3d && stored.esync && stored.fsync
+        assert stored.gamemode && stored.mangohud && stored.gamescope && stored.gpu == "pci-0000_03_00_0" && stored.cores == 4u64
+        let entries = std.sys.Fs.list(config_dir)?
+        assert entries.len() == 1u64 && entries[0].name == "rt-game.json"
+
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-list", "rt-game"])?
+        let saved_report = std.json.decode<RuntimeReport>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert saved_report.config == stored
+
+        let original = std.sys.Fs.read_text(config_path)?
+        let bad_configs = [
+            "{",
+            "[]",
+            "{}",
+            saved_text.replace("}", ",\"extra\":true}"),
+            saved_text.replace("\"dxvk\":true", "\"dxvk\":\"yes\""),
+            saved_text.replace("\"gpu\":\"pci-0000_03_00_0\"", "\"gpu\":\"a;b\""),
+            saved_text.replace("\"cores\":4", "\"cores\":999999"),
+            rt_config_text("missing-runner", false, false, false, false, false, false, false, "", 0u64),
+            rt_config_text("../wine", false, false, false, false, false, false, false, "", 0u64),
+            rt_config_text("/no/such/wine", false, false, false, false, false, false, false, "", 0u64),
+        ]
+        for bad in bad_configs {
+            rt_clear_stdio()
+            let why = rt_cli_error(["runtime-save", "rt-game", bad.clone()])
+            assert !why.is_empty()
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            assert std.sys.Fs.read_text(config_path)? == original
+        }
+        assert (rt_cli_error(["runtime-save", "missing", saved_text.clone()])).contains("no game with that ID")
+        assert (rt_cli_error(["runtime-save", "rt-game"])).contains("Usage: runtime-save ID JSON")
+
+        let custom_wine = std.path.join(home, "Custom Wine")
+        rt_write_exec(custom_wine, "#!/bin/sh\nexit 0\n")?
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-save", "rt-game", rt_config_text(custom_wine, false, false, false, false, false, false, false, "", 0u64)])?
+        let custom = std.json.decode<RuntimeConfig>(std.sys.Fs.read_text(config_path)?)?
+        assert custom.runner == custom_wine
+    }
+}
+
+test "runtime setup runs only allowlisted winetricks verbs in the game prefix" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-runtime-setup")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let bin = std.path.join(home, "bin")
+        std.sys.Fs.create_dir_mode(bin, 448u32)?
+        let winetricks = std.path.join(bin, "winetricks")
+        rt_write_exec(winetricks, "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$$WINEPREFIX\" \"$$PWD\" \"$$*\" >> \"$$HOME/winetricks-calls\"\nif test -f \"$$HOME/winetricks-fail\"; then exit 3; fi\nexit 0\n")?
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("PATH", bin)
+        let prefix = std.path.join(home, "Prefix One")
+        let game = std.path.join(home, "Games/Game.exe")
+        std.sys.Fs.make_dir_all(parent_dir(game))?
+        std.sys.Fs.write(game, std.bytes.of_str("exe"))?
+        rt_seed_game(data, "rt-setup", game, prefix, "")?
+        let calls = std.path.join(home, "winetricks-calls")
+
+        let unknown = rt_cli_error(["runtime-setup", "rt-setup", "steam"])
+        assert unknown.contains("Unknown setup component")
+        assert !std.sys.Fs.exists(calls)?
+
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-setup", "rt-setup", "dxvk"])?
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Fs.read_text(calls)? == "${prefix}|${prefix}|-q dxvk\n"
+        assert std.sys.Fs.stat(prefix)?.kind is std.sys.FileKind.Dir
+
+        assert runtime_cli(["runtime-setup", "rt-setup", "dotnet48"])?
+        let lines = std.sys.Fs.read_text(calls)?.split("\n")
+        assert lines[0] == "${prefix}|${prefix}|-q dxvk" && lines[1] == "${prefix}|${prefix}|-q dotnet48"
+
+        std.sys.Fs.write(std.path.join(home, "winetricks-fail"), [1u8])?
+        let failed = rt_cli_error(["runtime-setup", "rt-setup", "corefonts"])
+        assert failed.contains("exited with code 3")
+        assert std.sys.Fs.read_text(calls)?.contains("-q corefonts")
+
+        let empty_bin = std.path.join(home, "emptybin")
+        std.sys.Fs.create_dir_mode(empty_bin, 448u32)?
+        std.sys.Env.Test.set("PATH", empty_bin)
+        let missing = rt_cli_error(["runtime-setup", "rt-setup", "vkd3d"])
+        assert missing.contains("winetricks is not installed")
+
+        let native = std.path.join(home, "Games/run")
+        rt_write_exec(native, "#!/bin/sh\nexit 0\n")?
+        rt_seed_game(data, "rt-native", native, "", "")?
+        std.sys.Env.Test.set("PATH", bin)
+        let no_prefix = rt_cli_error(["runtime-setup", "rt-native", "dxvk"])
+        assert no_prefix.contains("does not use a Wine prefix")
+        assert (rt_cli_error(["runtime-setup", "rt-setup"])).contains("Usage: runtime-setup ID VERB")
+    }
+}
+
+test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-runtime-command")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let bin = std.path.join(home, "bin")
+        std.sys.Fs.create_dir_mode(bin, 448u32)?
+        let wine = std.path.join(bin, "wine")
+        let umu = std.path.join(bin, "umu-run")
+        let gamemoderun = std.path.join(bin, "gamemoderun")
+        let mangohud = std.path.join(bin, "mangohud")
+        let gamescope = std.path.join(bin, "gamescope")
+        let taskset = std.path.join(bin, "taskset")
+        let retroarch = std.path.join(bin, "retroarch")
+        for tool in [wine.clone(), umu.clone(), gamemoderun.clone(), mangohud.clone(), gamescope.clone(), taskset.clone(), retroarch.clone()] {
+            rt_write_exec(tool, "#!/bin/sh\nexit 0\n")?
+        }
+        let proton = std.path.join(home, ".local/share/Steam/compatibilitytools.d/GE-Proton10/proton")
+        std.sys.Fs.make_dir_all(parent_dir(proton))?
+        rt_write_exec(proton, "#!/bin/sh\nexit 0\n")?
+        let custom_wine = std.path.join(home, "Wine Custom/bin/wine")
+        std.sys.Fs.make_dir_all(parent_dir(custom_wine))?
+        rt_write_exec(custom_wine, "#!/bin/sh\nexit 0\n")?
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("PATH", bin)
+        std.sys.Env.Test.set("KEEP", "yes")
+        std.sys.Env.Test.unset("DRI_PRIME")
+
+        let game_path = std.path.join(home, "Games/Game.exe")
+        let dir = std.path.join(home, "Work")
+        let prefix = std.path.join(home, "Prefix")
+        std.sys.Fs.make_dir_all(parent_dir(game_path))?
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write(game_path, std.bytes.of_str("exe"))?
+        rt_seed_game(data, "rt-win", game_path, prefix, "")?
+        let launch = "MODE=dx gamemoderun %command% -dx11 \"C:\\Save Games\""
+        let game = Game {
+            id: "rt-win"
+            title: "Runtime Win"
+            path: game_path.clone()
+            prefix: prefix.clone()
+            favorite: false
+            last_played: 0u64
+            play_seconds: 0u64
+            cover: ""
+            launch: launch
+            cwd: ""
+        }
+        let plain = runtime_command(game, dir, prefix)?
+        assert plain.program == gamemoderun
+        assert plain.args == [wine.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
+        assert plain.cwd == dir && plain.stdout is .Null && plain.stderr is .Null
+        let plain_env = plain.env ?? []
+        assert plain_env.contains("WINEPREFIX=$prefix") && plain_env.contains("MODE=dx") && plain_env.contains("KEEP=yes")
+        assert rt_count_prefix(plain_env, "WINEPREFIX=") == 1u64
+
+        let full_runner = rt_config_text(custom_wine, true, true, true, true, true, true, true, "1", 4u64)
+        assert runtime_cli(["runtime-save", "rt-win", full_runner])?
+        let full = runtime_command(game, dir, prefix)?
+        assert full.program == gamemoderun
+        assert full.args == [gamescope.clone(), "--", gamemoderun.clone(), mangohud.clone(), taskset.clone(), "-c", "0-3", custom_wine.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
+        let full_env = full.env ?? []
+        assert full_env.contains("WINEPREFIX=$prefix") && full_env.contains("MODE=dx") && full_env.contains("DRI_PRIME=1")
+        assert full_env.contains("WINEESYNC=1") && full_env.contains("WINEFSYNC=1")
+        let overrides = env_get(full_env, "WINEDLLOVERRIDES") ?? ""
+        assert overrides.contains("d3d11,dxgi=n,b") && overrides.contains("d3d12,d3d12core=n,b")
+        assert rt_count_prefix(full_env, "WINEPREFIX=") == 1u64
+
+        let one_launch = "LOCAL=1 gamemoderun %command% -tail"
+        let one_game = Game {
+            id: "rt-win"
+            title: "Runtime Win"
+            path: game_path.clone()
+            prefix: prefix.clone()
+            favorite: false
+            last_played: 0u64
+            play_seconds: 0u64
+            cover: ""
+            launch: one_launch
+            cwd: ""
+        }
+        assert runtime_cli(["runtime-save", "rt-win", rt_config_text(custom_wine, false, false, false, false, false, true, false, "", 0u64)])?
+        let outer = runtime_command(one_game, dir, prefix)?
+        assert outer.program == gamemoderun
+        assert outer.args == [mangohud.clone(), custom_wine.clone(), game_path.clone(), "-tail"]
+        assert (outer.env ?? []).contains("LOCAL=1")
+
+        assert runtime_cli(["runtime-save", "rt-win", rt_config_text(proton, false, false, false, false, false, false, false, "", 0u64)])?
+        let proton_cmd = runtime_command(game, dir, prefix)?
+        assert proton_cmd.program == gamemoderun
+        assert proton_cmd.args == [umu.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
+        let proton_env = proton_cmd.env ?? []
+        assert proton_env.contains("PROTONPATH=${parent_dir(proton)}") && proton_env.contains("WINEPREFIX=$prefix")
+        let proton_prefix_path = env_get(proton_env, "PROTONPATH") ?? ""
+        assert proton_prefix_path == parent_dir(proton)
+
+        std.sys.Env.Test.set("PATH", std.path.join(home, "emptybin"))
+        std.sys.Fs.make_dir_all(std.path.join(home, "emptybin"))?
+        let no_umu = try {
+            let _ = runtime_command(game, dir, prefix)?
+            ""
+        } catch {
+            EngineError { text } => text,
+        }
+        assert no_umu.contains("umu-run is required")
+        std.sys.Env.Test.set("PATH", bin)
+
+        assert runtime_cli(["runtime-save", "rt-win", rt_config_text("", false, false, false, false, false, false, false, "", 0u64)])?
+        std.sys.Env.Test.set("PATH", std.path.join(home, "emptybin"))
+        let no_wine = try {
+            let _ = runtime_command(game, dir, prefix)?
+            ""
+        } catch {
+            EngineError { text } => text,
+        }
+        assert no_wine.contains("Wine is not installed")
+        std.sys.Env.Test.set("PATH", bin)
+
+    }
+}
+
+test "runtime commands wrap native games, ROMs and missing tools" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-runtime-native")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let bin = std.path.join(home, "bin")
+        std.sys.Fs.create_dir_mode(bin, 448u32)?
+        let wine = std.path.join(bin, "wine")
+        let gamemoderun = std.path.join(bin, "gamemoderun")
+        let mangohud = std.path.join(bin, "mangohud")
+        let gamescope = std.path.join(bin, "gamescope")
+        let taskset = std.path.join(bin, "taskset")
+        let retroarch = std.path.join(bin, "retroarch")
+        for tool in [wine.clone(), gamemoderun.clone(), mangohud.clone(), gamescope.clone(), taskset.clone(), retroarch.clone()] {
+            rt_write_exec(tool, "#!/bin/sh\nexit 0\n")?
+        }
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("PATH", bin)
+        std.sys.Env.Test.unset("DRI_PRIME")
+        let rom_path = std.path.join(home, "Games/game.nes")
+        let dir = std.path.join(home, "Work")
+        std.sys.Fs.make_dir_all(parent_dir(rom_path))?
+        std.sys.Fs.make_dir_all(dir)?
+        rt_write_exec(rom_path, "#!/bin/sh\nexit 0\n")?
+        rt_seed_game(data, "rt-rom", rom_path, "", "")?
+        let game = Game {
+            id: "rt-rom"
+            title: "Runtime ROM"
+            path: rom_path.clone()
+            prefix: ""
+            favorite: false
+            last_played: 0u64
+            play_seconds: 0u64
+            cover: ""
+            launch: "-fullscreen"
+            cwd: ""
+        }
+        let no_emulator = try {
+            let _ = runtime_command(game, dir, "")?
+            ""
+        } catch {
+            EngineError { text } => text,
+        }
+        assert no_emulator.contains("needs an emulator")
+
+        assert runtime_cli(["runtime-save", "rt-rom", rt_config_text(retroarch, false, false, false, false, false, false, false, "", 0u64)])?
+        let emulated = runtime_command(game, dir, "")?
+        assert emulated.program == retroarch && emulated.args == [rom_path.clone(), "-fullscreen"]
+        assert emulated.env is .None
+
+        assert runtime_cli(["runtime-save", "rt-rom", rt_config_text("retroarch", false, false, false, false, true, true, true, "0", 2u64)])?
+        let wrapped = runtime_command(game, dir, "")?
+        assert wrapped.program == gamescope
+        assert wrapped.args == ["--", gamemoderun.clone(), mangohud.clone(), taskset.clone(), "-c", "0-1", retroarch.clone(), rom_path.clone(), "-fullscreen"]
+        let wrapped_env = wrapped.env ?? []
+        assert wrapped_env.contains("DRI_PRIME=0")
+        assert rt_count_prefix(wrapped_env, "WINEDLLOVERRIDES=") == 0u64
+        assert rt_count_prefix(wrapped_env, "WINEESYNC=") == 0u64
+
+        let wine_path_result = try {
+            let _ = runtime_cli(["runtime-save", "rt-rom", rt_config_text(wine, false, false, false, false, false, false, false, "", 0u64)])?
+            ""
+        } catch {
+            EngineError { text } => text,
+        }
+        assert wine_path_result.is_empty()
+        let wrong_kind = try {
+            let _ = runtime_command(game, dir, "")?
+            ""
+        } catch {
+            EngineError { text } => text,
+        }
+        assert wrong_kind.contains("Windows programs") || wrong_kind.contains("not found")
+
+        let empty_bin = std.path.join(home, "emptybin")
+        std.sys.Fs.make_dir_all(empty_bin)?
+        let native_id = "rt-rom"
+        let cases = [
+            ("gamemode", rt_config_text(retroarch, false, false, false, false, true, false, false, "", 0u64), "gamemoderun"),
+            ("mangohud", rt_config_text(retroarch, false, false, false, false, false, true, false, "", 0u64), "mangohud"),
+            ("gamescope", rt_config_text(retroarch, false, false, false, false, false, false, true, "", 0u64), "gamescope"),
+            ("taskset", rt_config_text(retroarch, false, false, false, false, false, false, false, "", 2u64), "taskset"),
+        ]
+        for (name, config, tool) in cases {
+            assert runtime_cli(["runtime-save", native_id.clone(), config.clone()])?
+            std.sys.Env.Test.set("PATH", empty_bin)
+            let why = try {
+                let _ = runtime_command(game, dir, "")?
+                ""
+            } catch {
+                EngineError { text } => text,
+            }
+            std.sys.Env.Test.set("PATH", bin)
+            assert why.contains(tool) && why.contains(name)
+        }
+    }
+}

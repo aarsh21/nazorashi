@@ -3,15 +3,28 @@ namespace catalog
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() != 2 && (args.len() != 3 || args[0] != "search") {
-            std.sys.Stdio.eprintln("Expected search QUERY [PAGE], open URL, resolve URL or magnet URL.")
+        if args.len() < 2 || args.len() > 4 {
+            std.sys.Stdio.eprintln("Expected search QUERY [PAGE] [FILTER], details URL, open URL, resolve URL or magnet URL.")
             return 2
         }
         if args[0] == "search" {
-            let number = if args.len() == 3 { std.num.parse_u64(args[2]) ?? 0 } else { 1 }
-            let term = args[1].trim()
-            if number == 0 || number > 10000 || term.len() > 512 {
+            let number = if args.len() >= 3 { std.num.parse_u64(args[2]) ?? 0 } else { 1 }
+            let raw = args[1].trim()
+            if number == 0 || number > 10000 || raw.len() > 512 {
                 std.sys.Stdio.eprintln("Use a search of at most 512 bytes and a page number from 1 to 10000.")
+                return 2
+            }
+            let filter = if args.len() == 4 {
+                let .Some(value) = parse_filter(args[3]) else {
+                    std.sys.Stdio.eprintln("Filter must be a JSON object with genre, min, max and original.")
+                    return 2
+                }
+                value
+            } else {
+                Filter { genre: "", min: 0, max: 0, original: false }
+            }
+            let .Some(term) = query_text(raw, mut filter) else {
+                std.sys.Stdio.eprintln("Try genre:action, min:500MB, max:5GB or size:original. Check the size range.")
                 return 2
             }
             let .Some(page) = search_page(term, number) else {
@@ -23,9 +36,29 @@ pub fn main() -> u8 {
                 return 1
             }
             let rows = listings(page)
+            filter_rows(mut rows, filter)
+            sort_rows(mut rows, term)
             covers(mut rows)
             std.sys.Stdio.write_out(std.json.encode(rows)) catch { std.sys.IoError { .. } => return 1 }
             return 0
+        }
+        if args[0] == "details" {
+            if slug(args[1]).is_empty() {
+                std.sys.Stdio.eprintln("Invalid command or listing address.")
+                return 2
+            }
+            let page = fetch(args[1])
+            if page.is_empty() {
+                std.sys.Stdio.eprintln("Catalog unavailable. Check your connection and curl installation, then try again.")
+                return 1
+            }
+            let detail = details_page(page)
+            std.sys.Stdio.write_out(std.json.encode(detail)) catch { std.sys.IoError { .. } => return 1 }
+            return 0
+        }
+        if args.len() != 2 {
+            std.sys.Stdio.eprintln("Invalid command or listing address.")
+            return 2
         }
         if !slug(args[1]).is_empty() && (args[0] == "open" || args[0] == "resolve" || args[0] == "magnet") {
             let uri = if args[0] == "open" { args[1].clone() } else { magnet(fetch(args[1])) }

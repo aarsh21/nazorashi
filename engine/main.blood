@@ -418,7 +418,7 @@ priv fn resolve_file(raw: str, label: str) -> str needs { std.sys.Fs } fails { E
 
 priv fn validate_game_file(raw: str) -> str needs { std.sys.Fs } fails { EngineError } {
     let path = resolve_file(raw, "game file")?
-    if !is_windows_path(path) {
+    if !is_windows_path(path) && !emulator_media(path) {
         let st = std.sys.Fs.stat(path) catch {
             std.sys.IoError { kind, .. } => fail EngineError { text: "That game file can't be read: ${kind.message()}" },
         }
@@ -690,6 +690,7 @@ enum Change {
     Favorite
     Remove
     Played { elapsed: u64, finished: u64 }
+    Relocate { plan: MovePlan }
 }
 
 priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
@@ -724,6 +725,13 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
                 if i != idx { kept.push(games[i].clone()) }
             }
             games = move kept
+        },
+        .Relocate { plan } => {
+            let idx = require_game(games, id)?
+            let g = games[idx].clone()
+            games[idx].path = relocated(g.path, plan)
+            games[idx].cover = relocated(g.cover, plan)
+            games[idx].cwd = relocated(g.cwd, plan)
         },
         .Played { elapsed, finished } => {
             let .Some(idx) = find_game_index(games, id) else { return false }
@@ -828,7 +836,7 @@ priv fn process_message(context: str, error: std.sys.IoError) -> str {
     }
 }
 
-priv fn install_setup(setup_raw: str, prefix_raw: str) -> ()
+priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
     let setup = resolve_file(setup_raw, "installer")?
     if !is_windows_path(setup) {
@@ -839,6 +847,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str) -> ()
     let dir = parent_dir(setup)
     let cmd = wine_command(prefix, setup, dir)?
     ensure_private_dir(prefix)?
+    if !options.is_empty() { configure_setup(mut cmd, prefix, options)? }
     let result: Result<std.sys.Output, std.sys.IoError> = try { std.sys.Process.run_status(cmd)? }
     match result {
         .Err(e) => {
@@ -860,6 +869,8 @@ priv fn install_setup(setup_raw: str, prefix_raw: str) -> ()
 priv fn play_game(id: str) -> ()
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { EngineError } {
     let storage = storage_paths()?
+    let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
     let games = load_games(storage)?
     let .Some(idx) = find_game_index(games, id) else {
         fail EngineError { text: "There is no game with that ID." }
@@ -877,15 +888,20 @@ priv fn play_game(id: str) -> ()
     if !(st.kind is std.sys.FileKind.File) {
         fail EngineError { text: "The game file is not a regular file." }
     }
-    if !windows && st.mode != 0u16 && (st.mode & 73u16) == 0u16 {
+    if !windows && !emulator_media(path) && st.mode != 0u16 && (st.mode & 73u16) == 0u16 {
         fail EngineError { text: "The game file is not executable." }
     }
     if windows && prefix.is_empty() {
         fail EngineError { text: "The game has no Wine prefix." }
     }
     let dir = if games[idx].cwd.is_empty() { parent_dir(path) } else { working_folder(games[idx].cwd)? }
-    let cmd = game_command(path, prefix, dir, games[idx].launch)?
+    let cmd = runtime_command(games[idx], dir, prefix)?
     if windows { ensure_private_dir(prefix)? }
+    let log = (try log_target(storage, id)).ok() ?? ""
+    if !log.is_empty() {
+        cmd.stdout = .File { path: log.clone() }
+        cmd.stderr = .MergeStdout
+    }
     let started = std.sys.Clock.now()
     let result: Result<std.sys.Output, std.sys.IoError> = try { std.sys.Process.run_status(cmd)? }
     match result {
@@ -975,6 +991,29 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if args.len() == 0u64 {
         fail EngineError { text: "Usage: list | add PATH TITLE PREFIX COVER [LAUNCH CWD] | edit ID PATH TITLE PREFIX COVER [LAUNCH CWD] | favorite ID | remove ID | uninstall-plan ID | uninstall ID TOKEN | play ID | install SETUP PREFIX | scan DIRECTORY | inspect SETUP_PATH | candidates PREFIX | doctor" }
     }
+    if location_cli(args)? { return }
+    if runtime_cli(args)? { return }
+    if library_cli(args)? { return }
+    if recipe_cli(args)? { return }
+    if args[0] == "runner-install" {
+        if args.len() != 2 { fail EngineError { text: "Usage: runner-install ge-proton|wine-ge" } }
+        let guard = acquire(storage_paths()?, "runner-install", .ExclusiveNonBlocking) catch {
+            EngineError { .. } => fail EngineError { text: "Cannot start another build installation. Check permissions or wait for the current one to finish." }
+        }
+        defer std.sys.Fs.close_quiet(move guard)
+        let dir = runner_install(args[1])?
+        let path = if args[1] == "wine-ge" { wine_binary_in(dir) } else { proton_program_in(dir) }
+        if path.is_empty() { fail EngineError { text: "The downloaded build has no usable runner in $dir." } }
+        std.sys.Stdio.write_out("$path\n") catch {
+            std.sys.IoError { .. } => fail EngineError { text: "Could not print the runner location." }
+        }
+        return
+    }
+    if args[0] == "runtime-log" {
+        if args.len() != 2 { fail EngineError { text: "Usage: runtime-log ID" } }
+        show_log(args[1])?
+        return
+    }
     if args[0] == "list" {
         if args.len() != 1u64 { fail EngineError { text: "Usage: list" } }
         let storage = storage_paths()?
@@ -1031,6 +1070,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         defer std.sys.Fs.close_quiet(move gate)
         if args.len() != 6 && args.len() != 8 { fail EngineError { text: "Usage: edit ID PATH TITLE PREFIX COVER [LAUNCH CWD]" } }
         update_library(args[1], .Edit { input: fields(args, 2) })?
+        if !owned_shortcut(args[1]).is_empty() { let _ = try library_shortcut(args[1]) }
         return
     }
     if args[0] == "favorite" {
@@ -1042,7 +1082,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
         defer std.sys.Fs.close_quiet(move gate)
         if args.len() != 2u64 { fail EngineError { text: "Usage: remove ID" } }
-        update_library(args[1], .Remove)?
+        forget_game(args[1])?
         return
     }
     if args[0] == "play" {
@@ -1053,8 +1093,8 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if args[0] == "install" {
         let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
         defer std.sys.Fs.close_quiet(move gate)
-        if args.len() != 3u64 { fail EngineError { text: "Usage: install SETUP_PATH PREFIX" } }
-        install_setup(args[1], args[2])?
+        if args.len() != 3 && args.len() != 4 { fail EngineError { text: "Usage: install SETUP_PATH PREFIX" } }
+        install_setup(args[1], args[2], args.get_cloned(3) ?? "")?
         return
     }
     fail EngineError { text: "Unknown command. Use list, add, edit, favorite, remove, uninstall-plan, uninstall, play, install, scan, inspect, candidates or doctor." }

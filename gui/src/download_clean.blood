@@ -1,0 +1,104 @@
+namespace naz
+
+@derive(std.Json)
+pub struct CleanPlan {
+    pub path: str
+    pub token: str
+}
+
+pub fn parse_clean(s: str) -> CleanPlan fails { std.json.Bad } { std.json.decode<CleanPlan>(s)? }
+
+pub fn clean_trouble(p: CleanPlan, setup: str, reviewed: Vec<str>, games: Vec<Game>) -> str {
+    let ours = false
+    for dir in reviewed { if p.path == dir || inside(p.path, dir) { ours = true } }
+    if p.token.is_empty() || !ours || !inside(setup, p.path) || p.path.contains("/../") || p.path.ends_with("/..") { return "The folder isn't one this app downloaded." }
+    for g in games { if inside(g.path, p.path) || inside(g.cwd, p.path) || inside(g.prefix, p.path) || g.prefix == p.path { return "${g.title} runs from this folder." } }
+    ""
+}
+
+pub fn dl_offer_cleanup(setup: str, title: str) -> bool needs { Gtk } {
+    let offered = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        let ours = false
+        for dir in s.dl.reviewed { if inside(setup, dir) { ours = true } }
+        if !ours || s.dl.cleaning { return false }
+        s.dl.clean = setup.clone()
+        s.dl.clean_title = title.clone()
+        true
+    }
+    if offered { dl_toast(if title.is_empty() { "Added to your library" } else { "Added $title" }, c"Clean up installer…", c"app.dl-clean") }
+    offered
+}
+
+pub fn dl_clean_ask() needs { Gtk, Cb } {
+    let setup = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        if s.dl.cleaning || s.installing || s.dlg.win != 0 || s.dl.clean.is_empty() { return "" }
+        s.dl.cleaning = true
+        s.dl.clean.clone()
+    }
+    if setup.is_empty() { return }
+    dl_sync()
+    if !engine(["cleanup-plan", setup.clone()], Job.DlCleanPlan { setup }) { dl_clean_stop("The installer can't be cleaned up", MISSING, "") }
+}
+
+priv fn dl_clean_stop(head: str, body: str, detail: str) needs { Gtk } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dl.cleaning = false
+        s.dl.clean_token = ""
+    }
+    dl_sync()
+    if !head.is_empty() && Gtk.is_visible(ui().win) != 0 { complain(head, body, detail) }
+}
+
+pub fn dl_clean_planned(setup: str, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    if Gtk.is_visible(ui().win) == 0 { dl_clean_stop("", "", ""); return }
+    if !ok { dl_clean_stop("The installer can't be cleaned up", "Its files were kept.", wrong); return }
+    let .Some(p) = (try parse_clean(said)).ok() else {
+        dl_clean_stop("The installer can't be cleaned up", "The engine's answer couldn't be read. Its files were kept.", "")
+        return
+    }
+    let trouble = std.hot.with_box_mut<S, str>(st()) { mut s => clean_trouble(p, setup, s.dl.reviewed, s.games) }
+    if !trouble.is_empty() { dl_clean_stop("The installer can't be cleaned up", "$trouble Its files were kept.", one_line(p.path)); return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dl.clean_token = p.token.clone()
+        s.dl.clean_path = p.path.clone()
+    }
+    let d = Gtk.alert(c"Move the installer to Trash?", c"Everything in this folder moves to the Trash. The game you installed stays where it is.")
+    let where = log_label(one_line(p.path), 44)
+    Gtk.css(where, c"log-box")
+    Gtk.alert_extra(d, where)
+    Gtk.alert_wide(d, 1)
+    Gtk.alert_response(d, c"cancel", c"Keep it")
+    Gtk.alert_response(d, c"clean", c"Move to Trash")
+    Gtk.alert_look(d, c"clean", 2)
+    Gtk.alert_default(d, c"cancel")
+    Gtk.alert_close(d, c"cancel")
+    on(d, c"response", Cb.response(), A_DL_CLEAN)
+    Gtk.dlg_present(d, ui().win)
+}
+
+pub fn dl_clean_answer(yes: bool) needs { Gtk, Cb } {
+    let (setup, token) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.dl.clean.clone(), std.mem.take(mut s.dl.clean_token)) }
+    let busy = std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing }
+    if !yes || busy || token.is_empty() { dl_clean_stop("", "", ""); return }
+    if !engine(["cleanup", setup, token], Job.DlClean) { dl_clean_stop("The installer wasn't moved", MISSING, "") }
+}
+
+pub fn dl_cleaned(ok: bool, wrong: str) needs { Gtk, Cb } {
+    if !ok { dl_clean_stop("The installer wasn't moved", "Check the folder before you try again.", wrong); return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        let gone = std.mem.take(mut s.dl.clean_path)
+        s.dl.clean = ""
+        s.dl.clean_title = ""
+        s.dl.cleaning = false
+        s.dl.reviewed = [dir.clone() for dir in s.dl.reviewed if dir != gone && !inside(dir, gone)]
+        s.found = [p.clone() for p in s.found if !inside(p, gone)]
+        s.unread = []
+        if s.scan_dir == gone || inside(s.scan_dir, gone) {
+            s.scan_dir = ""
+            s.scan_note = ""
+        }
+    }
+    dl_sync()
+    dl_toast("Moved the installer to the Trash", c"", c"")
+    refill_setups()
+}
