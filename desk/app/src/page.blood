@@ -237,7 +237,7 @@ priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, 
             v.text_box("failed", "Steam's details for this game couldn't be loaded.", .Fill, .Hug, look)
             tap(mut v, c, "again", "Try again", 88.0, 32.0, line_style(c), .Page { msg: .Refresh })
         } else if g.appid.is_empty() && s.settings.online_art {
-            v.text_box("unmatched", "No Steam page matches this title, so there is no description or screenshots.", .Fill, .Hug, look)
+            v.text_box("unmatched", "This title hasn't been found on Steam, so there is no description or screenshots.", .Fill, .Hug, look)
             tap(mut v, c, "rename", "Edit title", 88.0, 32.0, line_style(c), .Page { msg: .Manage { msg: .Open { chore: .Edit } } })
         }
     }
