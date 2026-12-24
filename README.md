@@ -69,19 +69,19 @@ Covers and wide artwork arrive by themselves. Nazorashi asks Steam by the game�
 
 ## Manage a game
 
-Open a game to find these actions. The last three are hidden while it runs.
+Open a game to find these actions. Save backups, moving, uninstalling and removing are hidden while it runs.
 
 - **Edit** changes the title, the program that starts it and its launch options. Write launch options as `NAME=value %command% -argument`: variables first, then `%command%` for the game, then its arguments. A wrapper program can go before `%command%`. You can leave `%command%` out when there is no wrapper. Use quotes around spaces. Nothing passes through a shell, so `$HOME` and `*` stay as written. Games that Steam starts keep their launch options in Steam.
 - **Game settings** has GameMode, MangoHud and Gamescope if they are installed, the graphics card, and processor cores if `taskset` is installed. Windows games also have a runner, DXVK, VKD3D, Esync and Fsync. Proton includes DXVK and VKD3D. Wine needs them installed.
-- **More** holds the less common tools:
+- **Save backups** copies a save folder you choose to another folder or an rclone remote. You start each backup yourself. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
+- **Manage** holds the less common tools:
   - **Open folder** opens the game’s folder.
-  - **Log** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder. After a failed start, the game’s page also offers **See what went wrong**.
+  - **Log** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder. After a failed start, the game’s page says why and offers **Open log**.
   - **Add to app menu** adds an entry that starts the game without opening Nazorashi.
   - **Move to another folder** shows both locations, the size and the free space before it moves anything. On another drive it copies the game first and deletes the original once the copy is complete. If the move is interrupted, the game still starts. A partial copy can stay behind in a folder named `.nazorashi-move-…` at the destination, which you can delete. The game must be an AppImage, a single ROM, or in a folder named after it inside a folder called `Games`.
   - **Windows components** installs Visual C++, DirectX 9, .NET 4.8, fonts, DXVK or VKD3D with winetricks. It appears for Windows games when winetricks is installed.
-- **Save backups** copies a save folder you choose to another folder or an rclone remote. You start each backup yourself. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
-- **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nazorashi. If the files can’t be removed safely, Nazorashi says why and leaves them.
-- **Remove from library** deletes no files. It forgets the game’s playtime and settings.
+  - **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nazorashi. If the files can’t be removed safely, Nazorashi says why and leaves them.
+  - **Remove from library** deletes no files. It forgets the game’s playtime and settings.
 
 ## Settings
 
