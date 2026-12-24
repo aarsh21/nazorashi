@@ -63,6 +63,30 @@ if "$engine" inspect > "$work/out" 2> "$work/err"; then
     exit 1
 fi
 test ! -s "$work/out"
+gog="$HOME/GOG"
+mkdir -p "$gog"
+printf 'exe' > "$gog/setup_tide_pool_1.2_(64bit)_(7).exe"
+part="$gog/setup_tide_pool_1.2_(64bit)_(7)"
+printf 'one' > "$part-1.bin"
+printf 'three' > "$part-3.bin"
+"$engine" inspect "$part.exe" | jq -e '.title == "Tide Pool" and .kind == "windows" and .bytes == 11 and .bins == 2 and .incomplete and .missing == "setup_tide_pool_1.2_(64bit)_(7)-2.bin" and (.short | not)' >/dev/null
+printf 'two' > "$part-2.bin"
+"$engine" inspect "$part.exe" | jq -e '.missing == "" and (.incomplete | not)' >/dev/null
+printf 'idska32\032\377\0\0\0' > "$part-2.bin"
+"$engine" inspect "$part.exe" | jq -e '(.missing | endswith("-2.bin")) and .short' >/dev/null
+sh "$(dirname "$0")/linux-setup.sh" "$gog/tide_pool_1_2.sh" 'Tide Pool (GOG.com)' </dev/null
+"$engine" scan "$gog" | jq -e --arg a "$gog/tide_pool_1_2.sh" --arg b "$part.exe" 'sort == ([$a, $b] | sort)' >/dev/null
+"$engine" inspect "$gog/tide_pool_1_2.sh" '' | jq -e --arg d "$HOME/Games/Tide Pool" '.title == "Tide Pool" and .kind == "linux" and .store == "GOG" and .quiet and .exact and .need > 200000 and .folder == $d and .free > 0 and .trouble == "" and .blocked == "" and .missing == ""' >/dev/null
+"$engine" inspect "$gog/tide_pool_1_2.sh" 'Games' | jq -e '.trouble != ""' >/dev/null
+"$engine" inspect "$gog/tide_pool_1_2.sh" "$gog" | jq -e '.occupied' >/dev/null
+head -c 900 "$gog/tide_pool_1_2.sh" > "$gog/cut.sh"
+"$engine" inspect "$gog/cut.sh" | jq -e '.short and .missing == "cut.sh"' >/dev/null
+printf '#!/bin/sh\nrm -rf /\n' > "$gog/plain.sh"
+if "$engine" inspect "$gog/plain.sh" >"$work/out" 2>"$work/err"; then exit 1; fi
+grep -q "isn't a game installer" "$work/err"
+mkdir "$work/bare"
+ln -s "$(command -v df)" "$work/bare/df"
+PATH="$work/bare" "$engine" inspect "$part.exe" '' | jq -e '.blocked | contains("Wine is not installed")' >/dev/null
 prefix="$work/prefix"
 drive="$prefix/drive_c"
 game_dir="$drive/Program Files/Game"

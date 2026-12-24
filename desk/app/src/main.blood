@@ -64,7 +64,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     if s.command.open { return }
     let ctrl = ui.Mods { cmd: true }
     v.key(.Char { ch: 'k' }, ctrl, .Command { msg: .Toggle })
-    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Escape, ui.Mods {}, if s.tab == .Install && setup_shown(s) { .Install { msg: .Forget } } else { .Back })
     v.key(.PageDown, ui.Mods {}, .Scroll { pages: 0.8 })
     v.key(.PageUp, ui.Mods {}, .Scroll { pages: 0.0 - 0.8 })
     v.key(.Char { ch: '1' }, ctrl, .Go { tab: .Library })

@@ -13,6 +13,9 @@ struct InstallReport {
     programs: Vec<str>
     best: str
     problem: str
+    title: str = ""
+    launch: str = ""
+    cwd: str = ""
 }
 
 priv fn name_key(text: str) -> str {
@@ -40,10 +43,7 @@ priv fn title_slug(title: str) -> str {
 priv fn setup_title(setup: str, given: str) -> str {
     if !given.trim().is_empty() { return given.trim().clone() }
     let stem = stem_of(base_name(setup))
-    for start in ["setup_", "setup-"] {
-        if ascii_starts_with(stem, start) { return tidy_title(stem[start.len()..].clone()) }
-    }
-    if ascii_equals(stem, "setup") || ascii_equals(stem, "install") { inspect_title(setup) } else { tidy_title(stem) }
+    if is_plain_setup(stem) { inspect_title(setup) } else { file_title(stem) }
 }
 
 priv fn setup_identity(setup: str) -> str needs { std.sys.Fs } fails { EngineError } {
@@ -65,43 +65,34 @@ priv fn prefix_owner(prefix: str) -> str needs { std.sys.Fs } {
     session_read_text(prefix_mark(prefix)) ?? ""
 }
 
-priv fn own_prefix(storage: Storage, setup: str, title: str) -> str needs { std.sys.Fs } fails { EngineError } {
+priv fn own_prefix_place(storage: Storage, setup: str, title: str) -> (str, str) needs { std.sys.Fs } fails { EngineError } {
     let root = std.path.join(storage.root, "prefixes")
     let identity = setup_identity(setup)?
     let owner = "$identity\n$setup"
-    let folders = list_subdirs(root)
-    let known = for i in 0..folders.len() { if prefix_owner(folders[i].0) == owner { break i } } else { folders.len() }
-    if known < folders.len() { return folders[known].0.clone() }
+    for folder in list_subdirs(root) { if prefix_owner(folder.0) == owner { return (folder.0.clone(), owner) } }
     let slug = title_slug(title)
     for n in 1u64..1000u64 {
         let path = std.path.join(root, "$slug${if n == 1 { "" } else { "-$n" }}")
         let taken = std.sys.Fs.exists(path) ?? true
-        if taken {
-            if prefix_owner(path).starts_with("$identity\n") { return path }
-            continue
-        }
-        ensure_private_dir(path)?
-        std.sys.Fs.write(prefix_mark(path), std.bytes.of_str(owner)) catch {
-            std.sys.IoError { kind, .. } => fail EngineError { text: "The game's Windows folder couldn't be prepared: ${kind.message()}" },
-        }
-        return path
+        if !taken || prefix_owner(path).starts_with("$identity\n") { return (path, owner) }
     }
     fail EngineError { text: "The game's Windows folder couldn't be prepared." }
+}
+
+priv fn own_prefix(storage: Storage, setup: str, title: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let (path, owner) = own_prefix_place(storage, setup, title)?
+    if std.sys.Fs.exists(path) ?? true { return path }
+    ensure_private_dir(path)?
+    std.sys.Fs.write(prefix_mark(path), std.bytes.of_str(owner)) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "The game's Windows folder couldn't be prepared: ${kind.message()}" },
+    }
+    path
 }
 
 priv fn install_prefix(storage: Storage, setup: str, given: str, title: str) -> (str, bool) needs { std.sys.Fs } fails { EngineError } {
     if !given.is_empty() { return (normalized_prefix(given, "")?, false) }
     if !load_settings(storage).own_prefix { return (normalized_prefix("", storage.prefix)?, false) }
     (own_prefix(storage, setup, title)?, true)
-}
-
-priv fn install_phase(storage: Storage, phase: str) needs { std.sys.Fs } {
-    let path = std.path.join(storage.root, "install-phase")
-    if phase.is_empty() {
-        let _ = session_remove_file(path)
-        return
-    }
-    let _ = try { std.sys.Fs.write(path, std.bytes.of_str(phase))? }
 }
 
 priv fn helper_words() -> [str; 16] {
@@ -315,7 +306,7 @@ priv fn setup_child(command: str) -> bool {
     low.contains("\\temp\\") || is_setup_exe(name)
 }
 
-priv fn setup_children(token: str) -> Vec<(u64, u64)> needs { std.sys.Fs } {
+priv fn setup_children(token: str, native: bool) -> Vec<(u64, u64)> needs { std.sys.Fs } {
     let out: Vec<(u64, u64)> = []
     let mark = "$SETUP_MARK=$token"
     let entries = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
@@ -323,7 +314,7 @@ priv fn setup_children(token: str) -> Vec<(u64, u64)> needs { std.sys.Fs } {
         let pid = std.num.parse_u64(e.name) ?? 0
         if pid == 0 { continue }
         let line = std.sys.Fs.read_text("/proc/$pid/cmdline") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
-        if !setup_child(line.split("\0")[0].clone()) { continue }
+        if !native && !setup_child(line.split("\0")[0].clone()) { continue }
         let env = std.sys.Fs.read_text("/proc/$pid/environ") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
         if !env.split("\0").contains(mark) { continue }
         let .Some(info) = session_proc(pid) else { continue }
@@ -340,22 +331,22 @@ priv fn proc_ticks(pid: u64) -> u64 needs { std.sys.Fs } {
     (std.num.parse_u64(rest[11]) ?? 0) + (std.num.parse_u64(rest[12]) ?? 0)
 }
 
-priv fn end_setup_children(token: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn end_setup_children(token: str, native: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     for signal in [SESSION_SIGTERM, SESSION_SIGKILL] {
-        let left = setup_children(token)
+        let left = setup_children(token, native)
         if left.is_empty() { return }
         for (pid, _) in left { let _ = try { std.sys.Process.kill(pid, signal)? } }
         std.time.sleep(std.time.nanos(QUIET_STEP_NS))
     }
 }
 
-priv fn wait_for_setup(storage: Storage, token: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn wait_for_setup(storage: Storage, token: str, native: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let calm: u64 = 0
     let idle: u64 = 0
     let last: u64 = 0
     while calm < QUIET_CHECKS && idle < QUIET_IDLE_STEPS {
         if installer_stop_requested(storage.root, token) { return false }
-        let live = setup_children(token)
+        let live = setup_children(token, native)
         let ticks: u64 = 0
         for (_, n) in live { ticks += n }
         idle = if ticks == last { idle + 1 } else { 0 }
@@ -379,7 +370,34 @@ priv fn install_report(prefix: str, own: bool, before: Vec<Candidate>, links: Ve
     }
     let (programs, best) = rank_programs(fresh, known, title)
     if !problem.is_empty() && known.is_empty() { best = "" }
-    InstallReport { prefix: prefix.clone(), programs, best, problem: problem.clone() }
+    let report = InstallReport { prefix: prefix.clone(), programs, best, problem: problem.clone() }
+    if !problem.is_empty() { return report }
+    let seen: Vec<str> = []
+    for c in fresh {
+        let dir = parent_dir(c.path)
+        while within(dir, prefix) && dir != prefix {
+            if seen.contains(dir) { break }
+            seen.push(dir.clone())
+            if gog_game(dir) is .Some(game) { return gog_report(report, fresh, dir, game) }
+            dir = parent_dir(dir)
+        }
+    }
+    report
+}
+
+priv fn gog_report(report: InstallReport, fresh: Vec<Candidate>, dir: str, game: (str, str, str, str)) -> InstallReport {
+    let out = report.clone()
+    out.title = game.0.trim().clone()
+    let wanted = std.path.normalize(std.path.join(dir, game.1))
+    for c in fresh {
+        if !ascii_equals(c.path, wanted) { continue }
+        out.best = c.path.clone()
+        let words = windows_words(game.2)
+        if !words.is_empty() { out.launch = "$LAUNCH_PLACEHOLDER $words" }
+        let place = std.path.normalize(std.path.join(dir, game.3))
+        for other in fresh { if !game.3.is_empty() && ascii_equals(parent_dir(other.path), place) { out.cwd = parent_dir(other.path) } }
+    }
+    out
 }
 
 priv fn found_at(path: str, bytes: u64) -> Candidate { Candidate { path: path.clone(), bytes } }
@@ -408,7 +426,7 @@ test "the program a player means is picked only when it is clear" {
 test "folders for games are named safely" {
     assert title_slug("Summit: Hero’s Edge") == "summit-heros-edge" && title_slug("***") == "game"
     assert title_slug("Steam 440") == "game-steam-440" && title_slug("../x") == "x"
-    assert setup_title("/d/Summit [FitGirl Repack]/setup.exe", "") == "Summit" && setup_title("/d/setup_tide.exe", "") == "tide"
+    assert setup_title("/d/Summit [FitGirl Repack]/setup.exe", "") == "Summit" && setup_title("/d/setup_tide.exe", "") == "Tide"
 }
 
 test "only setup programs are waited for" {

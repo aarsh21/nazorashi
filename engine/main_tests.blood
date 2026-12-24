@@ -176,7 +176,7 @@ test "library lifecycle, persistence, native and Wine launches" {
 
 test "the shared prefix setting covers installs and added games, with errors kept clean" {
     let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
         std.sys.Env.Test.set("TMPDIR", tmp_base)
         let td = std.r#test.TempDir.with_prefix("engine-install")?
         defer { td.close_quiet() }
@@ -198,7 +198,7 @@ test "the shared prefix setting covers installs and added games, with errors kep
         std.sys.Fs.write(std.path.join(data, "nazorashi/settings.json"), std.bytes.of_str("{\"own_prefix\":false}"))?
 
         clear_stdio()
-        assert run_cli(["install", setup.clone(), ""]) == 0u8
+        assert run_install(["install", setup.clone(), ""]) == 0u8
         let report = std.json.decode<InstallReport>(std.sys.Stdio.Capture.stdout_text()?)?
         assert report == InstallReport { prefix: shared.clone(), programs: [], best: "", problem: "" }
         assert std.sys.Stdio.Capture.stderr_text()? == ""
@@ -220,22 +220,24 @@ test "the shared prefix setting covers installs and added games, with errors kep
 
         let custom = std.path.join(home, "custom prefix")
         clear_stdio()
-        assert run_cli(["install", setup.clone(), custom.clone()]) == 0u8
+        assert run_install(["install", setup.clone(), custom.clone()]) == 0u8
         let second = std.sys.Fs.read_text(std.path.join(home, "wine-run"))?.trim().split("\n")
         assert second[0] == custom && second[1] == pack && second[2] == setup
         assert std.sys.Fs.stat(custom)?.kind is std.sys.FileKind.Dir
 
         std.sys.Fs.write(std.path.join(home, "wine-fail"), [1u8])?
         clear_stdio()
-        assert run_cli(["install", setup.clone(), ""]) != 0u8
-        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert run_install(["install", setup.clone(), ""]) != 0u8
+        let failed = std.json.decode<InstallEnd>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert failed.step == "setup" && failed.folder == shared
         assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
         std.sys.Fs.remove(std.path.join(home, "wine-fail"))?
 
         let missing = std.path.join(home, "missing.exe")
         clear_stdio()
-        assert run_cli(["install", missing.clone(), ""]) != 0u8
-        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        assert run_install(["install", missing.clone(), ""]) != 0u8
+        assert std.json.decode<InstallEnd>(std.sys.Stdio.Capture.stdout_text()?)? == InstallEnd { step: "prepare", folder: "", left: 0 }
+        assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
         clear_stdio()
         assert run_cli(["add", missing.clone(), "", "", ""]) != 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()

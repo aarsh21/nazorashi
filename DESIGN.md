@@ -55,7 +55,7 @@ Controls are 32 to 36 pt tall with a radius of 8. Play is the exception at 44 pt
 
 ## One next action
 
-Give one action visual priority at each step. A selected game offers Play. An empty library offers Add games. A setup file offers Install, then its progress, then the installed game.
+Give one action visual priority at each step. A selected game offers Play. An empty library offers Add games. A setup file shows what will be installed and where, offers Install, then its progress, then the installed game.
 
 Put a game’s less common tools behind More, one row each.
 
@@ -68,6 +68,8 @@ Put a game’s ProtonDB tier on its own quiet line under the title, never over t
 ## Library, adding games and settings
 
 Import nothing unasked. Leave a possible game unticked, say why it was recognized, and keep the player’s ticks when looking again.
+
+Say what stops an install, such as a missing part, too little space or no Wine, before Install can be pressed. Show a percentage only when the full size is known. Otherwise show the stage, the amount written and the time. When a setup stops or fails, name the step, say what was left behind and keep its path.
 
 Install runs the setup, then adds the game by itself. Ask which program starts the game only when several could. Give each game its own Windows folder by default. Ask before anything that deletes files or could lose progress, name what is affected, and give keyboard focus to the safe choice. Keep removing a library entry separate from deleting files.
 

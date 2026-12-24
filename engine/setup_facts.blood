@@ -1,0 +1,529 @@
+namespace engine
+
+const HEAD_BYTES: u64 = 131072
+const RESOURCE_BYTES: u64 = 8388608
+const LISTING_BYTES: u64 = 134217728
+const UNPACKER_BYTES: u64 = 67108864
+const PARTS_MAX: u64 = 999
+const UNKNOWN_SPACE: u64 = std.u64.MAX
+
+@derive(std.Json, Eq)
+pub struct Inspect {
+    pub title: str
+    pub bytes: u64
+    pub bins: u64
+    pub incomplete: bool
+    pub kind: str = "windows"
+    pub store: str = ""
+    pub missing: str = ""
+    pub short: bool = false
+    pub need: u64 = 0
+    pub exact: bool = false
+    pub quiet: bool = false
+    pub folder: str = ""
+    pub free: u64 = UNKNOWN_SPACE
+    pub trouble: str = ""
+    pub occupied: bool = false
+    pub blocked: str = ""
+}
+
+struct Shell {
+    label: str = ""
+    script: str = ""
+    payload: u64 = 0
+    packed: u64 = 0
+    evaluated: bool = false
+    quoted: bool = false
+    no_terminal: bool = false
+}
+
+struct Listing {
+    bytes: u64 = 0
+    start: bool = false
+    mojo: bool = false
+}
+
+struct Slices {
+    total: u64 = 0
+    known: bool = false
+    count: u64 = 0
+    bytes: u64 = 0
+}
+
+priv fn read_part(path: str, at: u64, bytes: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let body = std.bytes.Bytes.new()
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return [] }
+    defer std.sys.Fs.close_quiet(move fd)
+    while body.len() < bytes {
+        let got = std.sys.Fs.read_at(fd, at + body.len(), bytes - body.len(), mut body) catch { std.sys.IoError { .. } => return [] }
+        if got == 0 { break }
+    }
+    std.bytes.Bytes.into_vec(move body)
+}
+
+priv fn index_of(body: Vec<u8>, from: u64, needle: Vec<u8>) -> Option<u64> {
+    if from > body.len() || needle.is_empty() { return .None }
+    let at = std.bytes.find(body, from, body.len(), needle)
+    if at < body.len() { .Some(at) } else { .None }
+}
+
+priv fn plain_text(body: Vec<u8>, from: u64, to: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in from..std.num.min(to, body.len()) { out.push_byte(if body[i] == 0 || body[i] > 126 { '?' } else { body[i] }) }
+    out.to_str() ?? ""
+}
+
+priv fn between(text: str, start: str, end: str) -> str {
+    let at = text.find(start) catch { NotFound { .. } => return "" }
+    let from = at + start.len()
+    let to = text.find_from(end, from) catch { NotFound { .. } => return "" }
+    text[from..to].clone()
+}
+
+priv fn is_version(word: str) -> bool {
+    let bare = if word.len() > 1 && ascii_lower(word.byte(0)) == 'v' { word[1..].clone() } else { word.clone() }
+    if bare.is_empty() || !std.text.is_ascii_digit(bare.byte(0)) { return false }
+    bare.contains(".") || bare.len() < word.len()
+}
+
+priv fn capitalized(text: str) -> str {
+    if std.text.lower(text) != text { return text.clone() }
+    let out = ""
+    for i in 0..text.len() {
+        if !text.is_char_boundary(i) { continue }
+        let first = i == 0 || text.byte(i - 1) == ' '
+        let c = text.byte(i)
+        if first && c >= 'a' && c <= 'z' { out.push(std.text.from_scalar(c.to_u32() - 32)) } else { out.push(text[i..char_end(text, i)]) }
+    }
+    out
+}
+
+priv fn file_title(stem: str) -> str {
+    let raw = stem.clone()
+    for start in ["setup_", "setup-", "gog_"] { if ascii_starts_with(raw, start) && raw.len() > start.len() { raw = raw[start.len()..].clone() } }
+    let spaced = raw.replace("_", " ")
+    if !spaced.contains(" ") && !is_version(spaced) { spaced = spaced.replace("-", " ") }
+    let kept: Vec<str> = []
+    for word in spaced.split(" ") {
+        if word.is_empty() { continue }
+        if !kept.is_empty() && (is_version(word) || word.starts_with("(") || word.starts_with("[")) { break }
+        kept.push(word.clone())
+    }
+    capitalized(tidy_title(std.text.join(kept, " ")))
+}
+
+priv fn is_plain_setup(stem: str) -> bool { ascii_equals(stem, "setup") || ascii_equals(stem, "install") || ascii_equals(stem, "installer") }
+
+priv fn product_title(raw: str) -> str {
+    let name = raw.trim().clone()
+    for end in [" Setup", " Installer", " (GOG.com)"] { if ascii_ends_with(name, end) { name = name[0..name.len() - end.len()].trim().clone() } }
+    let low = std.text.lower(name)
+    for word in ["", "setup", "install", "installer", "installshield", "setup launcher", "inno setup"] { if low == word { return "" } }
+    if name.len() > 256 || has_nul(name) { "" } else { name }
+}
+
+priv fn exe_resources(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    let head = read_part(path, 0, 65536)
+    let pe = le_at(head, 60, 4)
+    if head.len() < 256 || head[0] != 'M' || head[1] != 'Z' || le_at(head, pe, 4) != 0x4550 { return [] }
+    let table = pe + 24 + le_at(head, pe + 20, 2)
+    for i in 0..std.num.min(le_at(head, pe + 6, 2), 96) {
+        let at = table + i * 40
+        if le_at(head, at, 8) == 0x637273722E { return read_part(path, le_at(head, at + 20, 4), std.num.min(le_at(head, at + 16, 4), RESOURCE_BYTES)) }
+    }
+    []
+}
+
+priv fn resource_text(body: Vec<u8>, key: str) -> str {
+    let needle: Vec<u8> = []
+    for b in std.bytes.of_str("$key\0") {
+        needle.push(b)
+        needle.push(0)
+    }
+    let from: u64 = 0
+    while index_of(body, from, needle) is .Some(at) {
+        from = at + needle.len()
+        if at < 6 || le_at(body, at - 4, 2) == 0 { continue }
+        let start = (from + 3) & ~3u64
+        let text = link_text(body, start, start + 1024, true).trim().clone()
+        if !text.is_empty() { return text }
+    }
+    ""
+}
+
+@overflow(wrap)
+priv fn crc_of(body: Vec<u8>, from: u64, to: u64) -> u64 {
+    let crc: u64 = 0xFFFFFFFF
+    for i in from..to {
+        crc = crc ^ body[i].to_u64()
+        for _ in 0..8 { crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB88320 } else { crc >> 1 } }
+    }
+    crc ^ 0xFFFFFFFF
+}
+
+priv fn inno_block(setup: str, at: u64) -> (u64, bool) needs { std.sys.Fs } {
+    let head = read_part(setup, at, 9)
+    if head.len() < 9 || crc_of(head, 4, 9) != le_at(head, 0, 4) { return (0, false) }
+    (le_at(head, 4, 4), head[8] == 1)
+}
+
+priv fn inno_locations(body: Vec<u8>, slices: Slices) -> Slices {
+    for size in 72u64..96u64 {
+        if body.is_empty() || body.len() % size != 0 { continue }
+        let count: u64 = 0
+        let bytes: u64 = 0
+        let last_first: u64 = 0
+        let sound = for i in 0..body.len() / size {
+            let at = i * size
+            let (first, last) = (le_at(body, at, 4), le_at(body, at + 4, 4))
+            let length = le_at(body, at + 20, 8)
+            if first > last || last >= PARTS_MAX || first < last_first || length > 1u64 << 42 { break false }
+            last_first = first
+            count = std.num.max(count, last + 1)
+            bytes += length
+        } else { true }
+        if sound { return Slices { total: slices.total, known: true, count, bytes } }
+    }
+    slices
+}
+
+priv fn inno_slices(setup: str, resources: Vec<u8>) -> Slices needs { std.sys.Fs } {
+    let none = Slices {}
+    let mark: Vec<u8> = [0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0xCD, 0xE6, 0xD7, 0x7B, 0x0B, 0x2A]
+    let .Some(at) = index_of(resources, 0, mark) else { return none }
+    if le_at(resources, at + 12, 4) != 1 { return none }
+    let start = le_at(resources, at + 32, 4)
+    let spanned = le_at(resources, at + 36, 4) == 0
+    let found = Slices { total: le_at(resources, at + 16, 4) }
+    if !spanned || !plain_text(read_part(setup, start, 64), 0, 64).starts_with("Inno Setup Setup Data (") { return found }
+    let (first, _) = inno_block(setup, start + 64)
+    if first == 0 { return found }
+    let next = start + 73 + first
+    let (stored, squeezed) = inno_block(setup, next)
+    if stored == 0 || stored > RESOURCE_BYTES { return found }
+    let chunks = read_part(setup, next + 9, stored)
+    let body: Vec<u8> = []
+    for i in 0..chunks.len() { if i % 4100 >= 4 { body.push(chunks[i]) } }
+    let plain = if squeezed { lzma_decode(body, UNPACKER_BYTES) ?? [] } else { body }
+    inno_locations(plain, found)
+}
+
+priv fn cut_short(path: str, len: u64) -> bool needs { std.sys.Fs } {
+    let head = read_part(path, 0, 12)
+    len == 0 || (plain_text(head, 0, 7) == "idska32" && le_at(head, 8, 4) != len)
+}
+
+priv fn part_number(name: str, stem: str) -> u64 {
+    if !ascii_starts_with(name, "$stem-") { return 0 }
+    let rest = std.text.lower(name[stem.len() + 1..])
+    let end = rest.find(".bin") catch { NotFound { .. } => return 0 }
+    let n = std.num.parse_u64(rest[0..end]) ?? 0
+    if n > PARTS_MAX { 0 } else { n }
+}
+
+priv fn missing_part(dir: str, stem: str, entries: Vec<std.sys.DirEntry>, slices: Slices) -> (str, bool) needs { std.sys.Fs } {
+    let last = slices.count
+    let whole: Map<u64, str> = Map.new()
+    for e in entries {
+        if ascii_starts_with(e.name, "$stem-1a.") { return ("", false) }
+        let n = part_number(e.name, stem)
+        if n == 0 { continue }
+        if ascii_ends_with(e.name, ".bin") && !(e.kind is .Dir) { whole.insert(n, e.name.clone()) }
+        if !slices.known { last = std.num.max(last, n) }
+    }
+    for n in 1..=last {
+        let .Some(name) = whole.lookup(n) else { return ("$stem-$n.bin", false) }
+        let path = std.path.join(dir, name)
+        let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return (name, false) }
+        if cut_short(path, st.len) { return (name, true) }
+    }
+    ("", false)
+}
+
+priv fn inspect_windows(setup: str, len: u64) -> Inspect needs { std.sys.Fs } fails { EngineError } {
+    let dir = parent_dir(setup)
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That installer folder can't be read: ${kind.message()}" },
+    }
+    let name = base_name(setup)
+    let stem = stem_of(name)
+    let alone = is_plain_setup(stem)
+    let resources = exe_resources(setup)
+    let slices = inno_slices(setup, resources)
+    let product = product_title(resource_text(resources, "ProductName"))
+    let title = if !product.is_empty() { product } else if alone { inspect_title(setup) } else { file_title(stem) }
+    let gog = ascii_contains(resource_text(resources, "CompanyName"), "GOG")
+    let total = len
+    let bins: u64 = 0
+    let incomplete = false
+    let numbers: Vec<u64> = []
+    for e in entries {
+        if !(e.kind is .File) || (!alone && !ascii_starts_with(e.name, "$stem-") && !ascii_starts_with(e.name, "$stem.bin")) { continue }
+        for marker in [".bin.part", ".bin.!qb", ".bin.!ut", ".bin.aria2", ".bin.crdownload", ".bin.partial"] {
+            if ascii_ends_with(e.name, marker) { incomplete = true }
+        }
+        let maybe = fg_bin_number(e.name)
+        if maybe is .Some(n) { if !numbers.contains(n) { numbers.push(n) } }
+        if e.name == name || !ascii_ends_with(e.name, ".bin") { continue }
+        let st = std.sys.Fs.stat(std.path.join(dir, e.name)) catch { std.sys.IoError { .. } => continue }
+        if !(st.kind is .File) { continue }
+        if st.len == 0 && maybe.is_some() { incomplete = true }
+        total = saturating_add(total, st.len)
+        bins += 1
+    }
+    for n in numbers { if n == 0 || n > numbers.len() { incomplete = true } }
+    let (missing, short) = if len < slices.total { (name, true) } else { missing_part(dir, stem, entries, slices) }
+    Inspect {
+        title, bytes: total, bins, incomplete: incomplete || !missing.is_empty(), store: if gog { "GOG" } else { "" },
+        missing, short, need: std.num.max(total, slices.bytes),
+    }
+}
+
+priv fn shell_header(setup: str) -> Option<Shell> needs { std.sys.Fs } {
+    let head = read_part(setup, 0, HEAD_BYTES)
+    let loose = plain_text(head, 0, head.len())
+    if !loose.starts_with("#!") || !loose.contains("generated using Makeself") { return .None }
+    let old = std.num.parse_u64(between(loose, "head -n ", " ").trim()) ?? 0
+    let lines = if old > 0 { old } else { std.num.parse_u64(between(loose, "skip=\"", "\"").trim()) ?? 0 }
+    if lines == 0 { return .None }
+    let end: u64 = 0
+    for _ in 0..lines {
+        let at = std.bytes.find_byte(head, end, head.len(), '\n')
+        if at >= head.len() { return .None }
+        end = at + 1
+    }
+    let text = std.text.from_utf8_slice(head[0..end]) catch { std.Malformed { .. } => plain_text(head, 0, end) }
+    let packed: u64 = 0
+    for size in between(text, "filesizes=\"", "\"").split(" ") { packed += std.num.parse_u64(size.trim()) ?? 0 }
+    let bare = false
+    let quoted = false
+    for line in text.lines() {
+        if !line.contains("$$scriptargs") || !line.contains("eval ") { continue }
+        if line.contains("$$*") { bare = true } else if line.contains("$$@\"") || line.contains("$$@\\\"") { quoted = true }
+    }
+    .Some(Shell {
+        label: between(text, "label=\"", "\""), script: base_name(between(text, "script=\"", "\"")), payload: end, packed,
+        evaluated: bare, quoted: quoted && !bare, no_terminal: text.contains("--nox11)"),
+    })
+}
+
+priv fn forwards_quoted(setup: str, shell: Shell) -> bool needs { std.sys.Fs } {
+    if shell.packed == 0 || shell.packed > UNPACKER_BYTES { return false }
+    let tar = (try std.compress.gzip.decompress(read_part(setup, shell.payload, shell.packed), UNPACKER_BYTES)).ok() ?? []
+    let at: u64 = 0
+    while at + 512 <= tar.len() && tar[at] != 0 {
+        let name = plain_text(tar, at, at + 100).split("?")[0].clone()
+        let size: u64 = 0
+        for i in at + 124..at + 135 { if tar[i] >= '0' && tar[i] <= '7' { size = size * 8 + (tar[i] - '0').to_u64() } }
+        if base_name(name) == shell.script { return plain_text(tar, at + 512, at + 512 + size).contains("\"$$@\"") }
+        at += 512 + (size + 511) / 512 * 512
+    }
+    false
+}
+
+priv fn archive_listing(setup: str, len: u64) -> Option<Listing> needs { std.sys.Fs } {
+    let from = if len > 66000 { len - 66000 } else { 0 }
+    let tail = read_part(setup, from, 66000)
+    let end = tail.len()
+    let last = loop {
+        if end < 22 { return .None }
+        end -= 1
+        if end + 21 < tail.len() && le_at(tail, end, 4) == 0x06054B50 && end + 22 + le_at(tail, end + 20, 2) == tail.len() { break end }
+    }
+    let count = le_at(tail, last + 10, 2)
+    let size = le_at(tail, last + 12, 4)
+    let stop = from + last
+    if last >= 76 && le_at(tail, last - 20, 4) == 0x07064B50 && le_at(tail, last - 76, 4) == 0x06064B50 {
+        count = le_at(tail, last - 76 + 32, 8)
+        size = le_at(tail, last - 76 + 40, 8)
+        stop = from + last - 76
+    }
+    if size > stop || size > LISTING_BYTES { return .None }
+    let body = read_part(setup, stop - size, size)
+    let out = Listing {}
+    let at: u64 = 0
+    for _ in 0..count {
+        if le_at(body, at, 4) != 0x02014B50 { return .None }
+        let bytes = le_at(body, at + 24, 4)
+        let (named, extra, note) = (le_at(body, at + 28, 2), le_at(body, at + 30, 2), le_at(body, at + 32, 2))
+        let name = plain_text(body, at + 46, at + 46 + named)
+        let field = at + 46 + named
+        while bytes == 0xFFFFFFFF && field + 4 <= at + 46 + named + extra {
+            if le_at(body, field, 2) == 1 {
+                bytes = le_at(body, field + 4, 8)
+                break
+            }
+            field += 4 + le_at(body, field + 2, 2)
+        }
+        if name.starts_with("data/") { out.bytes = saturating_add(out.bytes, bytes) }
+        if name == "data/noarch/start.sh" { out.start = true }
+        if name.starts_with("scripts/mojosetup_") { out.mojo = true }
+        at += 46 + named + extra + note
+    }
+    .Some(out)
+}
+
+priv fn is_shell_setup(path: str) -> bool needs { std.sys.Fs } {
+    let head = plain_text(read_part(path, 0, 4096), 0, 4096)
+    head.starts_with("#!") && head.contains("generated using Makeself") && ascii_contains(between(head, "script=\"", "\""), "mojo")
+}
+
+priv fn inspect_linux(setup: str, len: u64) -> Inspect needs { std.sys.Fs } fails { EngineError } {
+    let .Some(shell) = shell_header(setup) else {
+        fail EngineError { text: "This script isn't a game installer Nazorashi knows. Choose a GOG .sh installer or a Windows setup program." }
+    }
+    let listed = archive_listing(setup, len)
+    let list = listed ?? Listing {}
+    if !list.mojo && !ascii_contains(shell.script, "mojo") {
+        fail EngineError { text: "This installer isn't made with MojoSetup, so Nazorashi can't run it." }
+    }
+    let gog = ascii_contains(shell.label, "GOG.com")
+    let title = product_title(shell.label)
+    let whole = listed.is_some() && list.mojo
+    Inspect {
+        title: if title.is_empty() { file_title(stem_of(base_name(setup))) } else { title },
+        bytes: len, bins: 0, incomplete: !whole, kind: "linux", store: if gog { "GOG" } else { "" },
+        missing: if whole { "" } else { base_name(setup) }, short: !whole,
+        need: std.num.max(len, list.bytes), exact: list.start, quiet: list.start && (shell.evaluated || shell.quoted),
+    }
+}
+
+priv fn inspect_setup(raw: str) -> Inspect needs { std.sys.Fs } fails { EngineError } {
+    let setup = resolve_file(raw, "installer")?
+    let st = std.sys.Fs.stat(setup) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That installer can't be read: ${kind.message()}" },
+    }
+    if ascii_ends_with(setup, ".sh") { inspect_linux(setup, st.len)? } else { inspect_windows(setup, st.len)? }
+}
+
+priv fn folder_name(title: str) -> str {
+    let out = ""
+    for c in title.chars() { out.push(if c < 32 || c == 127 || c == 47 || c == 92 { "-" } else { std.text.from_scalar(c) }) }
+    while out.starts_with(".") { out = out[1..].clone() }
+    let kept = out.trim().clone()
+    if kept.is_empty() { "Game" } else { kept }
+}
+
+priv fn game_folder(raw: str, setup: str, title: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if raw.trim().is_empty() {
+        let safe = if shell_header(setup) is .Some(shell) { forwards_quoted(setup, shell) } else { false }
+        let (first, gap) = if safe { (folder_name(title), " ") } else { (title_slug(title), "-") }
+        for n in 1u64..100u64 {
+            let path = std.path.join(home, "Games/$first${if n == 1 { "" } else { "$gap$n" }}")
+            if !(std.sys.Fs.exists(path) ?? false) || (is_directory(path) && !is_occupied(path)) { return path }
+        }
+        return std.path.join(home, "Games/$first")
+    }
+    let given = raw.trim().clone()
+    let full = if given.starts_with("~/") { "$home${given[1..]}" } else { given }
+    if !std.path.is_abs(full) { fail EngineError { text: "Enter the folder's full path." } }
+    std.path.normalize(full)
+}
+
+priv fn folder_trouble(folder: str, setup: str) -> str needs { std.sys.Fs } {
+    if protected_path(folder) || folder.len() > 1024 { return "Games can't be installed in this folder. Choose another one." }
+    let spaced = folder.contains(" ") || folder.contains("\t")
+    if spaced && shell_header(setup) is .Some(shell) && !forwards_quoted(setup, shell) { return "This installer can't use a folder with spaces in its path. Choose another one." }
+    if (std.sys.Fs.exists(folder) ?? false) && !is_directory(folder) { return "A file already has this name. Choose another folder." }
+    ""
+}
+
+priv fn is_occupied(folder: str) -> bool needs { std.sys.Fs } { is_directory(folder) && !(std.sys.Fs.list(folder) ?? []).is_empty() }
+
+priv fn plan_setup(raw: str, folder: str) -> Inspect needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let setup = resolve_file(raw, "installer")?
+    let info = inspect_setup(setup)?
+    let storage = storage_paths()?
+    if info.kind == "linux" {
+        let chosen: Result<str, EngineError> = try { game_folder(folder, setup, info.title)? }
+        match chosen {
+            .Ok(path) => info.folder = path,
+            .Err(EngineError { text }) => {
+                info.folder = folder.clone()
+                info.trouble = text
+                return info
+            },
+        }
+        info.trouble = folder_trouble(info.folder, setup)
+        info.occupied = is_occupied(info.folder)
+    } else {
+        info.folder = if load_settings(storage).own_prefix { own_prefix_place(storage, setup, info.title)?.0 } else { storage.prefix.clone() }
+        let ready: Result<(), EngineError> = try { let _ = windows_base_command(setup, default_runtime_config(), parent_dir(setup), info.folder)? }
+        if ready is .Err(EngineError { text }) { info.blocked = text }
+    }
+    let space = available_space(info.folder) catch { EngineError { .. } => return info }
+    info.free = space.bytes
+    info
+}
+
+priv fn windows_word(raw: str) -> str { "\"${raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "\\$$").replace("`", "\\`")}\"" }
+
+priv fn windows_words(line: str) -> str {
+    let out: Vec<str> = []
+    let word = ""
+    let quoted = false
+    let open = false
+    for c in line.chars() {
+        if c == 34 {
+            quoted = !quoted
+            open = true
+        } else if c == 32 && !quoted {
+            if open { out.push(windows_word(word)) }
+            word = ""
+            open = false
+        } else {
+            word.push(std.text.from_scalar(c))
+            open = true
+        }
+    }
+    if open { out.push(windows_word(word)) }
+    std.text.join(out, " ")
+}
+
+priv fn gog_game(dir: str) -> Option<(str, str, str, str)> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return .None }
+    for e in entries {
+        if !(e.kind is .File) || !ascii_starts_with(e.name, "goggame-") || !ascii_ends_with(e.name, ".info") { continue }
+        let text = std.sys.Fs.read_text(std.path.join(dir, e.name)) catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        if text.len() > 1048576 { continue }
+        let found = try { gog_task(text)? } catch { std.json.Bad { .. } => Option<(str, str, str, str)>.None }
+        if found.is_some() { return found }
+    }
+    .None
+}
+
+priv fn gog_task(text: str) -> Option<(str, str, str, str)> fails { std.json.Bad } {
+    let top = std.json.Cursor.new(text)
+    let id = top.str_or("gameId", "")?
+    if id.is_empty() || top.str_or("rootGameId", id)? != id { return .None }
+    let name = top.str_or("name", "")?
+    let .Some(tasks) = top.opt_field("playTasks")? else { return .None }
+    while tasks.next_elem()? is .Some(task) {
+        if !task.bool_or("isPrimary", false)? || task.str_or("type", "")? != "FileTask" { continue }
+        let slash = task.str_or("path", "")?.replace("\\", "/")
+        return .Some((name, slash, task.str_or("arguments", "")?, task.str_or("workingDir", "")?.replace("\\", "/")))
+    }
+    .None
+}
+
+test "file names become titles without versions" {
+    assert file_title("setup_the_witcher_3_4.04_(64bit)_(12345)") == "The Witcher 3" && file_title("setup_tide") == "Tide"
+    assert file_title("hidden_lantern_1_2_0") == "Hidden Lantern 1 2 0" && file_title("Dead-Cells-Setup") == "Dead Cells Setup"
+    assert file_title("setup_1.0") == "1 0" && file_title("Braid v1.5") == "Braid"
+    assert product_title("Tide Setup  ") == "Tide" && product_title("Setup") == "" && product_title("Hidden Lantern (GOG.com)") == "Hidden Lantern"
+}
+
+test "parts are numbered from their setup's name" {
+    assert part_number("setup_tide-2.bin", "setup_tide") == 2 && part_number("setup_tide-12.BIN.part", "setup_tide") == 12
+    assert part_number("setup_tide_2-1.bin", "setup_tide") == 0 && part_number("setup_tide-1a.bin", "setup_tide") == 0
+}
+
+test "GOG's own start task keeps its arguments and working folder" {
+    let info = "{\"gameId\":\"7\",\"rootGameId\":\"7\",\"name\":\"Tide\",\"playTasks\":[{\"type\":\"URLTask\",\"isPrimary\":true},{\"type\":\"FileTask\",\"isPrimary\":true,\"path\":\"DOSBOX\\\\dosbox.exe\",\"workingDir\":\"DOSBOX\",\"arguments\":\"-conf \\\"..\\\\my tide.conf\\\" -c exit\"}]}"
+    let .Some(task) = gog_task(info)? else { assert false; return }
+    assert task.0 == "Tide" && task.1 == "DOSBOX/dosbox.exe" && task.3 == "DOSBOX"
+    let words = split_launch(windows_words(task.2)) catch { EngineError { .. } => [] }
+    assert [w.text.clone() for w in words] == ["-conf", "..\\my tide.conf", "-c", "exit"]
+    assert gog_task(info.replace("\"rootGameId\":\"7\"", "\"rootGameId\":\"8\""))?.is_none()
+}

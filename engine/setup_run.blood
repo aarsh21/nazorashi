@@ -1,0 +1,286 @@
+namespace engine
+
+const TERMINAL_UNLOCK: u64 = 0x40045431
+const TERMINAL_NUMBER: u64 = 0x80045430
+const TERMINAL_PLAIN: i32 = 256
+const TERMINAL_PAUSE_NS: u64 = 20000000
+const PROGRESS_PAUSE_NS: u64 = 900000000
+const FOLDER_ENTRIES_MAX: u64 = 1000000
+const FOLDER_VARIABLE: str = "NAZORASHI_FOLDER"
+
+@derive(std.Json)
+struct InstallWatch {
+    step: str = "prepare"
+    started: u64 = 0
+    folder: str = ""
+    base: u64 = 0
+    total: u64 = 0
+}
+
+@derive(std.Json)
+struct InstallProgress {
+    step: str = ""
+    seconds: u64 = 0
+    written: u64 = 0
+    total: u64 = 0
+}
+
+@derive(std.Json, Eq)
+struct InstallEnd {
+    step: str
+    folder: str
+    left: u64
+    log: str = ""
+}
+
+priv fn watch_path(storage: Storage) -> str { std.path.join(storage.root, "install-progress.json") }
+
+priv fn watch_load(storage: Storage) -> Option<InstallWatch> needs { std.sys.Fs } {
+    let text = session_read_text(watch_path(storage)) ?? ""
+    (try std.json.decode<InstallWatch>(text)).ok()
+}
+
+priv fn watch_save(storage: Storage, watch: InstallWatch) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.write_atomic(watch_path(storage), std.bytes.of_str(std.json.encode(watch)))
+}
+
+priv fn install_phase(storage: Storage, step: str) needs { std.sys.Fs } {
+    let .Some(watch) = watch_load(storage) else { return }
+    watch.step = step.clone()
+    watch_save(storage, watch)
+}
+
+priv fn install_target(storage: Storage, folder: str, base: u64, total: u64) needs { std.sys.Fs } {
+    let .Some(watch) = watch_load(storage) else { return }
+    watch.folder = folder.clone()
+    watch.base = base
+    watch.total = total
+    watch_save(storage, watch)
+}
+
+priv fn folder_bytes(folder: str) -> u64 needs { std.sys.Fs } {
+    let queue: Vec<str> = [folder.clone()]
+    let next: u64 = 0
+    let seen: u64 = 0
+    let bytes: u64 = 0
+    while next < queue.len() && seen < FOLDER_ENTRIES_MAX {
+        let here = queue[next].clone()
+        next += 1
+        let entries = std.sys.Fs.list(here) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            seen += 1
+            let path = std.path.join(here, e.name)
+            if e.kind is .Dir { queue.push(path) } else if e.kind is .File {
+                let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+                bytes = saturating_add(bytes, st.len)
+            }
+        }
+    }
+    bytes
+}
+
+priv fn wall_seconds() -> u64 needs { std.sys.Clock } { (std.num.max(std.sys.Clock.wall().ns, 0) / 1000000000).to_u64() }
+
+priv fn written_so_far(watch: InstallWatch) -> u64 needs { std.sys.Fs } {
+    if watch.folder.is_empty() { return 0 }
+    let now = folder_bytes(if watch.total == 0 && is_directory("${watch.folder}/drive_c") { "${watch.folder}/drive_c" } else { watch.folder })
+    if now > watch.base { now - watch.base } else { 0 }
+}
+
+priv fn install_progress() -> InstallProgress needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    std.time.sleep(std.time.nanos(PROGRESS_PAUSE_NS))
+    let .Some(watch) = watch_load(storage_paths()?) else { return InstallProgress {} }
+    let now = wall_seconds()
+    InstallProgress {
+        step: watch.step.clone(), seconds: if now > watch.started { now - watch.started } else { 0 },
+        written: if watch.step == "prepare" { 0 } else { written_so_far(watch) }, total: watch.total,
+    }
+}
+
+pub fn run_install(args: Vec<str>) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.tasks.Tasks } { exit_code(try { install_cli(args)? }) }
+
+priv fn install_cli(args: Vec<str>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.tasks.Tasks } fails { EngineError } {
+    if args.len() != 3 && args.len() != 4 { fail EngineError { text: "Usage: install SETUP_PATH PREFIX [OPTIONS]" } }
+    let (setup, prefix, options) = (args[1].clone(), args[2].clone(), args.get_cloned(3) ?? "")
+    let storage = storage_paths()?
+    let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    ensure_private_dir(storage.root)?
+    watch_save(storage, InstallWatch { started: wall_seconds() })
+    defer { let _ = session_remove_file(watch_path(storage)) }
+    let done: Result<InstallReport, EngineError> = try {
+        if ascii_ends_with(setup, ".sh") { install_native(storage, setup, setup_settings(options)?)? } else { install_setup(setup, prefix, options)? }
+    }
+    match done {
+        .Ok(report) => write_json(report)?,
+        .Err(EngineError { text }) => {
+            let watch = watch_load(storage) ?? InstallWatch {}
+            let log = installer_log(storage)
+            let fresh = if (try std.sys.Fs.stat(log)).ok() is .Some(st) { (st.changed.ns / 1000000000).to_u64() >= watch.started } else { false }
+            write_json(InstallEnd { step: watch.step.clone(), folder: watch.folder.clone(), left: written_so_far(watch), log: if fresh { log } else { "" } })?
+            fail EngineError { text }
+        },
+    }
+}
+
+priv fn replace_stdin(path: str) -> bool needs { std.os.Libc } {
+    std.os.close_quiet(std.os.from_raw(0))
+    let fd = std.os.Libc.open(path, std.os.O_RDWR | TERMINAL_PLAIN, 0u32) catch { std.os.Errno { .. } => return false }
+    fd == 0
+}
+
+priv fn open_terminal() -> (i32, str) needs { std.os.Libc } fails { std.os.Errno } {
+    let master = std.os.Libc.open("/dev/ptmx", std.os.O_RDWR | std.os.O_CLOEXEC | std.os.O_NONBLOCK | TERMINAL_PLAIN, 0u32)?
+    let value = std.os.SockValue { bytes: [0u8; 128] }
+    let _ = std.os.Libc.ioctl(master, TERMINAL_UNLOCK, mut value)?
+    let _ = std.os.Libc.ioctl(master, TERMINAL_NUMBER, mut value)?
+    (master, "/dev/pts/${std.os.SockValue.load_u32_le(value, 0)}")
+}
+
+priv fn copy_terminal(master: i32, log: str, done: std.sync.Channel<bool>) needs { std.os.Libc, std.sys.Clock } {
+    let out = std.os.Libc.open(log, std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CLOEXEC, 0u32) catch { std.os.Errno { .. } => -1 }
+    loop {
+        let body: [u8; 4096] = [0u8; 4096]
+        let last = done.try_recv() is .Ok(_)
+        let got = std.os.Libc.read(master, mut body) catch { std.os.Errno { code } => if code == std.os.EAGAIN && !last { 0 } else { -1 } }
+        if got < 0 { break }
+        if got == 0 { std.time.sleep(std.time.nanos(TERMINAL_PAUSE_NS)) } else if out >= 0 { let _ = try std.os.write_raw_all(out, body[0..got.to_u64()]) }
+        if last { let _ = done.try_send(true) }
+    }
+    if out >= 0 { std.os.close_quiet(std.os.from_raw(out)) }
+    std.os.close_quiet(std.os.from_raw(master))
+}
+
+priv fn run_native(storage: Storage, token: str, move cmd: std.sys.Command, log: str, window: bool) -> RunOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { std.sys.IoError } {
+    if window {
+        let _ = replace_stdin("/dev/null")
+        cmd.stdout = .File { path: log.clone(), append: true }
+        cmd.stderr = .MergeStdout
+        return run_installer_session(storage.root, token, move cmd)?
+    }
+    let broken = std.sys.io(std.sys.IoKind.Invalid, "/dev/ptmx")
+    let (master, path) = open_terminal() catch { std.os.Errno { .. } => fail broken }
+    if !replace_stdin(path) { fail broken }
+    let _ = try std.os.write_raw_all(master, [4u8; 64])
+    cmd.stdout = .File { path: path.clone(), append: true }
+    cmd.stderr = .MergeStdout
+    let done = std.sync.Channel.new<bool>(2)
+    let result: Result<RunOutcome, std.sys.IoError> = scope {
+        let reader = fork { copy_terminal(master, log, done) }
+        let ran: Result<RunOutcome, std.sys.IoError> = try { run_installer_session(storage.root, token, move cmd)? }
+        let _ = replace_stdin("/dev/null")
+        let _ = done.try_send(true)
+        reader.join_ok()
+        move ran
+    }
+    std.sync.Channel.release(move done)
+    match move result {
+        .Ok(outcome) => outcome,
+        .Err(e) => fail e,
+    }
+}
+
+priv fn native_reason(log: str, code: u8) -> str needs { std.sys.Fs } {
+    let said = ""
+    for line in (session_read_text(log) ?? "").lines() { if line.starts_with("NOTICE: ") { said = line[8..].trim().clone() } }
+    if said.is_empty() || said.len() > 200 { "The installer exited with code $code." } else { "It reported: $said" }
+}
+
+priv fn native_setup_command(setup: str, shell: Shell, folder: str, window: bool) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, setup)
+    if shell.no_terminal { std.sys.arg(mut cmd, "--nox11") }
+    let env = env_list(.None)
+    if !window {
+        env_put(mut env, "MOJOSETUP_UI", "stdio")
+        env_put(mut env, "TERM", "xterm")
+    }
+    std.sys.arg(mut cmd, "--")
+    if !window { for word in ["--i-agree-to-all-licenses", "--noreadme", "--nooptions", "--noprompt"] { std.sys.arg(mut cmd, word) } }
+    if shell.evaluated { std.sys.arg(mut cmd, "--destination=\"$$$FOLDER_VARIABLE\"") } else if shell.quoted { std.sys.arg(mut cmd, "--destination=$folder") }
+    env_put(mut env, FOLDER_VARIABLE, folder)
+    std.sys.in_dir(mut cmd, parent_dir(setup))
+    cmd.env = .Some(env)
+    cmd
+}
+
+priv fn native_programs(folder: str, title: str) -> (Vec<str>, str) needs { std.sys.Fs } {
+    let start = std.path.join(folder, "start.sh")
+    if !executable_path(start).is_empty() { return ([start.clone()], start) }
+    let queue: Vec<ScanDir> = [ScanDir { path: folder.clone(), depth: 0 }]
+    let found: Vec<Candidate> = []
+    let next: u64 = 0
+    while next < queue.len() && next < 512 && found.len() < 256 {
+        let here = queue[next].clone()
+        next += 1
+        let entries = std.sys.Fs.list(here.path) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            let path = std.path.join(here.path, e.name)
+            if e.kind is .Dir && here.depth < 3 && !e.name.starts_with(".") && e.name != "docs" && e.name != "support" { queue.push(ScanDir { path: path.clone(), depth: here.depth + 1 }) }
+            if !(e.kind is .File) || is_uninstaller_name(e.name) || e.name.contains(".so") || executable_path(path).is_empty() { continue }
+            let head = plain_text(read_part(path, 0, 4), 0, 4)
+            if !head.starts_with("#!") && !head.ends_with("ELF") { continue }
+            let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+            found.push(Candidate { path, bytes: st.len })
+        }
+    }
+    rank_programs(found, [], title)
+}
+
+priv fn native_title(folder: str, given: str) -> str needs { std.sys.Fs } {
+    let first = (session_read_text(std.path.join(folder, "gameinfo")) ?? "").split("\n")[0].trim().clone()
+    if first.is_empty() || first.len() > 256 { given.clone() } else { first }
+}
+
+priv fn install_native(storage: Storage, raw: str, config: SetupOptions) -> InstallReport
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks } fails { EngineError } {
+    let setup = resolve_file(raw, "installer")?
+    let info = inspect_setup(setup)?
+    if info.short { fail EngineError { text: "${info.missing} isn't complete. Download it again." } }
+    let .Some(shell) = shell_header(setup) else { fail EngineError { text: "That installer can't be read." } }
+    if !info.quiet && !config.window { fail EngineError { text: "This installer can't run by itself. Use its own window." } }
+    let title = if config.title.trim().is_empty() { info.title.clone() } else { config.title.trim().clone() }
+    let folder = game_folder(config.folder, setup, title)?
+    let trouble = folder_trouble(folder, setup)
+    if !trouble.is_empty() { fail EngineError { text: trouble } }
+    if !config.window && is_occupied(folder) { fail EngineError { text: "This folder already has files in it. Choose an empty or new one." } }
+    let log = installer_log(storage)
+    ensure_private_dir(parent_dir(log))?
+    ensure_private_file(log)?
+    let _ = try std.sys.Fs.write(log, [])
+    let token = begin_installer(storage.root) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "The installer session couldn't be started: ${kind.message()}" },
+    }
+    defer finish_installer(storage.root, token)
+    install_target(storage, folder, folder_bytes(folder), if info.exact { info.need } else { 0 })
+    install_phase(storage, "setup")
+    let cmd = native_setup_command(setup, shell, folder, config.window)
+    let env = env_list(cmd.env)
+    env_put(mut env, SETUP_MARK, token)
+    cmd.env = .Some(env)
+    let outcome = run_native(storage, token, move cmd, log, config.window) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: process_message("The installer", std.sys.io(kind, setup)) },
+    }
+    match outcome {
+        .Stopped => {
+            end_setup_children(token, true)
+            fail EngineError { text: STOPPED }
+        },
+        .Finished { output } => match output.status {
+            .Code(code) => if code != 0 { fail EngineError { text: native_reason(log, code) } },
+            .Signal(number) => fail EngineError { text: "The installer stopped with signal $number." },
+            .Unknown => fail EngineError { text: "The installer did not finish." },
+        },
+    }
+    install_phase(storage, "finish")
+    if !wait_for_setup(storage, token, true) {
+        end_setup_children(token, true)
+        fail EngineError { text: STOPPED }
+    }
+    let (programs, best) = native_programs(folder, title)
+    if programs.is_empty() { fail EngineError { text: "The installer finished, but there is no game in $folder." } }
+    InstallReport { prefix: "", programs, best, problem: "", title: native_title(folder, title) }
+}

@@ -29,6 +29,8 @@ struct SetupOptions {
     arguments: str = ""
     runner: str = ""
     title: str = ""
+    folder: str = ""
+    window: bool = false
 }
 
 priv fn emulator_media(path: str) -> bool {
