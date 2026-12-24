@@ -116,6 +116,10 @@ wine-fixture:
 wine-test: all wine-fixture
 	xvfb-run -a -s "-screen 0 1440x960x24" sh tests/wine.sh
 
+.PHONY: fitgirl-fixture
+fitgirl-fixture: all wine-fixture build/loopback
+	sh tests/fitgirl-fixture/prepare.sh
+
 install: all install-files
 install-files:
 	@for cmd in $(COMMANDS); do \
