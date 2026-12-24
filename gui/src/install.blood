@@ -52,6 +52,7 @@ priv fn install_actions(mut u: Ui) -> u64 needs { Gtk } {
     u.run = button(c"Install", c"go", c"app.run")
     Gtk.css(u.run, c"big")
     u.last = button(c"Choose game file…", c"line", c"app.installed")
+    Gtk.css(u.last, c"big")
     u.pick = button(c"Choose installer…", c"go", c"app.setup")
     u.setup.stop = button(c"Stop installer", c"line", c"app.stop-setup")
     Gtk.css(u.setup.stop, c"big")

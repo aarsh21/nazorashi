@@ -40,6 +40,8 @@ Discover also needs `curl`, found on `PATH`.
 | `src/look.blood` | the Discover page |
 | `src/packs.blood` | installer names, sizes and matching, with tests |
 | `src/install.blood` | the Install page |
+| `src/landing.blood` | setup progress, the result and adding the installed game |
+| `src/disc.blood` | the disc that spins while setup runs |
 | `src/recipe*.blood` | saved installer settings, argument validation and recipe editing |
 | `src/runtime*.blood` | Compatibility, runner selection, component installation and launch logs |
 | `src/sync.blood` | makes it show the state |
@@ -63,14 +65,16 @@ Neutrals are warm and quiet so covers carry the colour. Vermilion marks the next
 
 Install lists the installers already on this computer and takes one from setup file to library entry.
 
-- Scan Downloads or Scan folder finds setup programs. The folder is remembered in
+- Installers in Downloads are listed when the tab opens. Another folder is remembered in
   `$XDG_DATA_HOME/nazorashi/installer-folder` and searched again at launch, on opening the tab and on F5.
 - A name comes from the setup file or its folder, without bracketed tags or a version.
 - Sizes and missing data files come from `nazorashi-engine inspect`. An engine without it leaves them out.
 - Find cover sends the name to Steam. Use title and cover brings the answer back to the installer.
   Match an installer does the same from Discover, and picks the installer when exactly one has that title.
-- After setup, `nazorashi-engine candidates` offers the programs in the prefix that aren't in the library.
-  Choosing one fills in Add game. Another file opens the picker. Nothing starts by itself.
+- `nazorashi-engine install` compares the prefix before and after setup, reads new shortcuts and reports the prefix, the
+  programs and `best`. With `best` the game is added without a form and Play gets focus. Otherwise the page asks which
+  program starts it. Nothing starts by itself. While setup runs, the engine writes its step to `install-phase`.
+- The disc uses a frame clock tick only while it moves. Without animations it appears and leaves in place.
 
 ## Discover
 

@@ -795,10 +795,6 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
         A_SETUP_BACK => leave_setup(),
         A_SETUP_LOOK => dress_setup(),
         A_SETUP_FREE => drop_carried(),
-        A_SCAN_DOWNLOADS => {
-            let dir = downloads()
-            if !dir.is_empty() { scan(dir) }
-        },
         A_ALL => show_favorites(false),
         A_FAVORITES => show_favorites(true),
         A_CLEAR => {

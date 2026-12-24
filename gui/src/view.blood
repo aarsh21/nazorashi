@@ -35,7 +35,6 @@ pub const A_LOOK_STORE: u64 = 31
 pub const A_LOOK_GAME: u64 = 32
 pub const A_LOOK_FREE: u64 = 33
 pub const A_LOOK_CARRY: u64 = 34
-pub const A_SCAN_DOWNLOADS: u64 = 35
 pub const A_SETUP_BACK: u64 = 36
 pub const A_SETUP_LOOK: u64 = 37
 pub const A_SETUP_FREE: u64 = 38
@@ -149,7 +148,6 @@ pub fn actions(app: u64) needs { Gtk, Cb } {
     action(app, c"dc-retry", A_DC_RETRY, c"app.dc-retry", c"")
     action(app, c"dc-hide", A_DC_HIDE, c"app.dc-hide", c"")
     action(app, c"look-carry", A_LOOK_CARRY, c"app.look-carry", c"")
-    action(app, c"scan-downloads", A_SCAN_DOWNLOADS, c"app.scan-downloads", c"")
     action(app, c"setup-back", A_SETUP_BACK, c"app.setup-back", c"")
     action(app, c"setup-look", A_SETUP_LOOK, c"app.setup-look", c"")
     action(app, c"setup-free", A_SETUP_FREE, c"app.setup-free", c"")
