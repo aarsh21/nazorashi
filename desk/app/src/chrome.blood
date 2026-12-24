@@ -13,12 +13,40 @@ pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     v.text(key, text, id)
 }
 
-pub fn press(mut v: ui.View<Msg>, key: str, text: str, w: f32, h: f32, style: ui.Style, move msg: Msg) {
-    let look = v.style(ui.Style { font: ui.Font {}, color: .None, hover_color: .None, pressed_color: .None, ..style })
-    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: look }) { mut v =>
-        v.on_click(move msg)
-        let said = v.style(ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true })
-        v.text_box("text", text, .Hug, .Hug, said)
+const SINK_X: f32 = 1.5
+const SINK_Y: f32 = 1.0
+const RING: f32 = 3.0
+
+pub fn button_in(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, h: f32, style: ui.Style, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let sink = v.spring("press-$key", if id == c.held { 1.0 } else { 0.0 }, ui.motion.LEAD)
+    let ringed = id == c.focused
+    let (in_x, in_y) = if ringed { (RING, RING) } else { (SINK_X * sink, SINK_Y * sink) }
+    let ring = v.style(ui.Style { snap_children: true, radius: style.radius, border_w: 1.5, border: .Some(if ringed { c.focus } else { ui.Color.clear() }) })
+    v.row(key, ui.Box { w, h: .Fixed(h), pad: ui.Insets.xy(in_x, in_y), style: ring }) { mut v =>
+        v.on_click(msg.clone())
+        let face = v.style(ui.Style {
+            font: ui.Font {}, color: .None, hover_color: .None, pressed_color: .None, pad: ui.Insets.unset(), inherit_hover: true,
+            radius: if ringed { style.radius - RING } else { style.radius }, ..style
+        })
+        let side = if w is .Hug { style.pad.left - in_x } else { 0.0 }
+        v.row("face", ui.Box { w: if w is .Hug { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0), style: face }) { mut v =>
+            let said = v.style(ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true })
+            v.text_box("text", text, .Hug, .Hug, said)
+        }
+    }
+    v.on_key(.Enter, ui.Mods {}, msg.clone())
+    v.on_key(.Space, ui.Mods {}, move msg)
+}
+
+pub fn button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, h: f32, style: ui.Style, move msg: Msg) { button_in(mut v, c, key, text, .Hug, h, style, move msg) }
+
+pub fn meter(mut v: ui.View<Msg>, c: Ink, w: f32, part: f32) {
+    let track = v.style(ui.Style { bg: .Some(c.press), corners: .Capsule })
+    v.stack("track", ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: track }) { mut v =>
+        if part <= 0.0 { return }
+        let fill = v.style(ui.Style { bg: .Some(c.ink), corners: .Capsule })
+        v.rect("fill", ui.Box { w: .Fixed(std.num.max(4.0, w * std.num.min(part, 1.0))), h: .Fixed(4.0), style: fill })
     }
 }
 
@@ -36,11 +64,15 @@ priv fn mark(mut v: ui.View<Msg>, dark: bool) {
 }
 
 priv fn link(mut v: ui.View<Msg>, key: str, text: str, on: bool, to: Tab, c: Ink) {
-    let row = v.style(ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    let row = v.style(side_style(c, on))
     v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
         v.on_click(.Go { tab: to })
         label(mut v, "text", text, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })
     }
+}
+
+priv fn side_style(c: Ink, on: bool) -> ui.Style {
+    ui.Style { radius: 6.0, bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), ..row_style(c) }
 }
 
 pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
@@ -49,7 +81,7 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
             mark(mut v, s.dark())
             label(mut v, "name", "Nazorashi", words(14.0, SEMIBOLD, c.ink))
         }
-        let seek = v.style(ui.Style { bg: .Some(c.hover), hover_bg: .Some(c.press), pressed_bg: .Some(c.press), radius: 6.0 })
+        let seek = v.style(ui.Style { bg: .Some(c.hover), hover_bg: .Some(c.press), ..side_style(c, false) })
         v.row("seek", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: seek }) { mut v =>
             v.on_click(.Command { msg: .Toggle })
             label(mut v, "text", "Search", words(13.5, REGULAR, c.soft))
@@ -93,7 +125,7 @@ priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     let chosen = g.id == s.selected
     let open = chosen && s.tab == .Page
     let near = chosen && s.tab == .Library
-    let row = v.style(ui.Style { bg: .Some(if open { c.press } else { ui.Color.clear() }), hover_bg: .Some(if open { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    let row = v.style(side_style(c, open))
     v.row(g.id, ui.Box { h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
         v.on_click(.Visit { id: g.id.clone() })
         thumb(s, g, mut v, 20.0, false)
@@ -106,29 +138,29 @@ priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn tab(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, to: Tab, c: Ink) {
-    let base = quiet_style(c)
-    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..base } }
-    press(mut v, key, text, w, 30.0, style, .Go { tab: to })
+pub fn pick_style(c: Ink, on: bool) -> ui.Style { if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..quiet_style(c) } } else { soft_style(c) } }
+
+priv fn tab(mut v: ui.View<Msg>, key: str, text: str, on: bool, to: Tab, c: Ink) {
+    button(mut v, c, key, text, 30.0, pick_style(c, on), .Go { tab: to })
 }
 
 pub fn top_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 4.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
         mark(mut v, s.dark())
         v.spacer("air", .Fixed(8.0), .Fixed(1.0))
-        tab(mut v, "library", "Library", 74.0, s.tab == .Library || s.tab == .Page, .Library, c)
-        tab(mut v, "install", "Add games", 94.0, s.tab == .Install, .Install, c)
-        tab(mut v, "settings", "Settings", 80.0, s.tab == .Settings, .Settings, c)
+        tab(mut v, "library", "Library", s.tab == .Library || s.tab == .Page, .Library, c)
+        tab(mut v, "install", "Add games", s.tab == .Install, .Install, c)
+        tab(mut v, "settings", "Settings", s.tab == .Settings, .Settings, c)
         v.space()
-        press(mut v, "seek", "Search", 74.0, 30.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .Command { msg: .Toggle })
+        button(mut v, c, "seek", "Search", 30.0, soft_style(c), .Command { msg: .Toggle })
         label(mut v, "keys", "Ctrl K", words(12.0, MONO, c.soft))
     }
 }
 
 pub fn toast(s: S, mut v: ui.View<Msg>, c: Ink) {
-    if s.toast.is_empty() { return }
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("toast-layer", ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.all(28.0), style: layer }) { mut v =>
+        if s.toast.is_empty() { return }
         let look = v.style(ui.Style {
             bg: .Some(c.ink), radius: 12.0, squircle: true, pad: ui.Insets.xy(18.0, 12.0), fade_enter: true, fade_exit: true, enter_dy: 14.0,
             shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, transition: .Curve(ui.motion.GLIDE.enter), overlay: true, blocks_input: false,
@@ -139,25 +171,22 @@ pub fn toast(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-const STEPS: u64 = 12
+const STEPS: u64 = 16
 
-priv fn shaped(t: f32, dark: bool) -> f32 {
-    let far = 1.0 - t
-    if dark { 1.0 - t * t } else { far * far * far }
-}
+priv fn shaped(t: f32) -> f32 { 1.0 - t * t * (3.0 - 2.0 * t) }
 
-pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, dark: bool, c: Ink, flip: bool) {
+pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, c: Ink, flip: bool) {
     let each = std.f32.ceil(size / STEPS.to_f32())
     let box = if vertical { ui.Box { h: .Fixed(each * STEPS.to_f32()) } } else { ui.Box { w: .Fixed(each * STEPS.to_f32()), h: .Fill } }
-    if vertical { v.col(key, box) { mut v => veil_steps(mut v, each, most, vertical, dark, c, flip) } } else { v.row(key, box) { mut v => veil_steps(mut v, each, most, vertical, dark, c, flip) } }
+    if vertical { v.col(key, box) { mut v => veil_steps(mut v, each, most, vertical, c, flip) } } else { v.row(key, box) { mut v => veil_steps(mut v, each, most, vertical, c, flip) } }
 }
 
-priv fn veil_steps(mut v: ui.View<Msg>, each: f32, most: f32, vertical: bool, dark: bool, c: Ink, flip: bool) {
+priv fn veil_steps(mut v: ui.View<Msg>, each: f32, most: f32, vertical: bool, c: Ink, flip: bool) {
     for i in 0..STEPS {
         let a = i.to_f32() / STEPS.to_f32()
         let b = (i + 1).to_f32() / STEPS.to_f32()
-        let from = most * shaped(if flip { 1.0 - a } else { a }, dark)
-        let to = most * shaped(if flip { 1.0 - b } else { b }, dark)
+        let from = most * shaped(if flip { 1.0 - a } else { a })
+        let to = most * shaped(if flip { 1.0 - b } else { b })
         let id = v.style(wash(ui.Color.with_alpha(c.paper, from), ui.Color.with_alpha(c.paper, to), vertical))
         let box = if vertical { ui.Box { h: .Fixed(each), style: id } } else { ui.Box { w: .Fixed(each), h: .Fill, style: id } }
         if vertical { v.col_ix(i, box) { mut _v => {} } } else { v.row_ix(i, box) { mut _v => {} } }

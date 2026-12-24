@@ -340,11 +340,7 @@ priv fn row_width(s: S) -> f32 {
     std.num.min(free, ROWS) + SIDE * 2.0
 }
 
-pub fn ringed(c: Ink, style: ui.Style) -> ui.Style { ui.Style { border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus), ..style } }
-
-priv fn row_style(c: Ink) -> ui.Style {
-    ringed(c, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: .Curve(ui.motion.SWIFT.enter) })
-}
+pub fn ringed(c: Ink, style: ui.Style) -> ui.Style { ui.Style { border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(if c.still { c.focus } else { ui.Color.clear() }), ..style } }
 
 priv fn named(mut v: ui.View<Msg>, text: str, note: str, face: u8, c: Ink) {
     v.col("words", ui.Box { gap: 3.0, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
@@ -403,7 +399,6 @@ priv fn themes(s: S, mut v: ui.View<Msg>, c: Ink) {
 pub struct Part {
     pub key: str
     pub text: str
-    pub w: f32
     pub on: bool
     pub msg: Msg
 }
@@ -413,22 +408,20 @@ pub fn segments(mut v: ui.View<Msg>, key: str, dark: bool, c: Ink, parts: Vec<Pa
     v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, pad: ui.Insets.all(2.0), style: ground }) { mut v =>
         for p in parts {
             let on = if dark { c.rule } else { c.raise }
-            let base = ui.Style { radius: 6.0, ..quiet_style(c) }
-            let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), hover_bg: .Some(ui.Color.clear()), ..base } }
-            press(mut v, p.key, p.text, p.w, 28.0, ringed(c, style), p.msg.clone())
-            v.on_key(.Enter, ui.Mods {}, p.msg.clone())
-            v.on_key(.Space, ui.Mods {}, p.msg.clone())
+            let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), pressed_bg: .Some(on), ..quiet_style(c) } } else { ui.Style { hover_bg: .Some(ui.Color.clear()), ..soft_style(c) } }
+            button(mut v, c, p.key, p.text, 28.0, ui.Style { radius: 6.0, ..style }, p.msg.clone())
         }
     }
 }
 
 priv fn size_part(s: S, name: str, text: str) -> Part {
     let now = if s.settings.cover_size == "small" || s.settings.cover_size == "large" { s.settings.cover_size.clone() } else { "medium" }
-    Part { key: name.clone(), text: text.clone(), w: 76.0, on: now == name, msg: .CoverSize { name: name.clone() } }
+    Part { key: name.clone(), text: text.clone(), on: now == name, msg: .CoverSize { name: name.clone() } }
 }
 
 priv fn switch(mut v: ui.View<Msg>, c: Ink, on: bool) {
-    let at = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.GLIDE)
+    let to: f32 = if on { 1.0 } else { 0.0 }
+    let at = if c.still { to } else { v.spring("knob", to, ui.motion.SWIFT) }
     let off = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.soft, 0.42)) })
     v.stack("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: off }) { mut v =>
         let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.trace, at)) })
@@ -437,7 +430,7 @@ priv fn switch(mut v: ui.View<Msg>, c: Ink, on: bool) {
     }
 }
 
-priv fn toggle(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, move msg: Msg) {
+pub fn toggle(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, move msg: Msg) {
     let look = v.style(row_style(c))
     v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
         v.on_click(move msg)
@@ -456,20 +449,16 @@ priv fn radio(mut v: ui.View<Msg>, on: bool, c: Ink) {
     v.rect("mark", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: look })
 }
 
-priv fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, face: u8, on: bool, path: str) {
+pub fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, face: u8, on: bool, move msg: Msg) {
     let look = v.style(row_style(c))
     v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
-        v.on_click(.UseRunner { path: path.clone() })
+        v.on_click(move msg)
         named(mut v, text, note, face, c)
         radio(mut v, on, c)
     }
 }
 
-priv fn set_tap(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, style: ui.Style, move msg: SetMsg) {
-    press(mut v, key, text, w, 32.0, ringed(c, style), .Settings { msg: msg.clone() })
-    v.on_key(.Enter, ui.Mods {}, .Settings { msg: msg.clone() })
-    v.on_key(.Space, ui.Mods {}, .Settings { msg: move msg })
-}
+priv fn set_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, style: ui.Style, move msg: SetMsg) { button(mut v, c, key, text, 32.0, style, .Settings { msg: move msg }) }
 
 priv fn set_remark(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
     let look = v.style(words(13.0, REGULAR, color))
@@ -480,14 +469,7 @@ priv fn fetch_meter(s: S, mut v: ui.View<Msg>, c: Ink, now: FetchNow) {
     if now.stage != "fetch" { return }
     let w = row_width(s) - SIDE * 2.0
     v.col("meter", ui.Box { gap: 8.0, pad: ui.Insets { left: SIDE, top: 2.0, right: SIDE, bottom: 10.0 } }) { mut v =>
-        if now.total > 0 {
-            let track = v.style(ui.Style { bg: .Some(c.rule), corners: .Capsule })
-            v.stack("track", ui.Box { w: .Fixed(w), h: .Fixed(4.0), style: track }) { mut v =>
-                let fill = v.style(ui.Style { bg: .Some(c.ink), corners: .Capsule })
-                let part = std.num.min(now.done.to_f32() / now.total.to_f32(), 1.0)
-                v.rect("fill", ui.Box { w: .Fixed(std.num.max(4.0, w * part)), h: .Fixed(4.0), style: fill })
-            }
-        }
+        if now.total > 0 { meter(mut v, c, w, now.done.to_f32() / now.total.to_f32()) }
         let size = if now.total > 0 { "${size_words(now.done)} of ${size_words(now.total)}" } else { size_words(now.done) }
         label(mut v, "size", if now.speed > 0 { "$size at ${speed_words(now.speed)}" } else { size }, words(12.5, MONO, c.soft))
     }
@@ -514,10 +496,10 @@ priv fn proton_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     let note = if b.on { "" } else if kept > 0 { "${size_words(kept)} downloaded so far" } else { "The latest build from GitHub" }
     plain_row(mut v, "ge-proton", if b.on { build_state(b) } else { "GE-Proton" }, note, REGULAR, c) { mut v =>
         if b.stopping { label(mut v, "stopping", "Stopping", words(13.0, REGULAR, c.soft)) }
-        else if b.on { set_tap(mut v, c, "act", "Stop", 112.0, line_style(c), .Halt { kind: "runner" }) }
+        else if b.on { set_button(mut v, c, "act", "Stop", line_style(c), .Halt { kind: "runner" }) }
         else {
             let word = if !s.prefs.unbuilt.is_empty() { "Try again" } else if kept > 0 { "Continue" } else if has_ge(s) { "Get latest" } else { "Install" }
-            set_tap(mut v, c, "act", word, 112.0, if s.doctor.runners.is_empty() && s.doctor.umu { go_style(c) } else { line_style(c) }, .Build)
+            set_button(mut v, c, "act", word, if s.doctor.runners.is_empty() && s.doctor.umu { main_style(c) } else { line_style(c) }, .Build)
         }
     }
     if b.on { fetch_meter(s, mut v, c, b.now) }
@@ -525,9 +507,9 @@ priv fn proton_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     if !s.doctor.umu { set_remark(mut v, "umu", "Proton also needs umu-launcher, which isn't installed. Games can't use GE-Proton until you add it with your package manager.", c.soft) }
 }
 
-priv fn limit_part(s: S, bytes: u64, w: f32) -> Part {
+priv fn limit_part(s: S, bytes: u64) -> Part {
     let on = !custom_limit(s) && speed_limit(s.settings.download_limit) == bytes
-    Part { key: "limit-$bytes", text: if bytes == 0 { "Unlimited" } else { "${limit_words(bytes)} MB/s" }, w, on, msg: .Settings { msg: .Limit { bytes } } }
+    Part { key: "limit-$bytes", text: if bytes == 0 { "Unlimited" } else { "${limit_words(bytes)} MB/s" }, on, msg: .Settings { msg: .Limit { bytes } } }
 }
 
 priv fn custom_limit(s: S) -> bool {
@@ -537,8 +519,8 @@ priv fn custom_limit(s: S) -> bool {
 
 priv fn limit_choices(s: S, mut v: ui.View<Msg>, c: Ink) {
     segments(mut v, "limits", s.dark(), c, [
-        limit_part(s, 0, 88.0), limit_part(s, 1_000_000, 70.0), limit_part(s, 5_000_000, 70.0), limit_part(s, 20_000_000, 76.0),
-        Part { key: "limit-custom", text: "Custom", w: 74.0, on: custom_limit(s), msg: .Settings { msg: .Custom } },
+        limit_part(s, 0), limit_part(s, 1_000_000), limit_part(s, 5_000_000), limit_part(s, 20_000_000),
+        Part { key: "limit-custom", text: "Custom", on: custom_limit(s), msg: .Settings { msg: .Custom } },
     ])
 }
 
@@ -553,11 +535,11 @@ priv fn limit_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
     let typed = s.prefs.amount
     v.row("custom", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
         named(mut v, "Custom limit", if now == 0 { "Not set yet" } else { "Now ${limit_words(now)} MB/s" }, REGULAR, c)
-        let look = v.style(ui.Style { bg: .Some(c.sheet), color: .Some(if typed.is_empty() { c.soft } else { c.ink }), border: .Some(c.rule), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0), font: ui.Font.sized(12.5, MONO) })
+        let look = v.style(field_style(c, typed.is_empty(), MONO))
         v.field("amount", "2.5", typed, ui.FieldSpec { w: .Fixed(96.0), h: .Fixed(32.0), style: look }) { move text => .Settings { msg: .Amount { text: move text } } }
         v.on_key(.Enter, ui.Mods {}, .Settings { msg: .Keep })
         label(mut v, "unit", "MB/s", words(13.0, REGULAR, c.soft))
-        if limit_from(typed).is_some() { set_tap(mut v, c, "keep", "Set", 64.0, line_style(c), .Keep) }
+        if limit_from(typed).is_some() { set_button(mut v, c, "keep", "Set", line_style(c), .Keep) }
     }
     if !typed.trim().is_empty() && limit_from(typed).is_none() { set_remark(mut v, "wrong", "Enter a number from 0.01 to 10000.", c.bad) }
 }
@@ -575,9 +557,9 @@ priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
     let known = now.is_empty()
     for r in s.doctor.runners { if r.path == now { known = true } }
-    choice(mut v, c, "automatic", "Automatic", "The best one on this computer", REGULAR, now.is_empty(), "")
-    for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, short(s, r.path), MONO, r.path == now, r.path) }
-    if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", REGULAR, true, now) }
+    choice(mut v, c, "automatic", "Automatic", "The best one on this computer", REGULAR, now.is_empty(), .UseRunner { path: "" })
+    for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, short(s, r.path), MONO, r.path == now, .UseRunner { path: r.path.clone() }) }
+    if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", REGULAR, true, .UseRunner { path: now.clone() }) }
     idle_protons(s, mut v, c)
 }
 
@@ -619,9 +601,9 @@ priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
     let wait = if r.ready && !r.managed { held(s) } else { "" }
     plain_row(mut v, "state", if p.known { "Nazorashi ${r.current}" } else { "Nazorashi" }, up_state(p), REGULAR, c) { mut v =>
         if p.fetch.stopping { label(mut v, "stopping", "Stopping", words(13.0, REGULAR, c.soft)) }
-        else if p.fetch.on && p.fetch.now.stage == "fetch" { set_tap(mut v, c, "halt", "Stop", 152.0, line_style(c), .Halt { kind: "update" }) }
+        else if p.fetch.on && p.fetch.now.stage == "fetch" { set_button(mut v, c, "halt", "Stop", line_style(c), .Halt { kind: "update" }) }
         else if p.known && wait.is_empty() {
-            press(mut v, "go", up_word(p), 152.0, 32.0, ringed(c, if r.latest.is_empty() || busy { line_style(c) } else { go_style(c) }), .Settings { msg: .Renew })
+            set_button(mut v, c, "go", up_word(p), if r.latest.is_empty() || busy { line_style(c) } else { main_style(c) }, .Renew)
         }
     }
     if p.fetch.on { fetch_meter(s, mut v, c, p.fetch.now) }

@@ -163,7 +163,7 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
             if !ok {
                 let why = last_line(wrong)
                 if !why.is_empty() { s.stuck.insert(id.clone(), wrong.trim().split("\n")[0].clone()) }
-                s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $why" }, true)
+                if s.tab != .Page || s.page.open != id || s.page.manage.chore != .None || why.is_empty() { s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $why" }, true) }
             }
             s.tool(.List, ["engine", "list"])
         },

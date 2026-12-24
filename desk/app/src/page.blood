@@ -102,8 +102,9 @@ struct Fact {
 }
 
 priv fn own_facts(s: S, g: Game) -> Vec<Fact> {
+    let last = last_day(g.last_played, s.zone, s.day)
     [
-        Fact { name: "Last played", text: if g.last_played == 0 { "Never" } else { day_of(g.last_played) }, mono: true },
+        Fact { name: "Last played", text: last.clone(), mono: std.text.is_ascii_digit(last.byte(0)) },
         Fact { name: "Program", text: base_name(g.path), mono: true },
         Fact { name: "Folder", text: short_path(s, install_root(g.path)), mono: true },
     ]
@@ -151,7 +152,7 @@ priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, full: f32) {
     let small = (h - 4.0 * gap) / 5.0
     let w = h * ratio
     let on = if s.page.shot < all.len() { s.page.shot } else { 0 }
-    let snap: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.REFLOW.enter) }
+    let snap: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }
     v.row("shots", ui.Box { gap: 12.0 }) { mut v =>
         let frame = shot_frame(mut v, c, 12.0)
         v.stack("big", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
@@ -185,47 +186,19 @@ priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, full: f32) {
     }
 }
 
-priv fn title_size(title: str, wide: f32) -> f32 {
-    let most: f32 = if wide < 1000.0 { 60.0 } else { 80.0 }
-    let fit = (wide - GUTTER * 2.0) / (title.len().to_f32() * 0.5 + 1.0)
-    if fit > most { most } else if fit < 44.0 { 44.0 } else { fit }
-}
-
-priv fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high: f32, ink: ui.Color) {
-    p.tri_solid(ui.canvas.Pt.new(left, h), ui.canvas.Pt.new(top, high), ui.canvas.Pt.new(right, h), ink, 0)
-}
-
-priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32, dark: bool) {
-    v.stack("landscape", ui.Box { h: .Fixed(tall) }) { mut v =>
-        v.col("sky", ui.Box { h: .Fill, pad: ui.Insets { left: wide * 0.70, top: tall * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(c.trace) })
-            v.rect("sun", ui.Box { w: .Fixed(tall * 0.36), h: .Fixed(tall * 0.36), style: sun })
-        }
-        let far = sky_of(g.title)
-        let near = ground_of(g.title)
-        v.canvas_static("hills", ui.Size { w: wide, h: tall }) { mut p =>
-            peak(mut p, tall, wide * 0.50, wide * 0.71, wide * 0.95, tall * 0.42, far)
-            peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, near)
-        }
-        veil(mut v, "side", wide * 0.8, 0.92, false, dark, c, false)
-        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.6, 1.0, true, dark, c, true) }
-    }
-}
-
 priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
         hero(s, g, mut v, c, tall)
-        if s.picture("hero-${g.id}").is_none() && g.hero.is_empty() { landscape(mut v, c, g, s.wide, tall, s.dark()) }
         v.col("words", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: GUTTER, top: 16.0, right: GUTTER, bottom: 20.0 } }) { mut v =>
-            v.row("leave", ui.Box {}) { mut v => tap(mut v, c, "back", "← Library", 92.0, 32.0, float_style(c), .Back) }
+            v.row("leave", ui.Box {}) { mut v => button(mut v, c, "back", "← Library", 32.0, line_style(c), .Back) }
             v.space()
-            let name = v.style(words(title_size(g.title, s.wide), SERIF, c.ink))
+            let name = v.style(words(title_size(g.title, s.wide, if s.wide < 1000.0 { 60.0 } else { 80.0 }), SERIF, c.ink))
             v.text_box("title", g.title, .Fill, .Hug, name)
             label(mut v, "meta", meta_of(s, g), words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(8.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                tap(mut v, c, "fav", if g.favorite { "★  Favorite" } else { "☆  Favorite" }, 112.0, 36.0, ui.Style { color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
+                star_button(g, mut v, c)
             }
         }
     }
@@ -234,18 +207,13 @@ priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
 priv fn rating(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     let standing = s.standing(g)
     if standing is .Hidden { return }
-    v.row("rating", ui.Box { min_h: 32.0, max_w: 1028.0, gap: 14.0, align: .Center }) { mut v =>
+    v.row("rating", ui.Box { min_h: 32.0, gap: 10.0, align: .Center }) { mut v =>
+        standing_mark(standing, mut v, s.dark(), 9.0)
         let name = standing_name(standing)
-        if !name.is_empty() {
-            v.row("tier", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
-                standing_mark(standing, mut v, s.dark(), 11.0)
-                label(mut v, "name", name, words(18.0, SEMIBOLD, c.ink))
-            }
-        }
-        let look = v.style(words(13.5, REGULAR, c.soft))
-        v.text_box("text", standing_text(standing), .Fill, .Hug, look)
+        if !name.is_empty() { label(mut v, "name", name, words(14.0, MEDIUM, c.ink)) }
+        label(mut v, "text", standing_text(standing), words(13.5, REGULAR, c.soft))
         if standing is .Known { verdict } {
-            if verdict == .Failed { tap(mut v, c, "again", "Try again", 88.0, 32.0, line_style(c), .Page { msg: .Rate }) } else { tap(mut v, c, "open", "Open ProtonDB", 124.0, 32.0, line_style(c), .Page { msg: .Ratings }) }
+            if verdict == .Failed { button(mut v, c, "again", "Try again", 32.0, soft_style(c), .Page { msg: .Rate }) } else { button(mut v, c, "open", "Open ProtonDB", 32.0, soft_style(c), .Page { msg: .Ratings }) }
         }
     }
 }
@@ -260,10 +228,10 @@ priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, 
         let look = v.style(words(14.0, REGULAR, c.soft))
         if s.page.failed {
             v.text_box("failed", "Steam's details for this game couldn't be loaded.", .Fill, .Hug, look)
-            tap(mut v, c, "again", "Try again", 88.0, 32.0, line_style(c), .Page { msg: .Refresh })
+            button(mut v, c, "again", "Try again", 32.0, line_style(c), .Page { msg: .Refresh })
         } else if g.appid.is_empty() && s.settings.online_art {
             v.text_box("unmatched", "This title hasn't been found on Steam, so there is no description or screenshots.", .Fill, .Hug, look)
-            tap(mut v, c, "rename", "Edit title", 88.0, 32.0, line_style(c), .Page { msg: .Manage { msg: .Open { chore: .Edit } } })
+            button(mut v, c, "rename", "Edit title", 32.0, line_style(c), .Page { msg: .Manage { msg: .Open { chore: .Edit } } })
         }
     }
 }
@@ -279,7 +247,7 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
             return
         }
         page_lead(s, g, mut v, c, if s.tall > 1000.0 { 520.0 } else { 420.0 })
-        if mine { v.col("tools", ui.Box { pad: ui.Insets { left: GUTTER - 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => manage_row(s, g, mut v, c) } }
+        if mine { v.col("tools", ui.Box { pad: ui.Insets { left: GUTTER - HANG, top: 0.0, right: GUTTER - HANG, bottom: 0.0 } }) { mut v => manage_row(s, g, mut v, c) } }
         v.col("sheet", ui.Box { gap: 28.0, pad: ui.Insets { left: GUTTER, top: 18.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
             rating(s, g, mut v, c)
             let known = own_facts(s, g)

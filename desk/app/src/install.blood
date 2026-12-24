@@ -2,6 +2,7 @@ namespace desk
 
 const FIND_ROW: f32 = 54.0
 const HEAD_TALL: f32 = 164.0
+const COLUMN: f32 = 960.0
 
 @derive(Copy, Eq)
 pub enum AddFrom { Computer, Setup }
@@ -407,11 +408,7 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
     }
 }
 
-priv fn act(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, style: ui.Style, move msg: InstallMsg) {
-    press(mut v, key, text, w, 32.0, ringed(c, style), .Install { msg: msg.clone() })
-    v.on_key(.Enter, ui.Mods {}, .Install { msg: msg.clone() })
-    v.on_key(.Space, ui.Mods {}, .Install { msg: move msg })
-}
+priv fn act(mut v: ui.View<Msg>, c: Ink, key: str, text: str, style: ui.Style, move msg: InstallMsg) { button(mut v, c, key, text, 32.0, style, .Install { msg: move msg }) }
 
 pub fn size_words(bytes: u64) -> str {
     let tenths = bytes / 100_000_000
@@ -443,7 +440,7 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink) {
     let here = s.install.by_key && s.install.at == at
     let look = v.style(ui.Style {
         radius: 8.0, bg: .Some(if here { c.hover } else { ui.Color.clear() }), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press),
-        border_w: 1.5, border: .Some(if here { c.focus } else { ui.Color.clear() }), pressed_border: .Some(c.focus),
+        border_w: 1.5, border: .Some(if here { c.focus } else { ui.Color.clear() }), pressed_border: .Some(if c.still { c.focus } else { ui.Color.clear() }),
     })
     v.row(f.path, ui.Box { h: .Fixed(FIND_ROW), gap: 14.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Install { msg: .Tick { path: f.path.clone() } })
@@ -459,9 +456,11 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
+priv fn add_width(s: S) -> f32 { std.num.min(s.wide - GUTTER * 2.0, COLUMN) }
+
 priv fn find_list(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("finds", ui.Box { h: .Fill }) { mut v =>
-        v.col("list", ui.Box { pad: ui.Insets { left: GUTTER - 12.0, top: 4.0, right: GUTTER - 12.0, bottom: 32.0 } }) { mut v =>
+        v.col("list", ui.Box { w: .Fixed(add_width(s) + GUTTER * 2.0), pad: ui.Insets { left: GUTTER - 12.0, top: 4.0, right: GUTTER - 12.0, bottom: 32.0 } }) { mut v =>
             for i in 0..s.install.found.len() { find_row(s, s.install.found[i], i, mut v, c) }
         }
     }
@@ -478,7 +477,7 @@ priv fn computer(s: S, mut v: ui.View<Msg>, c: Ink) {
             let look = v.style(words(14.0, REGULAR, c.soft))
             v.text_box("why", s.install.fail, .Fill, .Hug, look)
         }
-        act(mut v, c, "again", if s.install.fail.is_empty() { "Look again" } else { "Try again" }, 112.0, line_style(c), .Look)
+        act(mut v, c, "again", if s.install.fail.is_empty() { "Look again" } else { "Try again" }, line_style(c), .Look)
     }
 }
 
@@ -494,7 +493,7 @@ priv fn file_row(s: S, path: str, title: str, word: str, mut v: ui.View<Msg>, c:
             v.text_box("path", short(s, path), .Fill, .Fixed(17.0), from)
         }
         if s.install.seen.lookup(path) is .Some(f) { if f.bytes > 0 { label(mut v, "size", size_words(f.bytes), words(12.0, MONO, c.soft)) } }
-        act(mut v, c, "act", word, 84.0, line_style(c), move msg)
+        act(mut v, c, "act", word, line_style(c), move msg)
     }
 }
 
@@ -503,38 +502,35 @@ priv fn setup_note(mut v: ui.View<Msg>, key: str, text: str, face: u8, color: ui
     v.col(key, ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("text", text, .Fill, .Hug, look) }
 }
 
-pub fn path_style(c: Ink, empty: bool) -> ui.Style {
-    ui.Style { bg: .Some(c.sheet), color: .Some(if empty { c.soft } else { c.ink }), border: .Some(c.rule), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(12.0, 9.0), font: ui.Font.sized(12.5, MONO) }
-}
-
 pub fn setup_shown(s: S) -> bool { s.install.place == .Setup && s.install.running.is_empty() && (!s.install.setup.path.is_empty() || !s.install.programs.is_empty()) }
 
 priv fn setup_name(s: S, path: str) -> str { if s.install.seen.lookup(path) is .Some(f) && !f.title.is_empty() { f.title.clone() } else { setup_title(path) } }
 
 priv fn setup_pick(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("pick", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let field = v.style(path_style(c, s.install.path.is_empty()))
+        let field = v.style(field_style(c, s.install.path.is_empty(), MONO))
         v.field("path", "Path to a setup file", s.install.path, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Path { text: move text } } }
-        if !s.install.path.trim().is_empty() { act(mut v, c, "go", "Choose", 92.0, go_style(c), .Setup { path: s.install.path.clone() }) }
+        if !s.install.path.trim().is_empty() { act(mut v, c, "go", "Choose", main_style(c), .Setup { path: s.install.path.clone() }) }
     }
     if !s.install.setup.refused.is_empty() { setup_note(mut v, "refused", s.install.setup.refused, REGULAR, c.bad) }
-    v.row("where", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+    v.row("where", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets { left: HANG, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         label(mut v, "text", if s.install.setups.is_empty() { "No setup files in Downloads" } else { "In Downloads" }, words(13.5, MEDIUM, if s.install.setups.is_empty() { c.soft } else { c.ink }))
         v.space()
-        act(mut v, c, "again", "Look again", 96.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .Downloads)
+        act(mut v, c, "again", "Look again", soft_style(c), .Downloads)
     }
     for p in s.install.setups { file_row(s, p, setup_name(s, p), "Choose", mut v, c, .Setup { path: p.clone() }) }
 }
 
 priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("setup", ui.Box { h: .Fill }) { mut v =>
-        v.col("body", ui.Box { gap: 6.0, pad: ui.Insets { left: GUTTER - 12.0, top: 8.0, right: GUTTER - 12.0, bottom: 32.0 } }) { mut v =>
+        let wide = if s.install.running.is_empty() && !s.install.setup.ended && s.install.setup.path.is_empty() { add_width(s) } else { std.num.min(add_width(s), FORM_W) }
+        v.col("body", ui.Box { w: .Fixed(wide + GUTTER * 2.0), gap: 6.0, pad: ui.Insets { left: GUTTER - 12.0, top: 8.0, right: GUTTER - 12.0, bottom: 32.0 } }) { mut v =>
             if !s.install.running.is_empty() { setup_going(s, mut v, c) }
             else if s.install.setup.ended { setup_ending(s, mut v, c) }
             else if !s.install.programs.is_empty() {
                 if !s.install.problem.is_empty() { setup_note(mut v, "text", "Setup reported a problem, so the game may be incomplete.", REGULAR, c.bad) }
                 for p in s.install.programs { file_row(s, p, base_name(p), "Choose", mut v, c, .Choose { path: p.clone() }) }
-                v.row("acts", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => act(mut v, c, "forget", "Cancel", 84.0, line_style(c), .Forget) }
+                v.row("acts", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => act(mut v, c, "forget", "Cancel", soft_style(c), .Forget) }
             } else if !s.install.setup.path.is_empty() { setup_review(s, mut v, c) } else { setup_pick(s, mut v, c) }
         }
     }
@@ -547,7 +543,7 @@ priv fn step_title(s: S) -> str {
         if !s.install.running.is_empty() { return "Installing ${r.title}" }
         if r.ended { return if r.stopped { "Setup stopped" } else { "${r.title} wasn't installed" } }
         if !s.install.programs.is_empty() { return "Which one starts the game?" }
-        if !r.path.is_empty() { return r.title.clone() }
+        if !r.path.is_empty() { return "Install ${r.title}" }
         return "Choose a setup file"
     }
     if s.install.total > 0 { return "Adding ${s.install.done + 1} of ${s.install.total}" }
@@ -562,19 +558,20 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
     let here = s.install.place == .Computer
     let title = step_title(s)
     let long = title.len() > 30
-    v.row("head", ui.Box { h: if long { .Hug } else { .Fixed(64.0) }, gap: 24.0, align: .Center, pad: ui.Insets.xy(GUTTER, if long { 6.0 } else { 0.0 }) }) { mut v =>
+    let column = add_width(s) + GUTTER * 2.0
+    v.row("head", ui.Box { w: .Fixed(column), h: if long { .Hug } else { .Fixed(64.0) }, gap: 24.0, align: .Center, pad: ui.Insets.xy(GUTTER, if long { 6.0 } else { 0.0 }) }) { mut v =>
         let big = v.style(words(if long { 32.0 } else if s.wide >= SPLIT { 44.0 } else { 34.0 }, SERIF, c.ink))
         v.text_box("title", title, .Fill, if long { .Hug } else { .Fixed(58.0) }, big)
-        if here && s.install.total == 0 && n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", 132.0, go_style(c), .Add) }
+        if here && s.install.total == 0 && n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", main_style(c), .Add) }
     }
-    v.row("places", ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+    v.row("places", ui.Box { w: .Fixed(column), h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER - HANG, bottom: 0.0 } }) { mut v =>
         segments(mut v, "modes", s.dark(), c, [
-            Part { key: "computer", text: "On this computer", w: 136.0, on: here, msg: .Install { msg: .From { place: .Computer } } },
-            Part { key: "file", text: "From a setup file", w: 136.0, on: !here, msg: .Install { msg: .From { place: .Setup } } },
+            Part { key: "computer", text: "On this computer", on: here, msg: .Install { msg: .From { place: .Computer } } },
+            Part { key: "file", text: "From a setup file", on: !here, msg: .Install { msg: .From { place: .Setup } } },
         ])
         v.space()
         if here && !s.install.found.is_empty() && s.install.total == 0 {
-            act(mut v, c, "all", if n == 0 { "Select all" } else { "Clear selection" }, 120.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .TickAll)
+            act(mut v, c, "all", if n == 0 { "Select all" } else { "Clear selection" }, soft_style(c), .TickAll)
         }
     }
 }
