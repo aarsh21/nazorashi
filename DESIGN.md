@@ -46,6 +46,8 @@ Controls are 32 to 36 pt tall with a radius of 8. Play is the exception at 44 pt
 
 Give one action visual priority at each step. A selected game offers Play. An empty library offers Add games. A setup file offers Install, then its progress, then the installed game.
 
+Put a game’s less common tools behind More, one row each.
+
 Omit actions that cannot work. If something missing blocks the main task, name it and offer a way forward. Show progress where the action started. Preserve the search, selection and scroll position across refreshes. Escape dismisses the current layer.
 
 Lead the library and the game page with the game’s wide artwork, and keep its title and actions readable over any picture in both themes. Covers are images with a title below and no container around them. Reserve space for images before they load. Keep long names readable.

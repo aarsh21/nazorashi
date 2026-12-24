@@ -37,6 +37,7 @@ priv fn play(mut s: S) {
     let .Some(g) = s.game() else { return }
     if s.is_running(g.id) { return }
     s.running.push(g.id.clone())
+    let _ = s.stuck.remove(g.id)
     s.tool(.Play { id: g.id.clone(), title: g.title.clone() }, ["engine", "play", g.id.clone()])
 }
 
@@ -156,6 +157,7 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
             s.running = move left
             if !ok {
                 let why = last_line(wrong)
+                if !why.is_empty() { s.stuck.insert(id.clone(), wrong.trim().split("\n")[0].clone()) }
                 s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $why" }, true)
             }
             s.tool(.List, ["engine", "list"])

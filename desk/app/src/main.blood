@@ -95,11 +95,11 @@ priv fn shell(s: S, mut sh: ui.app.Shell<Win, Msg>) {
         theme: if s.dark() { .Dark } else { .Light }
         capacity: 4096
     })
-    if s.busy > 0 { sh.every("pump", std.time.millis(16), .Pump) }
+    if s.busy > 0 || s.page.manage.focus.is_some() { sh.every("pump", std.time.millis(16), .Pump) }
 }
 
 priv fn slow(req: Req) -> bool {
-    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install") }
+    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install" || args[1] == "move-game" || args[1] == "runtime-setup") }
     false
 }
 
@@ -195,6 +195,10 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
                 s.columns = columns
                 fresh = true
             }
+        }
+        if !s.copy.is_empty() {
+            let text = std.mem.replace(mut s.copy, "")
+            let _ = r.with_window(.Main, { mut sh => let _ = sh.clipboard_write(text) })
         }
         if s.scroll_to is .Some(to) {
             s.scroll_to = .None
