@@ -110,6 +110,16 @@ pub fn sync_stage() needs { Gtk, Cb } {
     let low = std.hot.with_box_mut<S, bool>(st()) { mut s => s.low }
     show(u.stage_cover, !low)
     hero_wear(u.hero, g)
+    hero_ahead(std.hot.with_box_mut<S, Vec<str>>(st()) { mut s =>
+        let near: Vec<str> = []
+        for i in 0..s.order.len() {
+            if s.order[i] != g.id { continue }
+            for id in [if i + 1 < s.order.len() { s.order[i + 1].clone() } else { "" }, if i > 0 { s.order[i - 1].clone() } else { "" }] {
+                for o in s.games { if o.id == id { near.push(o.hero.clone()) } }
+            }
+        }
+        near
+    })
     Gtk.draw_again(u.stage_cell)
 }
 

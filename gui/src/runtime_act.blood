@@ -34,6 +34,7 @@ const RT_LOG_BYTES: u64 = 200_000
 
 pub struct Rt {
     pub want_log: bool = false
+    pub want_more: bool = false
     pub w: RtUi = RtUi {}
     pub setup: RtSetup = RtSetup {}
     pub extra: RtInstall = RtInstall {}
@@ -224,6 +225,7 @@ priv fn rt_listed(id: str, title: str, ok: bool, said: str, wrong: str) needs { 
     if windows { Gtk.dlg_focus(w.win, w.runner) }
     Gtk.dlg_present(w.win, ui().win)
     if (std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.rt.want_log, false) }) { rt_open_log() }
+    if (std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.rt.want_more, false) }) && !windows { Gtk.expander_set(w.more, 1) }
 }
 
 priv fn rt_fit() needs { Gtk } {

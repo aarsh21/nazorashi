@@ -387,16 +387,22 @@ priv fn tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     bar
 }
 
+pub fn card_factory() -> u64 needs { Gtk, Cb } {
+    let f = Gtk.factory()
+    on(f, c"setup", Cb.card_setup(), DRAW_CARD)
+    on(f, c"bind", Cb.card_bind(), DRAW_CARD)
+    on(f, c"unbind", Cb.card_unbind(), DRAW_CARD)
+    f
+}
+
+pub fn cover_width(size: str) -> i32 { if size == "small" { 126 } else if size == "large" { 213 } else { 162 } }
+
 priv fn shelf_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     let nothing: [u64; 1] = [0]
     u.ids = Gtk.strings(nothing)
     u.sel = Gtk.single(u.ids)
     on(u.sel, c"notify::selected", Cb.notify(), N_SELECTED)
-    let f = Gtk.factory()
-    on(f, c"setup", Cb.card_setup(), DRAW_CARD)
-    on(f, c"bind", Cb.card_bind(), DRAW_CARD)
-    on(f, c"unbind", Cb.card_unbind(), DRAW_CARD)
-    u.grid = Gtk.grid(u.sel, f)
+    u.grid = Gtk.grid(u.sel, card_factory())
     Gtk.grid_min(u.grid, 2)
     Gtk.grid_max(u.grid, 14)
     Gtk.grid_tab(u.grid, TAB_ITEM)
@@ -426,6 +432,7 @@ priv fn shelf_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.append(none, u.none_clear)
 
     u.shelf = Gtk.stack()
+    Gtk.css(u.shelf, c"shelf")
     Gtk.vexpand(u.shelf, 1)
     Gtk.stack_add(u.shelf, sc, c"grid")
     let words = Gtk.scroll()
@@ -525,6 +532,11 @@ pub fn build(app: u64) -> Ui needs { Gtk, Cb } {
     let d = Gtk.drop_ctl(Gtk.g_file_type(), 1)
     on(d, c"drop", Cb.dropped(), 0)
     Gtk.controller(u.toasts, d)
+    let touch = Gtk.click_ctl()
+    Gtk.click_button(touch, 0)
+    Gtk.dc_phase(touch, 1)
+    on(touch, c"pressed", Cb.touch(), 0)
+    Gtk.controller(u.toasts, touch)
     Gtk.adw_window_content(u.win, u.toasts)
 
     fold_at(u.win, c"max-width: 820px or max-width: 700sp", E_NARROW)
@@ -545,7 +557,14 @@ priv fn fold_at(win: u64, when: std.ffi.CStr, code: u64) needs { Gtk, Cb } {
 pub fn card(item: u64, what: u64) needs { Gtk, Cb } {
     let c = vbox(0, c"game")
     Gtk.halign(c, START)
-    let (frame, art, pic) = cover(what, 162, 216)
+    let wide = if what == DRAW_CARD { cover_width(settings().cover_size) } else { 162 }
+    let (frame, art, pic) = cover(what, wide, wide / 3 * 4)
+    let sheen = hbox(0, c"sheen")
+    Gtk.can_target(sheen, 0)
+    Gtk.overlay_add(frame, sheen)
+    let hover = Gtk.motion_ctl()
+    on(hover, c"motion", Cb.tilt(), 0)
+    Gtk.controller(frame, hover)
     let heart = glyph_icon(c"starred-symbolic", 14)
     Gtk.css(heart, c"badge")
     Gtk.halign(heart, END)

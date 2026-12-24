@@ -108,6 +108,15 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             }
             let before = std.hot.with_box_mut<S, Vec<Game>>(st()) { mut s => s.games.clone() }
             let first = std.hot.with_box_mut<S, bool>(st()) { mut s => (!s.loaded || s.games.is_empty()) && s.tab == 0 && !gs.is_empty() }
+            let arrivals: Vec<str> = []
+            if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.pick_new }) {
+                for i in shelf(gs, "", false, std.hot.with_box_mut<S, u32>(st()) { mut s => s.sort }) {
+                    let old = false
+                    for o in before { if o.id == gs[i].id { old = true } }
+                    if !old { arrivals.push(gs[i].id.clone()) }
+                }
+            }
+            if !arrivals.is_empty() { wave_start(arrivals) }
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
                 if s.pick_new {
                     let first = ""
@@ -214,6 +223,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
                 for r in s.running { if r != id { left.push(r.clone()) } }
                 s.running = move left
             }
+            launch_look(false)
             come_back()
             let ended = stop_over(id)
             let on_purpose = !ok && (halted || ended)
@@ -300,6 +310,7 @@ pub fn play() needs { Gtk, Cb } {
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.running.push(g.id.clone()) }
     mark_starting(g.id)
+    if by_pointer() { launch_look(true) }
     sync_cards()
     sync_stage()
 }
@@ -344,6 +355,7 @@ priv fn play_failed(id: str, title: str, wrong: str) needs { Gtk, Cb } {
 priv fn mend_play(log: bool) needs { Gtk, Cb } {
     let id = std.hot.with_box_mut<S, str>(st()) { mut s =>
         s.rt.want_log = log
+        s.rt.want_more = !log
         if s.failed_play != s.selected { s.query = "" }
         s.selected = std.mem.take(mut s.failed_play)
         s.selected.clone()
@@ -1049,12 +1061,25 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
+    if what == T_PICTURES {
+        pictures_retry()
+        return 0
+    }
+    if what == T_WAVE {
+        wave_end()
+        return 0
+    }
+    if what == T_SETTLE {
+        hero_settle()
+        return 0
+    }
     if what == T_HUNT {
         art_catch_up()
         return 0
     }
     if what == T_STARTED {
         started()
+        launch_look(false)
         tuck_away()
         return 0
     }
@@ -1207,6 +1232,7 @@ pub fn on_card_bind(_f: u64, item: u64, what: u64) needs { Gtk, Cb } {
         return
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.cards.insert(id.clone(), c) }
+    wave_dress(c, id)
     let .Some(g) = game(id) else { return }
     dress(c, g)
     provide { std.mem.Arena } { Gtk.item_a11y(item, cs(if g.favorite { "${g.title}, favorite" } else { g.title.clone() })) }
@@ -1216,6 +1242,7 @@ pub fn on_card_bind(_f: u64, item: u64, what: u64) needs { Gtk, Cb } {
 pub fn on_card_unbind(_f: u64, item: u64, what: u64) needs { Gtk } {
     let id = item_id(item)
     let c = Gtk.item_child(item)
+    Gtk.css_off(Gtk.g_get(c, c"pic"), c"arrive")
     if what == DRAW_FOUND {
         std.hot.with_box_mut<S, ()>(st()) { mut s => if (s.found_cards.lookup(id) ?? 0) == c { let _ = s.found_cards.remove(id) } }
         return
@@ -1231,7 +1258,10 @@ pub fn on_cover(_o: u64, res: u64, job: u64) needs { Gtk, Cb } {
         for i in 0..3 { if path == "scene:$i" { scene_ready(i, pix) } }
         return
     }
-    if pix == 0 { return }
+    if pix == 0 {
+        if !is_closed() && picture_again(path) { std.hot.with_box_mut<S, ()>(st()) { mut s => let _ = s.covers.shift_remove(path) } }
+        return
+    }
     if path.is_empty() || is_closed() {
         Gtk.g_unref(pix)
         return

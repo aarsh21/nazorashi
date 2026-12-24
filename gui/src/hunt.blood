@@ -245,7 +245,10 @@ pub fn hunt_saved(id: str, cover: str, hero: str, appid: str, ok: bool) needs { 
     }
     let card = std.hot.with_box_mut<S, u64>(st()) { mut s => s.cards.lookup(id) ?? 0 }
     let .Some(g) = game(id) else { return }
-    if card != 0 { dress(card, g) }
+    if card != 0 {
+        if !cover.is_empty() { Gtk.css(Gtk.g_get(card, c"pic"), c"arrive") }
+        dress(card, g)
+    }
     if selected() is .Some(now) { if now.id == id { sync_stage() } }
 }
 
@@ -269,7 +272,10 @@ priv fn hunt_dress_source(h: Hunt, cover: str, hero: str) needs { Gtk, Cb } {
         for t in s.lib.thumbs { if t.path == h.path { return t.pic } }
         0
     }
-    if pic != 0 && !cover.is_empty() { wear(pic, cover) }
+    if pic != 0 && !cover.is_empty() {
+        Gtk.css(pic, c"arrive")
+        wear(pic, cover)
+    }
 }
 
 test "only an exact title is accepted" {
