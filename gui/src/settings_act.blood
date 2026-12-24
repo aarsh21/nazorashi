@@ -1,0 +1,437 @@
+namespace naz
+
+pub const A_SET_OPEN: u64 = 800
+pub const A_SET_BACK: u64 = 801
+pub const A_SET_TAB: u64 = 810
+pub const A_SET_THEME: u64 = 820
+pub const A_SET_SIZE: u64 = 825
+pub const A_SET_AFTER: u64 = 828
+pub const A_SET_FOLDER: u64 = 830
+pub const A_SET_DROP: u64 = 831
+pub const A_SET_GET: u64 = 835
+pub const A_SET_CHECK: u64 = 840
+pub const A_SET_DATA: u64 = 841
+pub const A_SET_SOURCE: u64 = 842
+pub const A_SET_LICENCES: u64 = 843
+const A_SET_LAST: u64 = 899
+
+pub const SN_ONLINE: u64 = 1
+pub const SN_AUTO: u64 = 2
+pub const SN_WIDE: u64 = 3
+pub const SN_PREFIX: u64 = 4
+pub const SN_UPDATES: u64 = 5
+pub const SN_RUNNER: u64 = 6
+pub const SN_COUNT: u64 = 7
+pub const SN_DOWN: u64 = 8
+pub const SN_UP: u64 = 9
+pub const SN_TOOL: u64 = 10
+
+pub const TAB_SETTINGS: u32 = 3
+const THEMES: [str; 3] = ["system", "light", "dark"]
+const SIZES: [str; 3] = ["small", "medium", "large"]
+const AFTERS: [str; 2] = ["keep", "hide"]
+const SOURCE_PAGE: str = "https://github.com/aarsh21/nazorashi"
+
+pub struct SetState {
+    pub ui: SetUi = SetUi {}
+    pub from: u32 = 0
+    pub at: u64 = 0
+    pub even: bool = false
+    pub filling: bool = false
+    pub folders: Vec<str> = []
+    pub paths: Vec<str> = []
+    pub live: [f64; 3] = [0.0, 0.0, 0.0]
+    pub tucked: bool = false
+}
+
+pub fn choice_at(all: [str], now: str, other: u64) -> u64 {
+    for i in 0..all.len() { if all[i] == now { return i } }
+    other
+}
+
+pub fn runner_choices(runners: Vec<RtRunner>, chosen: str) -> (Vec<str>, Vec<str>, u32) {
+    let names: Vec<str> = ["Best available"]
+    let paths: Vec<str> = [""]
+    let listed = rt_setup_names(runners)
+    let at: u32 = 0
+    for i in 0..runners.len() {
+        names.push(listed[i].clone())
+        paths.push(runners[i].path.clone())
+        if runners[i].path == chosen { at = i.to_u32() + 1 }
+    }
+    if !chosen.is_empty() && at == 0 {
+        at = names.len().to_u32()
+        names.push("${base_name(chosen)} (missing)")
+        paths.push(chosen.clone())
+    }
+    (names, paths, at)
+}
+
+pub fn set_actions(app: u64) needs { Gtk, Cb } {
+    action(app, c"settings", A_SET_OPEN, c"app.settings", c"<Control>comma")
+    action(app, c"set-back", A_SET_BACK, c"app.set-back", c"")
+    action(app, c"set-folder", A_SET_FOLDER, c"app.set-folder", c"")
+    action(app, c"set-check", A_SET_CHECK, c"app.set-check", c"")
+    action(app, c"set-data", A_SET_DATA, c"app.set-data", c"")
+    action(app, c"set-source", A_SET_SOURCE, c"app.set-source", c"")
+    action(app, c"set-licences", A_SET_LICENCES, c"app.set-licences", c"")
+    provide { std.mem.Arena } {
+        for (name, code, n) in [("tab", A_SET_TAB, 6u64), ("theme", A_SET_THEME, 3), ("size", A_SET_SIZE, 3), ("after", A_SET_AFTER, 2), ("get", A_SET_GET, 2)] {
+            for i in 0..n { action(app, cs("set-$name-$i"), code + i, c"", c"") }
+        }
+    }
+    dl_action_add(app, c"set-drop", c"t".as_ptr(), A_SET_DROP)
+}
+
+pub fn set_ui() -> SetUi needs { Gtk } { std.hot.with_box_mut<S, SetUi>(st()) { mut s => s.set.ui } }
+
+pub fn set_showing() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == TAB_SETTINGS } }
+
+priv fn by_pointer() -> bool needs { Gtk } { Gtk.set_keys_shown(ui().win) == 0 }
+
+pub fn set_open() needs { Gtk, Cb } {
+    if set_ui().page == 0 {
+        let p = set_build()
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.ui = p }
+        Gtk.stack_add(ui().pages, p.page, c"settings")
+        set_fold(std.hot.with_box_mut<S, bool>(st()) { mut s => s.narrow })
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => if s.tab != TAB_SETTINGS { s.set.from = s.tab } }
+    set_sync()
+    go_to(TAB_SETTINGS)
+    set_visit(std.hot.with_box_mut<S, u64>(st()) { mut s => s.set.at })
+    let _ = Gtk.focus(set_ui().tabs[std.hot.with_box_mut<S, u64>(st()) { mut s => s.set.at }])
+}
+
+pub fn set_back() needs { Gtk, Cb } {
+    let from = std.hot.with_box_mut<S, u32>(st()) { mut s => s.set.from }
+    if from == 1 { show_install() } else {
+        go_to(from)
+        if from == 2 { sync_look() }
+    }
+}
+
+priv fn set_visit(at: u64) needs { Gtk } {
+    let p = set_ui()
+    let rich = by_pointer()
+    let even = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.set.at = at
+        s.set.even = !s.set.even
+        s.set.even
+    }
+    swap_class(p.mark, c"still", !rich)
+    provide { std.mem.Arena } { for i in 0..6 { swap_class(p.mark, cs("at-$i"), i == at) } }
+    for sheet in p.sheets {
+        Gtk.css_off(sheet, c"arrive-a")
+        Gtk.css_off(sheet, c"arrive-b")
+    }
+    if rich { Gtk.css(p.sheets[at], if even { c"arrive-a" } else { c"arrive-b" }) }
+    Gtk.toggle_set(p.tabs[at], 1)
+    Gtk.stack_show(p.stack, SET_TAGS[at])
+    Gtk.dc_adjust(Gtk.dc_down(p.scroll), 0.0)
+}
+
+pub fn set_fold(narrow: bool) needs { Gtk } {
+    let p = set_ui()
+    if p.page == 0 { return }
+    Gtk.orient(p.page, if narrow { V } else { H })
+    Gtk.orient(p.rail, if narrow { H } else { V })
+    swap_class(p.page, c"narrow", narrow)
+    Gtk.scroll_policy(p.rail_scroll, if narrow { 1 } else { 2 }, if narrow { 2 } else { 1 })
+    show(p.mark, !narrow)
+}
+
+priv fn set_keep(next: Settings) -> bool needs { Gtk, Cb } {
+    if settings_save(next) { return true }
+    toast("That setting wasn’t saved. Check that your data folder is writable.")
+    set_sync()
+    false
+}
+
+pub fn set_takes(code: u64, param: u64) -> bool needs { Gtk, Cb } {
+    if code < A_SET_OPEN || code > A_SET_LAST { return false }
+    if dlg().win != 0 { return true }
+    if code == A_SET_OPEN {
+        set_open()
+        return true
+    }
+    if !set_showing() { return true }
+    let next = settings()
+    match code {
+        A_SET_BACK => set_back(),
+        A_SET_FOLDER => pick(P_LIB_FOLDER, c"Choose a folder of games", home()),
+        A_SET_DROP => if param != 0 { set_drop(Gtk.dl_number(param)) },
+        A_SET_CHECK => set_check(),
+        A_SET_DATA => set_folder(data_folder()),
+        A_SET_SOURCE => set_web(SOURCE_PAGE),
+        A_SET_LICENCES => set_licences(),
+        x if x >= A_SET_TAB && x < A_SET_TAB + 6 => set_visit(x - A_SET_TAB),
+        x if x >= A_SET_THEME && x < A_SET_THEME + 3 => {
+            next.theme = THEMES[x - A_SET_THEME].clone()
+            if next.theme != settings().theme { let _ = set_keep(next) }
+        },
+        x if x >= A_SET_SIZE && x < A_SET_SIZE + 3 => {
+            next.cover_size = SIZES[x - A_SET_SIZE].clone()
+            let _ = set_keep(next)
+        },
+        x if x >= A_SET_AFTER && x < A_SET_AFTER + 2 => {
+            next.after_launch = AFTERS[x - A_SET_AFTER].clone()
+            let _ = set_keep(next)
+        },
+        x if x >= A_SET_GET && x < A_SET_GET + 2 => set_get(RT_KINDS[x - A_SET_GET]),
+        _ => {},
+    }
+    true
+}
+
+priv fn set_web(at: str) needs { Gtk, Cb } {
+    provide { std.mem.Arena } {
+        let l = Gtk.web(cs(at))
+        Gtk.web_open(l, ui().win, 0, Cb.web_done(), 0)
+        Gtk.g_unref(l)
+    }
+}
+
+priv fn set_folder(path: str) needs { Gtk, Cb } { set_web("file://${std.path.join(path, "")}".replace("%", "%25").replace(" ", "%20").replace("#", "%23").replace("?", "%3F")) }
+
+priv fn set_licences() needs { Gtk, Cb } {
+    let dir = std.hot.with_box_mut<S, str>(st()) { mut s => s.dir.clone() }
+    let here = "${folder(folder(dir))}/share/licenses/nazorashi"
+    if is_dir(here) { set_folder(here) } else { set_web("$SOURCE_PAGE/tree/main/packaging/notices") }
+}
+
+priv fn set_check() needs { Gtk, Cb } {
+    let (pending, busy) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (!s.up.report.latest.is_empty(), !(up_doing(s.up) is .Idle)) }
+    if busy { return }
+    if pending { up_present(false) } else { up_ask(.Check) }
+}
+
+priv fn set_drop(at: u64) needs { Gtk, Cb } {
+    let path = std.hot.with_box_mut<S, str>(st()) { mut s => if at < s.set.folders.len() { s.set.folders[at].clone() } else { "" } }
+    let _ = Gtk.focus(set_ui().add_folder)
+    if !path.is_empty() { auto_send(["discovery", "remove", path]) }
+}
+
+priv fn set_get(kind: str) needs { Gtk, Cb } {
+    let busy = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.rt.getting.is_empty() }
+    if busy { return }
+    if !engine(["runner-install", kind.clone()], Job.Rt { what: RT_GET, id: "", title: "", arg: kind.clone(), turn: 0 }) {
+        complain("${rt_kind_name(kind)} wasn’t downloaded", MISSING, "")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.rt.getting = kind.clone()
+        s.rt.got_wrong = ""
+        s.rt.got_kind = ""
+        s.rt.got_path = ""
+    }
+    let _ = Gtk.focus(set_ui().tabs[2])
+    set_sync()
+}
+
+priv fn set_flip(o: u64, yes: bool) needs { Gtk } { if o != 0 { Gtk.set_switch_put(o, if yes { 1 } else { 0 }) } }
+
+pub fn set_sync() needs { Gtk } {
+    let p = set_ui()
+    if p.page == 0 { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.filling = true }
+    let now = settings()
+    Gtk.toggle_set(p.themes[choice_at(THEMES, now.theme, 0)], 1)
+    Gtk.toggle_set(p.sizes[choice_at(SIZES, now.cover_size, 1)], 1)
+    Gtk.toggle_set(p.after[choice_at(AFTERS, now.after_launch, 0)], 1)
+    set_flip(p.online, now.online_art)
+    set_flip(p.prefix, now.own_prefix)
+    set_flip(p.tools[0], now.gamemode)
+    set_flip(p.tools[1], now.mangohud)
+    set_flip(p.tools[2], now.gamescope)
+    set_sync_library(p)
+    set_sync_runners(p, now.runner)
+    set_sync_limits(p)
+    set_sync_updates(p)
+    put(p.data, short(data_folder()))
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.filling = false }
+}
+
+priv fn set_sync_library(p: SetUi) needs { Gtk } {
+    let (automatic, wide, folders, old, idle) = std.hot.with_box_mut<S, (bool, bool, Vec<str>, Vec<str>, bool)>(st()) { mut s =>
+        (s.lib.auto.automatic, s.lib.auto.wide, s.lib.auto.folders.clone(), s.set.folders.clone(), s.lib.auto.sending.is_empty() && s.lib.auto.queue.is_empty())
+    }
+    if !idle { return }
+    set_flip(p.automatic, automatic)
+    set_flip(p.wide, wide)
+    if folders == old { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.folders = folders.clone() }
+    while Gtk.first_child(p.folders) != 0 { Gtk.box_remove(p.folders, Gtk.first_child(p.folders)) }
+    for i in 0..folders.len() {
+        let (row, drop) = auto_folder_row(folders[i], i)
+        provide { std.mem.Arena } { Gtk.dl_act(drop, cs("app.set-drop(uint64 $i)")) }
+        Gtk.append(p.folders, row)
+    }
+}
+
+priv fn set_sync_runners(p: SetUi, chosen: str) needs { Gtk } {
+    let (wine, runners, known, old, getting) = std.hot.with_box_mut<S, (str, Vec<RtRunner>, bool, Vec<str>, str)>(st()) { mut s =>
+        (s.wine.clone(), s.runners.clone(), s.wine_known, s.set.paths.clone(), s.rt.getting.clone())
+    }
+    let have = !wine.is_empty() || !runners.is_empty()
+    if known {
+        put(p.wine_body, if !wine.is_empty() { "Windows games run with ${wine_name(wine)}" } else if have { "Windows games run with ${runners[0].name}" } else { "Nothing here can run Windows games yet. Download a build below or install Wine." })
+        swap_class(p.wine_dot, c"ok", have)
+        swap_class(p.wine_dot, c"off", !have)
+    }
+    let (names, paths, at) = runner_choices(runners, chosen)
+    if paths != old {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.paths = paths.clone() }
+        rt_items(p.runner, names, at)
+    } else { Gtk.rt_drop_set(p.runner, at) }
+    if at.to_u64() < names.len() { hint(p.runner, names[at.to_u64()]) }
+    let umu = !take_str(Gtk.rt_find(c"umu-run")).is_empty()
+    for i in 0..2 {
+        let works = umu || RT_KINDS[i] != "ge-proton"
+        put(p.builds[i].about, if works { RT_ABOUTS[i].clone() } else { RT_NO_UMU.clone() })
+        rt_dress(p.builds[i], getting == RT_KINDS[i], false, getting.is_empty())
+        if !works { show(p.builds[i].button, false) }
+    }
+}
+
+priv fn set_sync_limits(p: SetUi) needs { Gtk } {
+    let l = std.hot.with_box_mut<S, DlLimits>(st()) { mut s => s.dl.limits }
+    Gtk.rt_drop_set(p.count, (l.concurrent - 1).to_u32())
+    if parse_speed(typed(p.down)) != Option<u64>.Some(l.download) { type_in(p.down, speed_field(l.download)) }
+    if parse_speed(typed(p.up)) != Option<u64>.Some(l.upload) { type_in(p.up, speed_field(l.upload)) }
+}
+
+priv fn set_sync_updates(p: SetUi) needs { Gtk } {
+    let checked = std.hot.with_box_mut<S, u64>(st()) { mut s => s.up.report.checked }
+    let when = ago(checked)
+    let (r, face, want, known) = std.hot.with_box_mut<S, (UpReport, UpFace, bool, bool)>(st()) { mut s => (s.up.report.clone(), up_face(s.up, "", when), s.up.want, s.up.known) }
+    put(p.version, if r.latest.is_empty() { "Nazorashi ${r.current}" } else { face.head.clone() })
+    let note = if face.bad { face.note.clone() } else { face.meta.clone() }
+    put(p.version_note, note)
+    swap_class(p.version_note, c"bad", face.bad)
+    show(p.version_note, !note.is_empty())
+    Gtk.button_label(p.check, if r.latest.is_empty() { c"Check now" } else { c"View update" })
+    enable(p.check, !face.busy)
+    put(p.auto_name, up_toggle_text(r.managed))
+    set_flip(p.auto_update, want)
+    enable(p.auto_update, known)
+    put(p.about, if r.current.is_empty() { "" } else { "Version ${r.current}" })
+}
+
+pub fn set_said(why: str) -> bool needs { Gtk } {
+    if !set_showing() || auto_dlg().nav != 0 { return false }
+    toast("Where to look wasn’t saved. ${last_lines(why, 160).trim()}")
+    true
+}
+
+@c_fn("naz_set_notify")
+pub fn on_set_notify(o: u64, _p: u64, which: u64) needs { Gtk, Cb } {
+    if is_closed() || (std.hot.with_box_mut<S, bool>(st()) { mut s => s.set.filling }) { return }
+    let next = settings()
+    if which == SN_RUNNER {
+        let at = Gtk.dropdown_get(o).to_u64()
+        next.runner = std.hot.with_box_mut<S, str>(st()) { mut s => if at < s.set.paths.len() { s.set.paths[at].clone() } else { "" } }
+        if set_keep(next) { set_sync() }
+        return
+    }
+    if which == SN_COUNT {
+        set_limits()
+        return
+    }
+    let yes = Gtk.set_switch_get(o) != 0
+    match which {
+        SN_AUTO => auto_send(["discovery", if yes { "on" } else { "off" }]),
+        SN_WIDE => auto_send(["discovery", if yes { "wider" } else { "standard" }]),
+        SN_UPDATES => {
+            std.hot.with_box_mut<S, ()>(st()) { mut s => s.up.want = yes }
+            up_ask(.Keep)
+        },
+        _ => {
+            match which {
+                SN_ONLINE => { next.online_art = yes },
+                SN_PREFIX => { next.own_prefix = yes },
+                SN_TOOL => { next.gamemode = yes },
+                11 => { next.mangohud = yes },
+                _ => { next.gamescope = yes },
+            }
+            let _ = set_keep(next)
+        },
+    }
+}
+
+@c_fn("naz_set_typed")
+pub fn on_set_typed(_o: u64, _which: u64) needs { Gtk, Cb } {
+    if is_closed() || (std.hot.with_box_mut<S, bool>(st()) { mut s => s.set.filling }) { return }
+    set_limits()
+}
+
+priv fn set_limits() needs { Gtk, Cb } {
+    let p = set_ui()
+    let down = parse_speed(typed(p.down))
+    let up = parse_speed(typed(p.up))
+    let fine = down.is_some() && up.is_some()
+    put(p.limit_note, if fine { "" } else { "Enter whole kilobytes per second, or leave it empty." })
+    show(p.limit_note, !fine)
+    let (.Some(download), .Some(upload)) = (down, up) else { return }
+    if dl_save_limits(DlLimits { concurrent: std.num.min(Gtk.dropdown_get(p.count).to_u64(), 3) + 1, download, upload }) {
+        dl_pump()
+        return
+    }
+    toast("That setting wasn’t saved. Check that your data folder is writable.")
+    set_sync()
+}
+
+@c_fn("naz_set_key")
+pub fn on_set_key(_c: u64, key: u32, _code: u32, _mods: u32, _d: u64) -> i32 needs { Gtk, Cb } {
+    if key != KEY_ESCAPE || is_closed() { return 0 }
+    set_back()
+    1
+}
+
+priv fn set_stir(i: u64, to: f64) needs { Gtk } {
+    let a = set_ui().moves[i]
+    let now = std.hot.with_box_mut<S, f64>(st()) { mut s => s.set.live[i] }
+    Gtk.set_anim_from(a, now)
+    Gtk.set_anim_to(a, to)
+    Gtk.set_anim_reset(a)
+    Gtk.set_anim_play(a)
+}
+
+@c_fn("naz_set_enter")
+pub fn on_set_enter(_c: u64, _x: f64, _y: f64, i: u64) needs { Gtk } { if !is_closed() { set_stir(i, 1.0) } }
+
+@c_fn("naz_set_leave")
+pub fn on_set_leave(_c: u64, i: u64) needs { Gtk } { if !is_closed() { set_stir(i, 0.0) } }
+
+@c_fn("naz_set_live")
+pub fn on_set_live(v: f64, i: u64) needs { Gtk } {
+    if is_closed() { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.live[i] = v }
+    Gtk.draw_again(set_ui().scenes[i])
+}
+
+pub fn set_tuck() needs { Gtk } {
+    if settings().after_launch != "hide" || Gtk.is_visible(ui().win) == 0 { return }
+    let playing = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.set.tucked = !s.running.is_empty()
+        s.set.tucked
+    }
+    if playing { Gtk.visible(ui().win, 0) }
+}
+
+pub fn set_untuck() needs { Gtk } {
+    let back = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if !s.set.tucked || !s.running.is_empty() { return false }
+        s.set.tucked = false
+        true
+    }
+    if back { Gtk.present(ui().win) }
+}
+
+test "runner choices keep a chosen build that has gone" {
+    let runners: Vec<RtRunner> = [RtRunner { name: "System Wine", path: "/usr/bin/wine", kind: "wine" }]
+    let (names, paths, at) = runner_choices(runners, "/opt/ge/bin/wine-ge")
+    assert at == 2 && names[2] == "wine-ge (missing)" && paths[2] == "/opt/ge/bin/wine-ge"
+    let (_, _, first) = runner_choices(runners, "")
+    assert first == 0
+}

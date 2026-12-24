@@ -48,6 +48,7 @@ pub fn mark_starting(id: str) needs { Gtk, Cb } {
 pub fn started() needs { Gtk, Cb } {
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.starting = "" }
     sync_stage()
+    set_tuck()
 }
 
 priv fn still_live(id: str) -> bool needs { Gtk } {

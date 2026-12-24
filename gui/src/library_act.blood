@@ -212,7 +212,7 @@ pub fn lib_event(o: u64, code: u64) needs { Gtk, Cb } {
 pub fn lib_picked(what: u64, path: str) needs { Gtk, Cb } {
     let d = lib_dlg()
     match what {
-        P_LIB_FOLDER => if d.pages != 0 { auto_add(path) },
+        P_LIB_FOLDER => if d.pages != 0 || set_showing() { auto_add(path) },
         P_LIB_SAVES => if d.saves != 0 { type_in(d.saves, short(path)) },
         P_LIB_REMOTE => if d.remote != 0 { type_in(d.remote, short(path)) },
         P_LIB_MOVE => plan_move(path),

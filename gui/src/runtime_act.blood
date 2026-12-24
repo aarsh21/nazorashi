@@ -473,6 +473,7 @@ priv fn rt_got(kind: str, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
 }
 
 priv fn rt_sync_builds() needs { Gtk } {
+    set_sync()
     let w = rt_ui()
     if w.win == 0 { return }
     let (now, got, wrong) = std.hot.with_box_mut<S, (str, str, str)>(st()) { mut s => (s.rt.getting.clone(), s.rt.got_kind.clone(), s.rt.got_wrong.clone()) }

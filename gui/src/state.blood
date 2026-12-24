@@ -12,10 +12,8 @@ pub struct Ui {
     pub add_label: u64 = 0
     pub again: u64 = 0
     pub run_row: u64 = 0
-    pub wine_label: u64 = 0
-    pub wine_dot: u64 = 0
-    pub wine_body: u64 = 0
-    pub wine_pop: u64 = 0
+    pub gear: u64 = 0
+    pub gear_dot: u64 = 0
     pub pages: u64 = 0
     pub library: u64 = 0
     pub fail_text: u64 = 0
@@ -265,6 +263,7 @@ pub struct S {
     pub rt: Rt = Rt {}
     pub rc: Rc = Rc {}
     pub settings: Settings = Settings {}
+    pub set: SetState = SetState {}
     pub up: Up = Up {}
 }
 
