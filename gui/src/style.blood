@@ -110,7 +110,7 @@ button.go.big { min-height: 44px; padding: 0 22px 0 18px; font-size: 11.25pt; bo
 .cover { border-radius: 7px; background: var(--hover); box-shadow: var(--object); }
 .stage .cover, .look-side .cover { border-radius: 9px; box-shadow: var(--object-far); }
 
-gridview { background: none; padding: 6px 20px 28px 20px; }
+gridview { background: none; padding: 14px 20px 28px 20px; }
 gridview > child { padding: 0; margin: 0 0 12px 0; background: none; border-radius: 12px; outline: none; box-shadow: none; }
 gridview > child:hover, gridview > child:selected { background: none; box-shadow: none; outline: none; color: var(--ink); }
 .game { padding: 8px; border-radius: 12px; }

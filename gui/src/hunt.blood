@@ -85,8 +85,7 @@ pub fn hunt_soon() needs { Gtk, Cb } {
 pub fn hunt_games() needs { Gtk, Cb } {
     let wanted = std.hot.with_box_mut<S, Vec<Hunt>>(st()) { mut s =>
         let out: Vec<Hunt> = []
-        for id in s.order { for g in s.games { if g.id == id { out.push(game_hunt(g)) } } }
-        for g in s.games { if !s.order.contains(g.id) { out.push(game_hunt(g)) } }
+        for i in shelf(s.games, "", false, s.sort) { if s.games[i].cover.is_empty() || s.games[i].hero.is_empty() { out.push(game_hunt(s.games[i])) } }
         out
     }
     hunt_for(wanted)
@@ -112,13 +111,14 @@ priv fn hunt_for(wanted: Vec<Hunt>) needs { Gtk, Cb } {
     recall_misses()
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.hunt.offline = false
+        let busy: Set<str> = Set.new()
+        for k in s.hunt.active { let _ = busy.insert(k.clone()) }
+        for q in s.hunt.queue { let _ = busy.insert(hunt_key(q)) }
+        let missed: Set<str> = Set.new()
+        for m in s.hunt.misses { let _ = missed.insert(m.key.clone()) }
         for h in wanted {
             if (!h.cover && !h.hero) || (h.title.trim().is_empty() && !is_appid(h.appid)) { continue }
-            let key = hunt_key(h)
-            let skip = s.hunt.active.contains(key)
-            for q in s.hunt.queue { if hunt_key(q) == key { skip = true } }
-            for m in s.hunt.misses { if m.key == miss_key(h) { skip = true } }
-            if !skip { s.hunt.queue.push(h.clone()) }
+            if !missed.contains(miss_key(h)) && busy.insert(hunt_key(h)) { s.hunt.queue.push(h.clone()) }
         }
     }
     hunt_pump()
