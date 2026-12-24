@@ -155,7 +155,12 @@ priv fn settle(mut s: S) {
 }
 
 priv fn begin(mut s: S, move queue: Vec<Find>) {
-    if queue.is_empty() || s.install.total > 0 { return }
+    if queue.is_empty() { return }
+    if s.install.total > 0 {
+        s.install.total += queue.len()
+        for f in queue { s.install.queue.push(f.clone()) }
+        return
+    }
     s.install.total = queue.len()
     s.install.queue = move queue
     s.install.done = 0
@@ -214,7 +219,7 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
             } else if s.install.programs.is_empty() { start_setup(mut s, s.install.path.clone()) }
         },
         .Look => look(mut s),
-        .Add => {
+        .Add => if s.install.total == 0 {
             let queue: Vec<Find> = []
             for f in s.install.found { if ticked(s, f) { queue.push(f.clone()) } }
             begin(mut s, move queue)
@@ -258,7 +263,7 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             }
         },
         .Added { path, title } => {
-            if ok { s.install.last = path.clone() } else { s.install.missed = "$title wasn't added. ${last_line(wrong)}" }
+            if ok { if s.install.last.is_empty() { s.install.last = path.clone() } } else { s.install.missed = "$title wasn't added. ${last_line(wrong)}" }
             s.install.done += 1
             add_next(mut s)
         },
@@ -267,12 +272,15 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
                 s.say("Your library couldn't be refreshed", true)
                 return
             }
-            s.query = ""
-            s.only_favorites = false
-            for g in games { if g.path == path { s.selected = g.id.clone() } }
+            let here = s.tab == .Install
+            if here {
+                s.query = ""
+                s.only_favorites = false
+            }
+            for g in games { if g.path == path { if here { s.selected = g.id.clone() } else { s.say("${g.title} is in your library", false) } } }
             s.take_games(move games)
             take_finds(mut s, s.install.found.clone())
-            s.tab = .Library
+            if here { s.tab = .Library }
         },
         .Setups => if ok { s.install.setups = (try std.json.decode<Vec<str>>(out)).ok() ?? [] },
         .Read { path } => {
@@ -336,7 +344,7 @@ priv fn find_card(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink, w: f32) {
     v.col(f.path, ui.Box { w: .Fixed(w + 10.0), gap: 3.0, style: ring }) { mut v =>
         v.on_click(.Install { msg: .Tick { path: f.path.clone() } })
         v.stack("front", ui.Box { w: .Fixed(w), h: .Fixed(w * 1.5) }) { mut v =>
-            let dim = v.style(ui.Style { opacity: if on { 1.0 } else { 0.5 } })
+            let dim = v.style(ui.Style { opacity: if on { 1.0 } else { 0.62 } })
             v.col("art-box", ui.Box { w: .Fixed(w), h: .Fixed(w * 1.5), style: dim }) { mut v =>
                 art(mut v, "cover", f.title, s.picture("find-${f.path}"), w, w * 1.5, 9.0)
             }
@@ -404,14 +412,14 @@ priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.col("body", ui.Box { max_w: 860.0, gap: 10.0, pad: ui.Insets { left: GUTTER, top: 14.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
             if !s.install.running.is_empty() {
                 label(mut v, "title", if s.install.stopping { "Stopping the setup" } else { "Installing ${s.install.title}" }, words(26.0, BOLD, c.ink))
-                label(mut v, "text", if s.install.stopping { "" } else { "Its setup window is open. The game joins your library when it finishes." }, words(15.0, REGULAR, c.soft))
+                label(mut v, "text", if s.install.stopping { "" } else { "The game joins your library when its setup finishes." }, words(15.0, REGULAR, c.soft))
                 v.spacer("air", .Fill, .Fixed(8.0))
                 if !s.install.stopping { press(mut v, "halt", "Stop", 120.0, 44.0, line_style(c), .Install { msg: .Halt }) }
             } else if !s.install.programs.is_empty() {
                 label(mut v, "title", "Which one starts the game?", words(26.0, BOLD, c.ink))
                 if !s.install.problem.is_empty() { label(mut v, "text", "Setup reported a problem, so the game may be incomplete.", words(15.0, REGULAR, c.bad)) }
                 for p in s.install.programs { file_row(s, p, base_name(p), "Choose", mut v, c, .Install { msg: .Choose { path: p.clone() } }) }
-                press(mut v, "forget", "Cancel", 96.0, 38.0, quiet_style(c), .Install { msg: .Forget })
+                press(mut v, "forget", "Cancel", 96.0, 38.0, line_style(c), .Install { msg: .Forget })
             } else {
                 v.row("pick", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                     let field = v.style(ui.Style { bg: .Some(c.sheet), color: .Some(if s.install.path.is_empty() { c.soft } else { c.ink }), border: .Some(c.rule), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 12.0), font: ui.Font.sized(15.0, REGULAR) })
