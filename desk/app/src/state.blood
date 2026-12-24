@@ -28,6 +28,7 @@ pub enum Msg {
     Flag { name: str }
     Page { msg: PageMsg }
     Install { msg: InstallMsg }
+    Settings { msg: SetMsg }
     Command { msg: CommandMsg }
 }
 
@@ -38,11 +39,14 @@ pub enum Tag {
     Quiet { why: str }
     Page { tag: PageTag }
     Install { tag: InstallTag }
+    Settings { tag: SetTag }
 }
 
 pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
+    Open { tag: Tag, args: Vec<str> }
+    Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
     Save { settings: Settings }
     Hunt { id: str, title: str, appid: str }
     Details { appid: str, online: bool }
@@ -92,6 +96,7 @@ pub struct S {
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
+    pub prefs: PrefState = PrefState {}
     pub command: CommandState = CommandState {}
 }
 
