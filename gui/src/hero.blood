@@ -132,6 +132,7 @@ priv fn hero_show(h: Hero, path: str) needs { Gtk } {
 
 pub fn hero_bar() needs { Gtk } {
     let u = ui()
+    if Gtk.mapped(u.pages) == 0 { return }
     let views = std.hot.with_box_mut<S, Vec<HeroView>>(st()) { mut s => s.hero.views.clone() }
     let shown = Gtk.mapped(u.stage) != 0
     let lit = false

@@ -1102,6 +1102,7 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
         if slow { Gtk.stack_show(ui().pages, c"wait") }
     } else if what == 2 {
         let u = ui()
+        hero_bar()
         Gtk.draw_again(u.win)
         if lib_open() || dl_open() || up_open() { return 0 }
         let (home_tab, asking) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.tab == 0 && s.loaded && !s.games.is_empty() && s.dlg.win == 0 && s.rt.w.win == 0, !s.query.is_empty()) }
