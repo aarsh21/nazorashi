@@ -352,17 +352,25 @@ priv fn up_state(p: PrefState) -> str {
     if r.ready { "Version ${r.latest} is ready" } else { "Version ${r.latest} is available" }
 }
 
-priv fn up_word(r: UpReport) -> str {
+priv fn up_word(p: PrefState) -> str {
+    let r = p.report
+    match p.step {
+        .Apply => return "Installing",
+        .Stage => return "Downloading",
+        .Check | .Auto => return "Checking",
+        _ => {},
+    }
     if r.latest.is_empty() { "Check for updates" } else if r.managed { "Open release page" } else if r.ready { "Restart to update" } else { "Download update" }
 }
 
 priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
     let p = s.prefs
     let r = p.report
+    let busy = p.step == .Check || p.step == .Auto || p.step == .Stage || p.step == .Apply
     let wait = if r.ready && !r.managed { held(s) } else { "" }
     plain_row(mut v, "state", if p.known { "Nazorashi ${r.current}" } else { "Nazorashi" }, up_state(p), REGULAR, c) { mut v =>
-        if p.known && p.step == .Idle && wait.is_empty() {
-            press(mut v, "go", up_word(r), 152.0, 32.0, if r.latest.is_empty() { line_style(c) } else { go_style(c) }, .Settings { msg: .Renew })
+        if p.known && wait.is_empty() {
+            press(mut v, "go", up_word(p), 152.0, 32.0, if r.latest.is_empty() || busy { line_style(c) } else { go_style(c) }, .Settings { msg: .Renew })
         }
     }
     let said = if !p.wrong.is_empty() && p.step == .Idle { p.wrong.clone() } else if !wait.is_empty() { wait } else if r.managed && !r.latest.is_empty() { "Update with your package manager, or get this version from the release page." } else { "" }
