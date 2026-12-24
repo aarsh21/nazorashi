@@ -209,6 +209,7 @@ button.tool.on { background: var(--press); }
 .set-mark.at-4 { transform: translateY(calc(108pt + 8px)); }
 .set-mark.at-5 { transform: translateY(calc(135pt + 10px)); }
 
+.set-stack.small { color: var(--ink); font-size: 1em; }
 .set-name { font-size: 11.25pt; font-weight: 500; }
 .set-group .rt-name { font-size: 11.25pt; }
 .set-group .rt-words { border-spacing: 3px; }

@@ -244,7 +244,7 @@ pub fn enter_list(list: u64) needs { Gtk } { let _ = Gtk.child_focus(list, 0) }
 pub fn hold_focus() needs { Gtk } {
     let now = Gtk.focused(ui().win)
     let wanted = std.hot.with_box_mut<S, bool>(st()) { mut s =>
-        if s.tab != 1 || s.dlg.win != 0 || s.held != 0 || now == 0 { return false }
+        if (s.tab != 1 && s.tab != TAB_SETTINGS) || s.dlg.win != 0 || s.held != 0 || now == 0 { return false }
         s.held = now
         true
     }
@@ -252,6 +252,10 @@ pub fn hold_focus() needs { Gtk } {
 }
 
 pub fn return_focus() needs { Gtk } {
+    if set_showing() {
+        set_hold()
+        return
+    }
     let u = ui()
     let (held, here, chosen, games, busy) = std.hot.with_box_mut<S, (u64, bool, bool, bool, bool)>(st()) { mut s =>
         let was = s.held
