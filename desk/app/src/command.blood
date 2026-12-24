@@ -1,0 +1,195 @@
+namespace desk
+
+const LINE_TALL: f32 = 36.0
+const MOST_GAMES: u64 = 6
+const FEW_GAMES: u64 = 4
+
+pub enum CommandMsg { Toggle, Close, Type { text: str }, Move { by: i64 }, Run { at: u64 }, Enter }
+
+pub struct CommandState {
+    pub open: bool = false
+    pub query: str = ""
+    pub at: u64 = 0
+}
+
+struct Command {
+    key: str
+    text: str
+    hint: str
+    game: str = ""
+    msg: Msg
+}
+
+priv fn initials(title: str, query: str) -> bool {
+    let at: u64 = 0
+    for w in title.split(" ") {
+        if w.is_empty() { continue }
+        if at == query.len() { return true }
+        if w.byte(0) != query.byte(at) { return false }
+        at += 1
+    }
+    at == query.len()
+}
+
+pub fn rank(title: str, query: str) -> Option<u64> {
+    let t = fold(title)
+    let q = fold(query).trim()
+    if q.is_empty() || t.starts_with(q) { return .Some(0) }
+    if initials(t, q) { return .Some(1) }
+    let all_start = true
+    for w in q.split(" ") {
+        if w.is_empty() { continue }
+        if !t.contains(w) { return .None }
+        if !t.starts_with(w) && !t.contains(" $w") { all_start = false }
+    }
+    .Some(if all_start { 2 } else { 3 })
+}
+
+pub fn found(titles: Vec<str>, query: str, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for level in 0..4 {
+        for i in 0..titles.len() {
+            if out.len() < most && rank(titles[i], query) is .Some(r) && r == level { out.push(i) }
+        }
+    }
+    out
+}
+
+test "the closest titles come first and recent games break ties" {
+    let titles: Vec<str> = ["Shadows of Hades", "Hollow Knight", "Slay the Spire", "Hades", "Overhaul"]
+    assert found(titles, "ha", 9) == [3, 0, 4]
+    assert found(titles, "HADES", 9) == [3, 0]
+    assert found(titles, "sts", 9) == [2]
+    assert found(titles, "spire slay", 9) == [2]
+    assert found(titles, "zelda", 9).is_empty()
+    assert found(titles, "", 2) == [0, 1]
+}
+
+priv fn sorting(name: str, text: str) -> Command { Command { key: "sort-$name", text: "Sort by $text", hint: "", msg: .Sort { name: name.clone() } } }
+
+priv fn actions(s: S) -> Vec<Command> {
+    let all: Vec<Command> = []
+    if s.game() is .Some(g) {
+        let on = s.is_running(g.id)
+        all.push(Command { key: "play", text: if on { "Stop ${g.title}" } else { "Play ${g.title}" }, hint: "", msg: if on { Msg.Stop } else { Msg.Play } })
+    }
+    all.push(Command { key: "add", text: "Add games", hint: "Ctrl 2", msg: .Go { tab: .Install } })
+    all.push(Command { key: "settings", text: "Settings", hint: "Ctrl ,", msg: .Go { tab: .Settings } })
+    let other = if s.dark() { "light" } else { "dark" }
+    all.push(Command { key: "theme", text: "Use the $other theme", hint: "", msg: .Theme { name: other } })
+    if s.games.len() > 1 {
+        if s.settings.sort != "recent" { all.push(sorting("recent", "recently played")) }
+        if s.settings.sort != "title" { all.push(sorting("title", "title")) }
+        if s.settings.sort != "played" { all.push(sorting("played", "most played")) }
+    }
+    if !s.games.is_empty() {
+        all.push(Command { key: "favorites", text: if s.only_favorites { "Show all games" } else { "Show favorites" }, hint: "", msg: .Favorites { only: !s.only_favorites } })
+    }
+    all
+}
+
+priv fn commands(s: S) -> Vec<Command> {
+    let out: Vec<Command> = []
+    let titles = [s.games[i].title.clone() for i in s.recent]
+    for i in found(titles, s.command.query, if s.command.query.is_empty() { FEW_GAMES } else { MOST_GAMES }) {
+        let g = s.games[s.recent[i]].clone()
+        out.push(Command { key: "game-${g.id}", text: g.title.clone(), hint: if g.play_seconds == 0 { "" } else { clock(g.play_seconds) }, game: g.id.clone(), msg: .Open { id: g.id.clone() } })
+    }
+    for one in actions(s) {
+        if s.command.query.is_empty() && one.key.starts_with("sort-") { continue }
+        if rank(one.text, s.command.query).is_some() { out.push(one.clone()) }
+    }
+    out
+}
+
+priv fn command_field() -> ui.Id { ui.key("root").child("command").child("sheet").child("ask") }
+
+priv fn close(mut s: S, mut cmds: ui.Cmds<Msg>) {
+    s.command = CommandState {}
+    cmds.focus(ui.Id.none())
+}
+
+priv fn run(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
+    let all = commands(s)
+    if at >= all.len() { return }
+    close(mut s, mut cmds)
+    let msg = all[at].msg.clone()
+    if msg is .Favorites { .. } || msg is .Sort { .. } { s.tab = .Library }
+    update(mut s, move msg, mut cmds)
+    s.by_key = true
+}
+
+pub fn command_update(mut s: S, move msg: CommandMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Toggle => if s.command.open { close(mut s, mut cmds) } else {
+            s.command = CommandState { open: true }
+            cmds.focus(command_field())
+        },
+        .Close => close(mut s, mut cmds),
+        .Type { text } => if text != s.command.query {
+            s.command.query = move text
+            s.command.at = 0
+        },
+        .Move { by } => {
+            let n = commands(s).len().to_i64()
+            if n > 0 { s.command.at = ((s.command.at.to_i64() + by + n) % n).to_u64() }
+        },
+        .Run { at } => run(mut s, at, mut cmds),
+        .Enter => run(mut s, s.command.at, mut cmds),
+    }
+}
+
+pub fn command_keys(mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Command { msg: .Close })
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Command { msg: .Close })
+    v.key(.Down, ui.Mods {}, .Command { msg: .Move { by: 1 } })
+    v.key(.Up, ui.Mods {}, .Command { msg: .Move { by: 0 - 1 } })
+    v.key(.Enter, ui.Mods {}, .Command { msg: .Enter })
+}
+
+priv fn over(style: ui.Style) -> ui.Style { ui.Style { overlay: true, blocks_input: false, ..style } }
+
+priv fn command_line(s: S, one: Command, at: u64, mut v: ui.View<Msg>, c: Ink) {
+    let on = at == s.command.at
+    let look = v.style(over(ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), radius: 6.0 }))
+    v.row(one.key, ui.Box { h: .Fixed(LINE_TALL), gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Command { msg: .Run { at } })
+        for g in s.games { if !one.game.is_empty() && g.id == one.game { thumb(s, g, mut v, 22.0, true) } }
+        let name = v.style(over(words(13.5, if on { MEDIUM } else { REGULAR }, c.ink)))
+        v.text_box("name", one.text, .Fill, .Fixed(18.0), name)
+        if !one.hint.is_empty() { label(mut v, "hint", one.hint, over(words(12.0, MONO, c.soft))) }
+    }
+}
+
+pub fn command_sheet(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if !s.command.open { return }
+    let shade = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, if s.dark() { 0.50 } else { 0.18 })), transition: .Snap })
+    v.col("shade", ui.Box { h: .Fill, style: shade }) { mut v => v.on_click(.Command { msg: .Close }) }
+    let layer = v.style(over(ui.Style { transition: .Snap }))
+    v.col("command", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 72.0, right: 24.0, bottom: 24.0 }, style: layer }) { mut v =>
+        let sheet = v.style(ui.Style {
+            overlay: true, bg: .Some(c.raise), border: .Some(c.rule), border_w: 1.0, radius: 12.0, clip_children: true,
+            shadow_blur: 48.0, shadow_dy: 16.0, shadow_alpha: 0.30, transition: .Snap,
+        })
+        v.col("sheet", ui.Box { w: .Fixed(600.0), style: sheet }) { mut v =>
+            let ask = v.style(ui.Style { overlay: true, bg: .Some(c.raise), color: .Some(c.ink), pad: ui.Insets.xy(18.0, 14.0), font: ui.Font.sized(15.0, REGULAR) })
+            v.field("ask", "Search games and actions", s.command.query, ui.FieldSpec { w: .Fill, h: .Fixed(50.0), style: ask }) { move text => .Command { msg: .Type { text: move text } } }
+            let line = v.style(over(ui.Style { bg: .Some(c.rule) }))
+            v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+            let all = commands(s)
+            v.col("all", ui.Box { pad: ui.Insets.all(8.0) }) { mut v =>
+                for i in 0..all.len() {
+                    if i > 0 && all[i].game.is_empty() && !all[i - 1].game.is_empty() {
+                        v.col("group", ui.Box { h: .Fixed(13.0), justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: line }) }
+                    }
+                    command_line(s, all[i], i, mut v, c)
+                }
+                if all.is_empty() {
+                    v.row("none", ui.Box { h: .Fixed(LINE_TALL), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                        label(mut v, "said", "Nothing matches “${s.command.query}”", over(words(13.5, REGULAR, c.soft)))
+                    }
+                }
+            }
+        }
+    }
+}

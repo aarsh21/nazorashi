@@ -26,6 +26,7 @@ priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(c.canvas) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
         frame(s, mut v, c)
+        command_sheet(s, mut v, c)
         toast(s, mut v, c)
     }
     keys(s, mut v)
@@ -60,7 +61,12 @@ priv fn frame(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn keys(s: S, mut v: ui.View<Msg>) {
+    if s.command.open {
+        command_keys(mut v)
+        return
+    }
     let ctrl = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'k' }, ctrl, .Command { msg: .Toggle })
     v.key(.Escape, ui.Mods {}, .Back)
     v.key(.PageDown, ui.Mods {}, .Scroll { pages: 0.8 })
     v.key(.PageUp, ui.Mods {}, .Scroll { pages: 0.0 - 0.8 })
