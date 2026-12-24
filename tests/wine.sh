@@ -18,6 +18,9 @@ cp build/windows-test/setup.exe "$pack/data.bin"
 "$app" install "$pack/setup.exe" "$prefix"
 game="$prefix/drive_c/Test Game"
 cmp "$pack/data.bin" "$game/play.exe"
+WINEPREFIX="$prefix" "$app" discovery auto | jq -e --arg prefix "$prefix" '
+    [.games[] | select(.prefix == $prefix) | .path] == [($prefix + "/drive_c/Test Game/play.exe")]
+' >/dev/null
 exe=$("$app" candidates "$prefix" | jq -er --arg expected "$game/play.exe" 'select(. == [$expected]) | .[0]')
 "$app" add "$exe" "Wine smoke test" "$prefix" ""
 id=$("$app" list | jq -er '.[0].id')

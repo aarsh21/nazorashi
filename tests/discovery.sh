@@ -119,6 +119,10 @@ make_desktop "$XDG_CONFIG_HOME/heroic/GamesConfig/hero.json" <<HERO
 HERO
 
 make_file "$HOME/.wine/drive_c/Games/Wine Game/Wine Game.exe"
+make_file "$HOME/.wine/drive_c/Root Game/play.exe"
+make_file "$HOME/.wine/drive_c/Program Files/Windows NT/Accessories/wordpad.exe"
+make_file "$HOME/.wine/drive_c/Program Files (x86)/Internet Explorer/iexplore.exe"
+make_file "$HOME/.wine/drive_c/Program Files/Windows Media Player/wmplayer.exe"
 make_file "$HOME/.wine/drive_c/Program Files (x86)/Wine PF Game/WinePF.exe"
 make_file "$XDG_DATA_HOME/nazorashi/wineprefix/drive_c/Program Files/Nazo Game/Nazo.exe"
 make_file "$HOME/.local/share/bottles/bottles/TestBottle/drive_c/Games/Bottle Game/Bottle Game.exe"
@@ -247,6 +251,10 @@ has_prefix "$report" "$steamapps/common/Steam Game/Steam Game.exe" "$steamapps/c
 has_source_path "$report" "Heroic" "$HOME/Games/Heroic/Hero Game/Hero.exe"
 has_prefix "$report" "$HOME/Games/Heroic/Hero Game/Hero.exe" "$HOME/Games/Heroic/Prefixes/Hero Game"
 has_prefix "$report" "$HOME/.wine/drive_c/Games/Wine Game/Wine Game.exe" "$HOME/.wine"
+has_prefix "$report" "$HOME/.wine/drive_c/Root Game/play.exe" "$HOME/.wine"
+no_path "$report" "$HOME/.wine/drive_c/Program Files/Windows NT/Accessories/wordpad.exe"
+no_path "$report" "$HOME/.wine/drive_c/Program Files (x86)/Internet Explorer/iexplore.exe"
+no_path "$report" "$HOME/.wine/drive_c/Program Files/Windows Media Player/wmplayer.exe"
 has_prefix "$report" "$HOME/.wine/drive_c/Program Files (x86)/Wine PF Game/WinePF.exe" "$HOME/.wine"
 has_prefix "$report" "$XDG_DATA_HOME/nazorashi/wineprefix/drive_c/Program Files/Nazo Game/Nazo.exe" "$XDG_DATA_HOME/nazorashi/wineprefix"
 has_prefix "$report" "$HOME/.local/share/bottles/bottles/TestBottle/drive_c/Games/Bottle Game/Bottle Game.exe" "$HOME/.local/share/bottles/bottles/TestBottle"
