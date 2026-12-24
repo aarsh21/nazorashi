@@ -17,7 +17,7 @@ while test "$#" -gt 0; do
         --limit-rate) shift; echo "$1" > "$HOME/limit" ;;
         --continue-at) resume=1 ;;
         --header) shift; test "$1" = 'If-Range: "v1"' ;;
-        --) shift; test "$1" = 'https://example.org/a/setup.exe?test=1'; break ;;
+        --) shift; test "$1" = "${LINK:-https://example.org/a/setup.exe?test=1}"; break ;;
     esac
     shift
 done
@@ -74,4 +74,7 @@ test "$(cat "$HOME/attempts")" = "$(printf 'range\nfull')"
 test "$(cat "$HOME/limit")" = 2048
 test "$(cat "$root/No ranges/setup.exe")" = abcdefgh
 jq -e '.phase == "Complete" and .done == 8 and .ppm == 1000000' "$root/progress2" >/dev/null
+export LINK='https://example.org/a/My%20Game%2Fsetup%2Eexe?test=1'
+"$helper" "$LINK" "$dir" "$root/progress3"
+test "$(cat "$dir/My_Game_setup.exe")" = abcdefgh
 echo 'HTTPS validation, rate limiting, pause, resume, fallback and no overwrite passed.'

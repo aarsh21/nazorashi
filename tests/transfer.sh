@@ -157,7 +157,16 @@ limited() {
 }
 
 timed_out_metadata() {
-    expect 1 timeout 20 "$helper" files "$magnet"
+    code=0
+    timeout 80 "$helper" files "$magnet" || code=$?
+    test "$code" -eq 1 || fail "File lookup returned $code"
+}
+
+no_metadata() {
+    code=0
+    timeout 80 "$helper" "$magnet" "$root/no-peers" "$root/no-peers.json" 2>"$root/no-peers.error" || code=$?
+    test "$code" -eq 1 || fail "Missing peers returned $code"
+    grep -q "within a minute" "$root/no-peers.error" || fail "Missing retry guidance"
 }
 
 files_and_selection
@@ -167,7 +176,8 @@ orphan "$fixture" fixture-orphan & third=$!
 helper_contract & fourth=$!
 limited & fifth=$!
 timed_out_metadata & sixth=$!
+no_metadata & seventh=$!
 result=0
-for job in "$first" "$second" "$third" "$fourth" "$fifth" "$sixth"; do wait "$job" || result=1; done
+for job in "$first" "$second" "$third" "$fourth" "$fifth" "$sixth" "$seventh"; do wait "$job" || result=1; done
 test "$result" -eq 0
 echo 'Transfer pause, resume, selection, metadata, limits, exit codes and orphan cleanup passed offline.'

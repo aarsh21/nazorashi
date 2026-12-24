@@ -88,11 +88,16 @@ fn run_inner(move params: btorrent.AddTorrent, path: str, move settings: btorren
         defer work.join_ok()
         defer session.stop()
         let torrent = session.add(move params)?.torrent
+        let began = std.sys.Clock.now()
         loop {
             let _ = session.wait_alerts(500_000_000)?
             if stopped(path) || parent() != owner { return 3 }
             let now = session.status(torrent)?
             if now.error is .Some(e) { std.sys.Stdio.eprintln(e.message); return 1 }
+            if now.state is .DownloadingMetadata && std.sys.Clock.now() - began >= METADATA_TIMEOUT {
+                std.sys.Stdio.eprintln("No file list arrived within a minute. Check your connection and try again when peers are available.")
+                return 1
+            }
             let phase = match now.state {
                 .CheckingFiles | .CheckingResumeData => "Checking files",
                 .DownloadingMetadata => "Finding metadata",

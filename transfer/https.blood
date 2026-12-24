@@ -12,6 +12,10 @@ struct RemoteFile {
     validator: str
 }
 
+priv fn direct_digit(c: u8) -> u8 {
+    if c <= '9' { c - '0' } else { (c | 32) - 'a' + 10 }
+}
+
 priv fn direct_name(url: str) -> str {
     if !url.starts_with("https://") || url.len() > 4096 || url.contains("\\") { return "" }
     for c in url.chars() { if c <= 32 || c == 127 { return "" } }
@@ -20,8 +24,14 @@ priv fn direct_name(url: str) -> str {
     if pieces.len() == 3 { return "download" }
     let raw = pieces[pieces.len() - 1]
     let out = std.bytes.Bytes.new()
-    for i in 0..raw.len() {
+    let i = 0u64
+    while i < raw.len() {
         let c = raw.byte(i)
+        i += 1
+        if c == '%' && i + 1 < raw.len() && std.text.is_ascii_hexdigit(raw.byte(i)) && std.text.is_ascii_hexdigit(raw.byte(i + 1)) {
+            c = direct_digit(raw.byte(i)) * 16 + direct_digit(raw.byte(i + 1))
+            i += 2
+        }
         let safe = std.text.is_ascii_alnum(c) || c == '-' || c == '_' || (c == '.' && out.len() > 0)
         if safe { out.push_byte(c) } else if out.len() > 0 { out.push_byte('_') }
         if out.len() >= 120 { break }
