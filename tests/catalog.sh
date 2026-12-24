@@ -4,8 +4,15 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root" XDG_CACHE_HOME="$root/cache" PATH="$root:$PATH"
 app=${CATALOG:-"$PWD/build/nazorashi-catalog"}
+rejects() {
+    status=0
+    "$app" "$@" > "$root/rejected" 2>/dev/null || status=$?
+    test "$status" -eq 2
+    test ! -s "$root/rejected"
+}
 cat > "$root/curl" <<'SH'
 #!/bin/sh
+jpeg='/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkKCgoKDAwLCw4ODhERFP/EAE0AAQEAAAAAAAAAAAAAAAAAAAAFAQEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCACAAGADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCYAk2ngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/2Q=='
 for arg do url=$arg; done
 printf '%s\n' "$url" >> "$HOME/requests"
 case "$url" in
@@ -46,6 +53,17 @@ FEED
 <article class="category-lossless-repack"><h1 class="entry-title"><a href="https://fitgirl-repacks.site/htmlmeta/">Html Meta</a></h1><div class="entry-content"><p>Genres/Tags: Puzzle, Casual Company: Test Languages: ENG Original Size: 500 MB Repack Size: 100 MB</p></div></article>
 HTML
         ;;
+    'https://fitgirl-repacks.site/?s=covercheck&feed=rss2&cat=5')
+        cat <<'FEED'
+<rss version="2.0"><channel>
+    <item><title>First Cover</title><link>https://fitgirl-repacks.site/first-cover/</link><category><![CDATA[Lossless Repack]]></category><img class="alignleft" src="https://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg"></item>
+    <item><title>Second Cover</title><link>https://fitgirl-repacks.site/second-cover/</link><category><![CDATA[Lossless Repack]]></category><img class="alignleft" src="https://imageban.ru.attacker.example/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg"></item>
+    <item><title>Third Cover</title><link>https://fitgirl-repacks.site/third-cover/</link><category><![CDATA[Lossless Repack]]></category><img class="alignleft" src="http://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg"></item>
+</channel></rss>
+FEED
+        ;;
+    'https://fitgirl-repacks.site/?s=covercheck&feed=rss2&cat=5&paged=2')
+        echo '<rss version="2.0"><item><title>Page Two</title><link>https://fitgirl-repacks.site/page-two/</link><category><![CDATA[Lossless Repack]]></category><img class="alignleft" src="https://i1.imageban.ru/out/2026/05/01/abcdef0123456789abcdef0123456789.jpg"></item></rss>' ;;
     'https://fitgirl-repacks.site/a-b/')
         echo '<article id="test"><a href="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&#038;ws=http://localhost/">Magnet</a></article>' ;;
     'https://fitgirl-repacks.site/hollow-knight/')
@@ -55,8 +73,10 @@ HTML
         ;;
     'https://fitgirl-repacks.site/sparse/')
         echo '<article><div class="entry-content"><p>Just a note.</p></div></article>' ;;
-    'https://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg')
-        printf '%s' '/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkKCgoKDAwLCw4ODhERFP/EAE0AAQEAAAAAAAAAAAAAAAAAAAAFAQEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCACAAGADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCYAk2ngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/2Q==' | base64 -d ;;
+    'https://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg'|'https://i1.imageban.ru/out/2026/05/01/abcdef0123456789abcdef0123456789.jpg')
+        printf '%s' "$jpeg" | base64 -d ;;
+    'https://i1.imageban.ru/out/2026/05/01/11111111111111111111111111111111.jpg')
+        printf '<html>' ;;
     *) exit 22 ;;
 esac
 SH
@@ -122,4 +142,49 @@ test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
 "$app" search-page 'Hollow Knight min:50GB' 1 | jq -e '.has_rows and .rows == []' >/dev/null
 "$app" search-page 'Hollow Knight' 1 | jq -e '.has_rows and (.rows|length == 2)' >/dev/null
 "$app" search-page '' 3 | jq -e '(.has_rows|not) and .rows == []' >/dev/null
-echo 'Catalog search, filtering, pagination, failure and desktop handoff passed.'
+cover1_url='https://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg'
+cover2_url='https://i1.imageban.ru/out/2026/05/01/abcdef0123456789abcdef0123456789.jpg'
+before=$(wc -l < "$root/requests")
+"$app" browse covercheck 1 | jq -e --arg cover "$cover1_url" '.has_rows and (.rows | length == 3) and .rows[0].title == "First Cover" and .rows[0].cover == $cover and .rows[1].cover == "" and .rows[2].cover == ""' >/dev/null
+test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
+test "$(tail -n 1 "$root/requests")" = 'https://fitgirl-repacks.site/?s=covercheck&feed=rss2&cat=5'
+"$app" browse covercheck 2 | jq -e --arg cover "$cover2_url" '.has_rows and (.rows | length == 1) and .rows[0].title == "Page Two" and .rows[0].cover == $cover' >/dev/null
+test "$(wc -l < "$root/requests")" -eq "$((before + 2))"
+test "$(tail -n 1 "$root/requests")" = 'https://fitgirl-repacks.site/?s=covercheck&feed=rss2&cat=5&paged=2'
+before=$(wc -l < "$root/requests")
+rejects browse covercheck 0
+rejects browse covercheck 1 '{"min":-1}'
+rejects browse "$(printf '%0513d' 0)"
+test "$(wc -l < "$root/requests")" -eq "$before"
+before=$(wc -l < "$root/requests")
+rejects covers
+rejects covers '[]' extra
+rejects covers '{'
+rejects covers '{}'
+rejects covers '["",1]'
+rejects covers '[] x'
+rejects covers "$(jq -cn '[range(21) | "https://i1.imageban.ru/out/2026/05/01/0123456789abcdef0123456789abcdef.jpg"]')"
+test "$(wc -l < "$root/requests")" -eq "$before"
+test "$("$app" covers '[]')" = '[]'
+"$app" covers "$(jq -cn '[range(20) | ""]')" | jq -e 'length == 20 and all(.[]; . == "")' >/dev/null
+test "$(wc -l < "$root/requests")" -eq "$before"
+long_cover="https://i1.imageban.ru/out/2026/05/01/$(printf '%0150d' 0).jpg"
+"$app" covers "$(printf '["%s"]' "$long_cover")" | jq -e '. == [""]' >/dev/null
+test "$(wc -l < "$root/requests")" -eq "$before"
+cover1="$root/cache/nazorashi/covers/fedcba9876543210fedcba9876543210.jpg"
+cover2="$root/cache/nazorashi/covers/abcdef0123456789abcdef0123456789.jpg"
+cover_input='["https://imageban.ru.attacker.example/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg","","http://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg","https://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg","https://i1.imageban.ru/out/2026/05/01/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.jpg","","https://i1.imageban.ru/out/2026/05/01/abcdef0123456789abcdef0123456789.jpg"]'
+"$app" covers "$cover_input" | jq -e --arg cover1 "$cover1" --arg cover2 "$cover2" 'length == 7 and .[0] == "" and .[1] == "" and .[2] == "" and .[3] == $cover1 and .[4] == "" and .[5] == "" and .[6] == $cover2' >/dev/null
+test -f "$cover1"
+test -f "$cover2"
+test "$(find "$root/cache/nazorashi/covers" -type f | wc -l)" -eq 2
+test "$(wc -l < "$root/requests")" -eq "$((before + 2))"
+before=$(wc -l < "$root/requests")
+"$app" covers "$cover_input" | jq -e --arg cover1 "$cover1" --arg cover2 "$cover2" 'length == 7 and .[0] == "" and .[1] == "" and .[2] == "" and .[3] == $cover1 and .[4] == "" and .[5] == "" and .[6] == $cover2' >/dev/null
+test "$(wc -l < "$root/requests")" -eq "$before"
+invalid_image='https://i1.imageban.ru/out/2026/05/01/11111111111111111111111111111111.jpg'
+before=$(wc -l < "$root/requests")
+"$app" covers "[\"$invalid_image\"]" | jq -e '. == [""]' >/dev/null
+test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
+test ! -e "$root/cache/nazorashi/covers/11111111111111111111111111111111.jpg"
+echo 'Catalog search, filtering, pagination, browse, covers, caching, failure and desktop handoff passed.'

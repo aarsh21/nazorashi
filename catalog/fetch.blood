@@ -103,33 +103,54 @@ fn cached_image(path: str) -> bool needs { std.sys.Fs } {
     bounded_jpeg(data)
 }
 
-fn covers(mut rows: Vec<Listing>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+fn cache_covers(urls: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let dir = cache_dir()
+    let slots: Vec<str> = []
     let requests: Vec<std.sys.Command> = []
     let indices: Vec<u64> = []
     let paths: Vec<str> = []
-    for i in 0..rows.len() {
-        let url = rows[i].cover.clone()
-        rows[i].cover = ""
-        let key = cover_key(url)
+    for i in 0..urls.len() {
+        slots.push("")
+        let key = cover_key(urls[i])
         if dir.is_empty() || key.is_empty() { continue }
         let path = "$dir/$key"
         if cached_image(path) {
-            rows[i].cover = path.clone()
+            slots[i] = path.clone()
         } else {
-            requests.push(request(url, 3))
+            requests.push(request(urls[i], 3))
             indices.push(i)
             paths.push(move path)
         }
     }
-    if requests.is_empty() { return }
-    let replies = std.sys.run_capture_batch(requests, 10) catch { std.sys.IoError { .. } => return }
+    if requests.is_empty() { return slots }
+    let replies = std.sys.run_capture_batch(requests, 10) catch { std.sys.IoError { .. } => return slots }
     for i in 0..replies.len() {
         if replies[i].status is .Code(0) && bounded_jpeg(replies[i].stdout) {
             std.sys.Fs.write_atomic(paths[i], replies[i].stdout) catch { std.sys.IoError { .. } => continue }
-            rows[indices[i]].cover = paths[i].clone()
+            slots[indices[i]] = paths[i].clone()
         }
     }
+    slots
+}
+
+fn covers(mut rows: Vec<Listing>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let urls: Vec<str> = []
+    for row in mut rows {
+        urls.push(row.cover.clone())
+        row.cover = ""
+    }
+    let paths = cache_covers(urls)
+    let i: u64 = 0
+    for row in mut rows {
+        if i < paths.len() { row.cover = paths[i].clone() }
+        i += 1
+    }
+}
+
+fn parse_cover_urls(raw: str) -> Option<Vec<str>> {
+    let urls = std.json.decode<Vec<str>>(raw) catch { std.json.Bad { .. } => return .None }
+    if urls.len() > 20 { return .None }
+    .Some(urls)
 }
 
 fn screens_dir() -> str needs { std.sys.Env, std.sys.Fs } {

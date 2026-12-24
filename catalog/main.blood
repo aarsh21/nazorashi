@@ -10,11 +10,11 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() < 2 || args.len() > 4 {
-            std.sys.Stdio.eprintln("Expected search QUERY [PAGE] [FILTER], details URL, open URL, resolve URL or magnet URL.")
+            std.sys.Stdio.eprintln("Expected search QUERY [PAGE] [FILTER], browse QUERY [PAGE] [FILTER], covers JSON, details URL, open URL, resolve URL or magnet URL.")
             return 2
         }
-        if args[0] == "search" || args[0] == "search-page" {
-            let paginated = args[0] == "search-page"
+        if args[0] == "search" || args[0] == "search-page" || args[0] == "browse" {
+            let paginated = args[0] != "search"
             let number = if args.len() >= 3 { std.num.parse_u64(args[2]) ?? 0 } else { 1 }
             let raw = args[1].trim()
             if number == 0 || number > 10000 || raw.len() > 512 {
@@ -47,8 +47,28 @@ pub fn main() -> u8 {
             let has_rows = !rows.is_empty()
             filter_rows(mut rows, filter)
             sort_rows(mut rows, term)
-            covers(mut rows)
+            if args[0] == "browse" {
+                for i in 0..rows.len() {
+                    if cover_key(rows[i].cover).is_empty() { rows[i].cover = "" }
+                }
+            } else {
+                covers(mut rows)
+            }
             let report = if paginated { std.json.encode(SearchPage { rows, has_rows }) } else { std.json.encode(rows) }
+            std.sys.Stdio.write_out(report) catch { std.sys.IoError { .. } => return 1 }
+            return 0
+        }
+        if args[0] == "covers" {
+            if args.len() != 2 {
+                std.sys.Stdio.eprintln("Expected covers with a JSON array of at most 20 cover URLs.")
+                return 2
+            }
+            let .Some(urls) = parse_cover_urls(args[1]) else {
+                std.sys.Stdio.eprintln("Expected a JSON array of at most 20 cover URLs.")
+                return 2
+            }
+            let paths = cache_covers(urls)
+            let report = std.json.encode(paths)
             std.sys.Stdio.write_out(report) catch { std.sys.IoError { .. } => return 1 }
             return 0
         }
