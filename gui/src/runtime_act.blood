@@ -33,6 +33,8 @@ const RT_T_LOG: u64 = 2
 const RT_LOG_BYTES: u64 = 200_000
 
 pub struct Rt {
+    pub want_log: bool = false
+    pub want_more: bool = false
     pub w: RtUi = RtUi {}
     pub setup: RtSetup = RtSetup {}
     pub extra: RtInstall = RtInstall {}
@@ -222,6 +224,8 @@ priv fn rt_listed(id: str, title: str, ok: bool, said: str, wrong: str) needs { 
     if rt_needs_umu() { rt_fault_at(w.custom_note, RT_NO_UMU) }
     if windows { Gtk.dlg_focus(w.win, w.runner) }
     Gtk.dlg_present(w.win, ui().win)
+    if (std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.rt.want_log, false) }) { rt_open_log() }
+    if (std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.rt.want_more, false) }) && !windows { Gtk.expander_set(w.more, 1) }
 }
 
 priv fn rt_fit() needs { Gtk } {
@@ -473,6 +477,7 @@ priv fn rt_got(kind: str, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
 }
 
 priv fn rt_sync_builds() needs { Gtk } {
+    set_sync()
     let w = rt_ui()
     if w.win == 0 { return }
     let (now, got, wrong) = std.hot.with_box_mut<S, (str, str, str)>(st()) { mut s => (s.rt.getting.clone(), s.rt.got_kind.clone(), s.rt.got_wrong.clone()) }
@@ -636,7 +641,7 @@ pub fn rt_setup_command(setup: str, prefix: str) -> Vec<str> needs { Gtk } {
         s.install_runner = rt_setup_runner(s.runners, s.wine, at)
         s.install_runner.clone()
     }
-    rc_setup_args(setup, prefix, extra, rc_arguments(), runner)
+    rc_setup_args(setup, prefix, extra, rc_arguments(), runner, title_of(setup))
 }
 
 pub fn rt_setup_runners(old: Vec<RtRunner>) needs { Gtk } {
@@ -673,9 +678,4 @@ pub fn rt_setup_reset() needs { Gtk } {
     Gtk.rt_drop_set(f.runner, 0)
     rc_reset()
     Gtk.expander_set(f.more, 0)
-}
-
-pub fn rt_setup_note() -> str needs { Gtk } {
-    let first = std.hot.with_box_mut<S, bool>(st()) { mut s => s.rt.extra.directx || s.rt.extra.vcredist }
-    if first { "Winetricks runs first, then the installer opens. Note the folder it installs to." } else { "The installer is open. Note the folder it installs to." }
 }

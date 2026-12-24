@@ -28,23 +28,31 @@ Discover also needs `curl`, found on `PATH`.
 | `src/find.blood` | Steam addresses and answers, with tests |
 | `src/discovery_data.blood` | Steam genres, details, descriptions and screenshot names, with tests |
 | `src/discovery.blood` | the genre filter, the Steam details page and the screenshot viewer |
+| `src/game_page.blood` | the page for a game in the library: what it is, screenshots, facts and actions |
 | `src/repack.blood` | FitGirl listing validation, version details and cover keys |
 | `src/transfer.blood` | Download confirmation, destination and the row at the bottom of the window |
 | `src/download.blood` | the download queue, its saved record, limits and helper processes, with tests |
 | `src/download_view.blood` | the Downloads list, direct links, file choice and settings |
 | `src/download_clean.blood` | moving a reviewed installer to Trash after its game is added |
 | `src/state.blood` | the window's state, only ever borrowed between GTK calls |
+| `src/hero.blood` | the wide artwork behind the chosen game, its crop, scrim and header |
+| `src/hunt.blood` | covers and wide artwork found on Steam by ID or exact title, with tests |
+| `src/motion.blood` | cover tilt, the import wave and the launch look |
 | `src/art.blood` | the mark, the glow behind the chosen game and covers for games without one |
 | `src/style.blood` | the style sheet: colours by job, then widgets |
 | `src/view.blood` | builds the window |
 | `src/look.blood` | the Discover page |
 | `src/packs.blood` | installer names, sizes and matching, with tests |
 | `src/install.blood` | the Install page |
+| `src/landing.blood` | setup progress, the result and adding the installed game |
+| `src/disc.blood` | the disc that spins while setup runs |
 | `src/recipe*.blood` | saved installer settings, argument validation and recipe editing |
 | `src/runtime*.blood` | Compatibility, runner selection, component installation and launch logs |
 | `src/sync.blood` | makes it show the state |
 | `src/autoscan*.blood` | looking for installed games, the count in the library and where to look, with tests |
 | `src/library*.blood` | import, collections, save backup, move, shortcuts and artwork storage, with tests |
+| `src/settings.blood` | the saved choices and how each takes effect, with tests |
+| `src/settings_*.blood` | the Settings page, its theme previews and the theme sweep |
 | `src/update.blood` | update reports, wording, release notes and what blocks a restart, with tests |
 | `src/update_view.blood` | the mark in the header and the Updates dialog |
 | `src/update_act.blood` | update checks, toasts, installing and restarting |
@@ -63,14 +71,16 @@ Neutrals are warm and quiet so covers carry the colour. Vermilion marks the next
 
 Install lists the installers already on this computer and takes one from setup file to library entry.
 
-- Scan Downloads or Scan folder finds setup programs. The folder is remembered in
+- Installers in Downloads are listed when the tab opens. Another folder is remembered in
   `$XDG_DATA_HOME/nazorashi/installer-folder` and searched again at launch, on opening the tab and on F5.
 - A name comes from the setup file or its folder, without bracketed tags or a version.
 - Sizes and missing data files come from `nazorashi-engine inspect`. An engine without it leaves them out.
 - Find cover sends the name to Steam. Use title and cover brings the answer back to the installer.
   Match an installer does the same from Discover, and picks the installer when exactly one has that title.
-- After setup, `nazorashi-engine candidates` offers the programs in the prefix that aren't in the library.
-  Choosing one fills in Add game. Another file opens the picker. Nothing starts by itself.
+- `nazorashi-engine install` compares the prefix before and after setup, reads new shortcuts and reports the prefix, the
+  programs and `best`. With `best` the game is added without a form and Play gets focus. Otherwise the page asks which
+  program starts it. Nothing starts by itself. While setup runs, the engine writes its step to `install-phase`.
+- The disc uses a frame clock tick only while it moves. Without animations it appears and leaves in place.
 
 ## Discover
 
@@ -93,6 +103,11 @@ Steam is available for store searches, covers and matching existing installers o
 - A result already in the library opens that game's details instead of adding it twice.
 
 ## Game details
+
+Details on the chosen game, in its menu or with Alt+Enter, opens its page. Esc returns to the same place in the library.
+- The description, screenshots and facts come from Steam by the game's `appid`, only when `online_art` is on. The answer is kept in `$XDG_CACHE_HOME/nazorashi/steam/details-APPID.json`, so the page opens at once later and works offline. After seven days it is asked for again in the background.
+- Unknown facts are left out. Size on disk is measured with `du`, and never for shared places such as Downloads or the home folder.
+- The page is built the first time it opens. It rises and screenshots grow into the viewer on a click. The keyboard opens both at once.
 
 The game menu opens Launch options in the edit dialog. The `launch` and `cwd` fields default to empty strings for older library entries. The engine validates launch syntax and prepares the command. When the working directory is blank the game starts beside its executable.
 
@@ -127,9 +142,9 @@ The engine checks, downloads, verifies and swaps versions. The window runs one u
 ## Keys
 
 Arrows and Enter on the shelf, type to search, Ctrl+F find, Ctrl+N add, Ctrl+O choose an installer,
-Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+U updates, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
+Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+U updates, Ctrl+comma settings, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
 In Discover, Enter searches, Down moves to the results and Enter uses the chosen one.
-Alt+Enter opens Steam details. There, Up, Down, Page Up, Page Down, Home and End scroll, and Esc returns to the results.
+Alt+Enter opens a game's page, or Steam details in Discover. There, Up, Down, Page Up, Page Down, Home and End scroll, and Esc returns to the results.
 In a screenshot, Left and Right step, + and - zoom, arrow keys pan while zoomed, and Esc returns to its preview.
 
 ## Closing

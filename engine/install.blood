@@ -1,0 +1,445 @@
+namespace engine
+
+const LINK_MAX_BYTES: u64 = 65536
+const LINK_MAX_COUNT: u64 = 256
+const QUIET_STEP_NS: u64 = 250000000
+const QUIET_CHECKS: u64 = 3
+const QUIET_IDLE_STEPS: u64 = 2400
+const SETUP_MARK: str = "NAZORASHI_SETUP"
+
+@derive(std.Json, Eq)
+struct InstallReport {
+    prefix: str
+    programs: Vec<str>
+    best: str
+    problem: str
+}
+
+priv fn name_key(text: str) -> str {
+    let out = ""
+    for c in std.text.lower(text).chars() {
+        let digit = c >= 48 && c <= 57
+        let letter = c >= 97 && c <= 122
+        if digit || letter || c > 127 { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+priv fn title_slug(title: str) -> str {
+    let out = ""
+    for c in std.text.lower(title).chars() {
+        let kept = (c >= 48 && c <= 57) || (c >= 97 && c <= 122)
+        if kept { out.push(std.text.from_scalar(c)) } else if !out.is_empty() && !out.ends_with("-") && c != 39 && c != 8217 { out.push("-") }
+        if out.len() >= 64 { break }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { return "game" }
+    if out.starts_with("steam-") { "game-$out" } else { out }
+}
+
+priv fn setup_title(setup: str, given: str) -> str {
+    if !given.trim().is_empty() { return given.trim().clone() }
+    let stem = stem_of(base_name(setup))
+    for start in ["setup_", "setup-"] {
+        if ascii_starts_with(stem, start) { return tidy_title(stem[start.len()..].clone()) }
+    }
+    if ascii_equals(stem, "setup") || ascii_equals(stem, "install") { inspect_title(setup) } else { tidy_title(stem) }
+}
+
+priv fn setup_identity(setup: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let unreadable = "That installer can't be read."
+    let st = std.sys.Fs.stat(setup) catch { std.sys.IoError { .. } => fail EngineError { text: unreadable } }
+    let fd = std.sys.Fs.open(setup, .Read) catch { std.sys.IoError { .. } => fail EngineError { text: unreadable } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let body = std.bytes.Bytes.new()
+    let tail = if st.len > 65536 { st.len - 65536 } else { 0 }
+    for at in [0u64, tail] {
+        let _ = std.sys.Fs.read_at(fd, at, 65536, mut body) catch { std.sys.IoError { .. } => fail EngineError { text: unreadable } }
+    }
+    "${st.len}-${std.enc.hex_32(std.hash.blake3(body.view_of()))}"
+}
+
+priv fn prefix_mark(prefix: str) -> str { std.path.join(prefix, "nazorashi-installer") }
+
+priv fn prefix_owner(prefix: str) -> str needs { std.sys.Fs } {
+    session_read_text(prefix_mark(prefix)) ?? ""
+}
+
+priv fn own_prefix(storage: Storage, setup: str, title: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let root = std.path.join(storage.root, "prefixes")
+    let identity = setup_identity(setup)?
+    let owner = "$identity\n$setup"
+    let folders = list_subdirs(root)
+    let known = for i in 0..folders.len() { if prefix_owner(folders[i].0) == owner { break i } } else { folders.len() }
+    if known < folders.len() { return folders[known].0.clone() }
+    let slug = title_slug(title)
+    for n in 1u64..1000u64 {
+        let path = std.path.join(root, "$slug${if n == 1 { "" } else { "-$n" }}")
+        let taken = std.sys.Fs.exists(path) ?? true
+        if taken {
+            if prefix_owner(path).starts_with("$identity\n") { return path }
+            continue
+        }
+        ensure_private_dir(path)?
+        std.sys.Fs.write(prefix_mark(path), std.bytes.of_str(owner)) catch {
+            std.sys.IoError { kind, .. } => fail EngineError { text: "The game's Windows folder couldn't be prepared: ${kind.message()}" },
+        }
+        return path
+    }
+    fail EngineError { text: "The game's Windows folder couldn't be prepared." }
+}
+
+priv fn install_prefix(storage: Storage, setup: str, given: str, title: str) -> (str, bool) needs { std.sys.Fs } fails { EngineError } {
+    if !given.is_empty() { return (normalized_prefix(given, "")?, false) }
+    if !load_settings(storage).own_prefix { return (normalized_prefix("", storage.prefix)?, false) }
+    (own_prefix(storage, setup, title)?, true)
+}
+
+priv fn install_phase(storage: Storage, phase: str) needs { std.sys.Fs } {
+    let path = std.path.join(storage.root, "install-phase")
+    if phase.is_empty() {
+        let _ = session_remove_file(path)
+        return
+    }
+    let _ = try { std.sys.Fs.write(path, std.bytes.of_str(phase))? }
+}
+
+priv fn helper_words() -> [str; 16] {
+    ["crashreport", "crashhandler", "crashpad", "crashsender", "crashdump", "bugreport", "errorreport", "sendrpt", "configur", "configtool", "settings", "benchmark", "dedicatedserver", "diagnostic", "cleanup", "touchup"]
+}
+
+priv fn is_helper_name(name: str, title: str) -> bool {
+    let key = name_key(stem_of(name))
+    let wanted = name_key(title)
+    if key == "config" || key == "cfg" || key.ends_with("config") { return !wanted.contains("config") }
+    for word in helper_words() {
+        if key.contains(word) && !wanted.contains(word) { return true }
+    }
+    false
+}
+
+priv fn width_hint(path: str) -> u64 {
+    let stem = std.text.lower(stem_of(base_name(path)))
+    let dir = std.text.lower(base_name(parent_dir(path)))
+    for word in [stem, dir] {
+        if word.ends_with("64") || word.contains("win64") || word.contains("x64") { return 2 }
+        if word.ends_with("32") || word.contains("win32") || word.ends_with("x86") { return 0 }
+    }
+    1
+}
+
+priv fn program_key(path: str) -> str {
+    let key = name_key(stem_of(base_name(path)))
+    for word in ["shipping", "win64", "win32", "x8664", "x64", "x86", "64bit", "32bit", "64", "32"] {
+        if key.len() > word.len() && key.ends_with(word) { key = key[0..key.len() - word.len()].clone() }
+    }
+    key
+}
+
+priv fn is_shipping(path: str) -> bool { ascii_ends_with(stem_of(base_name(path)), "-shipping") }
+
+priv fn better_twin(a: str, b: str) -> bool {
+    if program_key(a) != program_key(b) { return false }
+    if is_shipping(a) != is_shipping(b) { return !is_shipping(a) }
+    width_hint(a) > width_hint(b)
+}
+
+priv fn title_match(path: str, title: str) -> u64 {
+    let key = program_key(path)
+    let wanted = name_key(title)
+    if key.is_empty() || wanted.is_empty() { return 0 }
+    if key == wanted || name_key(stem_of(base_name(path))) == wanted { return 100 }
+    if key.len() >= 4 && (wanted.starts_with(key) || key.starts_with(wanted)) { return 70 }
+    if key.len() >= 4 && (wanted.contains(key) || key.contains(wanted)) { return 50 }
+    let initials = ""
+    for word in title.split(" ") {
+        let own = name_key(word)
+        if !own.is_empty() { initials.push(if own.byte(0) >= '0' && own.byte(0) <= '9' { own } else { own[0..char_end(own, 0)].clone() }) }
+    }
+    if initials.len() >= 3 && key == initials { 50 } else { 0 }
+}
+
+priv fn slashes(path: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { n += 1 } }
+    n
+}
+
+priv fn rank_programs(found: Vec<Candidate>, targets: Vec<str>, title: str) -> (Vec<str>, str) {
+    let kept: Vec<Candidate> = [c.clone() for c in found if !is_helper_name(base_name(c.path), title)]
+    let sure = !kept.is_empty()
+    if !sure { kept = found.clone() }
+    let singles: Vec<Candidate> = []
+    for c in kept {
+        let beaten = false
+        for other in kept { if better_twin(other.path, c.path) && !targets.contains(c.path) { beaten = true } }
+        if !beaten { singles.push(c.clone()) }
+    }
+    singles.sort_by { a, b =>
+        let (one, two) = (targets.contains(a.path), targets.contains(b.path))
+        if one != two { return if one { Ordering.Less } else { Ordering.Greater } }
+        let named = title_match(b.path, title).cmp(title_match(a.path, title))
+        if !(named is .Equal) { return named }
+        let near = slashes(a.path).cmp(slashes(b.path))
+        if !(near is .Equal) { return near }
+        let large = b.bytes.cmp(a.bytes)
+        if large is .Equal { a.path.cmp(b.path) } else { large }
+    }
+    let paths = [c.path.clone() for c in singles]
+    if !sure || paths.is_empty() { return (paths, "") }
+    if paths.len() == 1 { return (paths.clone(), paths[0].clone()) }
+    let linked = [p.clone() for p in paths if targets.contains(p)]
+    if linked.len() == 1 { return (paths.clone(), linked[0].clone()) }
+    let pool = if linked.is_empty() { paths.clone() } else { linked }
+    let first = title_match(pool[0], title)
+    let clear = first >= 50 && title_match(pool[1], title) < first
+    let best = if clear { pool[0].clone() } else { "" }
+    (paths, best)
+}
+
+priv fn le_at(body: Vec<u8>, at: u64, bytes: u64) -> u64 {
+    if at > body.len() || bytes > body.len() - at { return 0 }
+    let out: u64 = 0
+    for i in 0..bytes { out |= body[at + i].to_u64() << (8 * i) }
+    out
+}
+
+priv fn link_text(body: Vec<u8>, at: u64, end: u64, wide: bool) -> str {
+    let out = ""
+    let i = at
+    while i < end && i < body.len() && out.len() < 4096 {
+        let c = le_at(body, i, if wide { 2 } else { 1 })
+        if c == 0 { return out }
+        if (!wide && c > 126) || (c >= 0xD800 && c < 0xE000) { return "" }
+        out.push(std.text.from_scalar(c.to_u32()))
+        i += if wide { 2 } else { 1 }
+    }
+    ""
+}
+
+priv fn link_target(body: Vec<u8>) -> str {
+    if body.len() < 78 || body.len() > LINK_MAX_BYTES || le_at(body, 0, 4) != 76 || le_at(body, 4, 4) != 0x21401 { return "" }
+    let flags = le_at(body, 20, 4)
+    if flags & 2 == 0 { return "" }
+    let info = 76 + (if flags & 1 != 0 { 2 + le_at(body, 76, 2) } else { 0 })
+    let size = le_at(body, info, 4)
+    if size < 28 || info > body.len() || size > body.len() - info || le_at(body, info + 8, 4) & 1 == 0 { return "" }
+    let end = info + size
+    if le_at(body, info + 4, 4) >= 36 {
+        let at = le_at(body, info + 28, 4)
+        let named = if at >= 28 && at < size { link_text(body, info + at, end, true) } else { "" }
+        if !named.is_empty() { return named }
+    }
+    let at = le_at(body, info + 16, 4)
+    if at >= 28 && at < size { link_text(body, info + at, end, false) } else { "" }
+}
+
+priv fn inside_drive(prefix: str, target: str) -> str needs { std.sys.Fs } {
+    if !ascii_starts_with(target, "c:\\") || has_nul(target) || target.contains("/") { return "" }
+    let root = std.sys.Fs.resolve(std.path.join(prefix, "drive_c")) catch { std.sys.IoError { .. } => return "" }
+    let path = root.clone()
+    let rest: str = target[3..].clone()
+    let parts = rest.split("\\")
+    if parts.len() > 32 { return "" }
+    for part in parts {
+        if part.is_empty() || part == "." || part == ".." { return "" }
+        let entries = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return "" }
+        let hit = ""
+        for e in entries {
+            if e.name == part { hit = e.name.clone(); break }
+            if hit.is_empty() && std.text.lower(e.name) == std.text.lower(part) { hit = e.name.clone() }
+        }
+        if hit.is_empty() { return "" }
+        path = std.path.join(path, hit)
+    }
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return "" }
+    if within(real, root) && is_windows_path(real) && is_regular_file(real) { real } else { "" }
+}
+
+priv fn link_files(prefix: str) -> Vec<Candidate> needs { std.sys.Fs } {
+    let drive = std.path.join(prefix, "drive_c")
+    let queue: Vec<ScanDir> = [ScanDir { path: std.path.join(drive, "ProgramData/Microsoft/Windows/Start Menu"), depth: 0 }]
+    for (user, _) in list_subdirs(std.path.join(drive, "users")) {
+        queue.push(ScanDir { path: std.path.join(user, "Desktop"), depth: 6 })
+        queue.push(ScanDir { path: std.path.join(user, "AppData/Roaming/Microsoft/Windows/Start Menu"), depth: 0 })
+    }
+    let out: Vec<Candidate> = []
+    let next: u64 = 0
+    while next < queue.len() && next < 512 && out.len() < LINK_MAX_COUNT {
+        let here = queue[next].clone()
+        next += 1
+        let entries = std.sys.Fs.list(here.path) catch { std.sys.IoError { .. } => continue }
+        for e in entries {
+            let path = std.path.join(here.path, e.name)
+            if e.kind is .Dir && here.depth < 6 { queue.push(ScanDir { path, depth: here.depth + 1 }) }
+            else if e.kind is .File && ascii_ends_with(e.name, ".lnk") && out.len() < LINK_MAX_COUNT {
+                let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+                if st.len <= LINK_MAX_BYTES { out.push(Candidate { path, bytes: st.len, changed: st.changed.ns }) }
+            }
+        }
+    }
+    out
+}
+
+priv fn link_programs(prefix: str, links: Vec<Candidate>, title: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for link in links {
+        let name = base_name(link.path)
+        if skip_candidate_exe(name) || is_helper_name(name, title) { continue }
+        let body = std.sys.Fs.read(link.path) catch { std.sys.IoError { .. } => continue }
+        let path = inside_drive(prefix, link_target(body))
+        if !path.is_empty() && !skip_candidate_exe(base_name(path)) && !out.contains(path) { out.push(path) }
+    }
+    out
+}
+
+priv fn touched(before: Vec<Candidate>, after: Vec<Candidate>) -> Vec<Candidate> {
+    let old: Map<str, (u64, i64)> = Map.new()
+    for c in before { old.insert(c.path.clone(), (c.bytes, c.changed)) }
+    let out: Vec<Candidate> = []
+    for c in after {
+        let same = if old.lookup(c.path) is .Some(was) { was.0 == c.bytes && was.1 == c.changed } else { false }
+        if !same { out.push(c.clone()) }
+    }
+    out
+}
+
+priv fn setup_child(command: str) -> bool {
+    let low = std.text.lower(command)
+    if !low.contains("\\") && !low.ends_with(".exe") { return false }
+    let name = low.split("\\")[low.split("\\").len() - 1].clone()
+    if low.starts_with("c:\\windows\\") && !low.starts_with("c:\\windows\\temp\\") {
+        return name == "msiexec.exe" || name == "cmd.exe" || name == "wscript.exe" || name == "cscript.exe" || name == "powershell.exe"
+    }
+    if !low.starts_with("c:\\") { return true }
+    low.contains("\\temp\\") || is_setup_exe(name)
+}
+
+priv fn setup_children(token: str) -> Vec<(u64, u64)> needs { std.sys.Fs } {
+    let out: Vec<(u64, u64)> = []
+    let mark = "$SETUP_MARK=$token"
+    let entries = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        let pid = std.num.parse_u64(e.name) ?? 0
+        if pid == 0 { continue }
+        let line = std.sys.Fs.read_text("/proc/$pid/cmdline") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        if !setup_child(line.split("\0")[0].clone()) { continue }
+        let env = std.sys.Fs.read_text("/proc/$pid/environ") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        if !env.split("\0").contains(mark) { continue }
+        let .Some(info) = session_proc(pid) else { continue }
+        if info.state != "Z" && info.state != "X" { out.push((pid, proc_ticks(pid))) }
+    }
+    out
+}
+
+priv fn proc_ticks(pid: u64) -> u64 needs { std.sys.Fs } {
+    let .Some(text) = session_read_text("/proc/$pid/stat") else { return 0 }
+    let parts = text.split(") ")
+    let rest = parts[parts.len() - 1].split(" ")
+    if rest.len() < 13 { return 0 }
+    (std.num.parse_u64(rest[11]) ?? 0) + (std.num.parse_u64(rest[12]) ?? 0)
+}
+
+priv fn end_setup_children(token: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for signal in [SESSION_SIGTERM, SESSION_SIGKILL] {
+        let left = setup_children(token)
+        if left.is_empty() { return }
+        for (pid, _) in left { let _ = try { std.sys.Process.kill(pid, signal)? } }
+        std.time.sleep(std.time.nanos(QUIET_STEP_NS))
+    }
+}
+
+priv fn wait_for_setup(storage: Storage, token: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let calm: u64 = 0
+    let idle: u64 = 0
+    let last: u64 = 0
+    while calm < QUIET_CHECKS && idle < QUIET_IDLE_STEPS {
+        if installer_stop_requested(storage.root, token) { return false }
+        let live = setup_children(token)
+        let ticks: u64 = 0
+        for (_, n) in live { ticks += n }
+        idle = if ticks == last { idle + 1 } else { 0 }
+        last = ticks
+        calm = if live.is_empty() { calm + 1 } else { 0 }
+        std.time.sleep(std.time.nanos(QUIET_STEP_NS))
+    }
+    true
+}
+
+priv fn install_report(prefix: str, own: bool, before: Vec<Candidate>, links: Vec<Candidate>, title: str, problem: str) -> InstallReport needs { std.sys.Fs } {
+    let after = program_files(prefix)
+    let fresh = touched(before, after)
+    if fresh.is_empty() && own && problem.is_empty() { fresh = after }
+    let targets = link_programs(prefix, touched(links, link_files(prefix)), title)
+    let known: Vec<str> = []
+    let root = std.sys.Fs.resolve(std.path.join(prefix, "drive_c")) ?? prefix
+    for c in fresh {
+        let real = std.sys.Fs.resolve(c.path) ?? c.path
+        if targets.contains(real) && within(real, root) { known.push(c.path.clone()) }
+    }
+    let (programs, best) = rank_programs(fresh, known, title)
+    if !problem.is_empty() && known.is_empty() { best = "" }
+    InstallReport { prefix: prefix.clone(), programs, best, problem: problem.clone() }
+}
+
+priv fn found_at(path: str, bytes: u64) -> Candidate { Candidate { path: path.clone(), bytes } }
+
+test "the program a player means is picked only when it is clear" {
+    let game = found_at("/d/Games/Summit/Summit.exe", 900)
+    let launcher = found_at("/d/Games/Summit/Launcher.exe", 20)
+    let editor = found_at("/d/Games/Summit/Editor.exe", 990)
+    assert rank_programs([launcher.clone(), game.clone()], [], "Summit").1 == game.path
+    assert rank_programs([launcher.clone(), game.clone()], [launcher.path.clone()], "Summit").1 == launcher.path
+    assert rank_programs([editor.clone(), launcher.clone()], [], "Summit").1 == ""
+    assert rank_programs([editor.clone(), game.clone()], [editor.path.clone(), game.path.clone()], "Summit").1 == game.path
+    assert rank_programs([editor.clone(), launcher.clone(), game.clone()], [editor.path.clone(), launcher.path.clone()], "Summit").1 == ""
+    let small = found_at("/d/S/bin/play32.exe", 9)
+    let large = found_at("/d/S/bin/play64.exe", 9)
+    assert rank_programs([small.clone(), large.clone()], [], "Summit") == ([large.path.clone()], large.path.clone())
+    assert rank_programs([small.clone(), large.clone()], [small.path.clone()], "Summit").1 == small.path
+    let shipped = found_at("/d/S/Summit/Binaries/Win64/Summit-Win64-Shipping.exe", 5000)
+    let front = found_at("/d/S/Summit.exe", 2)
+    assert rank_programs([shipped.clone(), front.clone()], [], "Summit") == ([front.path.clone()], front.path.clone())
+    assert rank_programs([], [], "Summit") == ([], "")
+    assert rank_programs([found_at("/d/S/CrashReportClient.exe", 5), game.clone()], [], "Other").1 == game.path
+    assert rank_programs([found_at("/d/S/Settings.exe", 5)], [], "Summit").1 == ""
+}
+
+test "folders for games are named safely" {
+    assert title_slug("Summit: Hero’s Edge") == "summit-heros-edge" && title_slug("***") == "game"
+    assert title_slug("Steam 440") == "game-steam-440" && title_slug("../x") == "x"
+    assert setup_title("/d/Summit [FitGirl Repack]/setup.exe", "") == "Summit" && setup_title("/d/setup_tide.exe", "") == "tide"
+}
+
+test "only setup programs are waited for" {
+    assert setup_child("Z:\\home\\u\\setup.exe") && setup_child("C:\\users\\u\\Temp\\is-1.tmp\\setup.tmp") && setup_child("C:\\windows\\system32\\msiexec.exe")
+    assert !setup_child("C:\\windows\\system32\\services.exe") && !setup_child("C:\\Games\\Summit\\Summit.exe")
+    assert !setup_child("/usr/bin/wineserver") && !setup_child("/usr/lib/firefox/firefox")
+}
+
+test "damaged shortcuts are ignored" {
+    let link: Vec<u8> = []
+    for i in 0u64..80u64 { link.push(0) }
+    assert link_target([]) == "" && link_target(link) == ""
+    link[0] = 76
+    link[4] = 1
+    link[5] = 0x14
+    link[6] = 2
+    link[20] = 2
+    let path = "C:\\Games\\Summit.exe"
+    let size = 28 + path.len() + 1
+    for n in [size, 28, 1, 0, 28, 0, 0] { for shift in 0u64..4u64 { link.push(((n >> (8 * shift)) & 255).to_u8()) } }
+    let info = link.slice(0, 76)
+    let good: Vec<u8> = []
+    for i in 0..76 { good.push(link[i]) }
+    for i in 80..link.len() { good.push(link[i]) }
+    for i in 0..path.len() { good.push(path.byte(i)) }
+    good.push(0)
+    assert info.len() == 76 && link_target(good) == path
+    for cut in 0..good.len() { let _ = link_target([good[i] for i in 0..cut]) }
+    for at in 76..104 {
+        let bad = good.clone()
+        bad[at] = 255
+        let _ = link_target(bad)
+    }
+}

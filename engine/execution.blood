@@ -28,6 +28,7 @@ struct SetupOptions {
     vcredist: bool = false
     arguments: str = ""
     runner: str = ""
+    title: str = ""
 }
 
 priv fn emulator_media(path: str) -> bool {
@@ -67,6 +68,7 @@ priv fn winetricks_environment(cmd: std.sys.Command, prefix: str) -> Vec<str>
     let env = env_with_prefix(prefix)
     let wine = cmd.program.clone()
     if base_name(wine) == "umu-run" {
+        mark_proton_prefix(prefix)?
         wine = ""
         for entry in env_list(cmd.env) {
             if !entry.starts_with("PROTONPATH=") { continue }

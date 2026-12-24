@@ -1,0 +1,316 @@
+namespace naz
+
+const SET_PX: i32 = 640
+const SET_NAMES: [std.ffi.CStr; 6] = [c"Appearance", c"Library", c"Compatibility", c"Downloads", c"Updates", c"About"]
+const SET_TAGS: [std.ffi.CStr; 6] = [c"looks", c"library", c"runners", c"downloads", c"updates", c"about"]
+
+@derive(Copy, Default)
+pub struct SetUi {
+    pub page: u64 = 0
+    pub rail: u64 = 0
+    pub rail_scroll: u64 = 0
+    pub mark: u64 = 0
+    pub tabs: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    pub sheets: [u64; 6] = [0, 0, 0, 0, 0, 0]
+    pub stack: u64 = 0
+    pub scroll: u64 = 0
+    pub themes: [u64; 3] = [0, 0, 0]
+    pub scenes: [u64; 3] = [0, 0, 0]
+    pub moves: [u64; 3] = [0, 0, 0]
+    pub sizes: [u64; 3] = [0, 0, 0]
+    pub after: [u64; 2] = [0, 0]
+    pub online: u64 = 0
+    pub automatic: u64 = 0
+    pub wide: u64 = 0
+    pub folders: u64 = 0
+    pub add_folder: u64 = 0
+    pub runner: u64 = 0
+    pub wine_dot: u64 = 0
+    pub wine_body: u64 = 0
+    pub builds: [RtSlot; 2] = [RtSlot {}, RtSlot {}]
+    pub prefix: u64 = 0
+    pub tools: [u64; 3] = [0, 0, 0]
+    pub count: u64 = 0
+    pub down: u64 = 0
+    pub up: u64 = 0
+    pub limit_note: u64 = 0
+    pub version: u64 = 0
+    pub version_note: u64 = 0
+    pub check: u64 = 0
+    pub auto_name: u64 = 0
+    pub auto_update: u64 = 0
+    pub data: u64 = 0
+    pub about: u64 = 0
+}
+
+priv fn set_sheet(name: std.ffi.CStr) -> u64 needs { Gtk } {
+    let col = vbox(0, c"set-sheet")
+    let head = text(name, c"display")
+    Gtk.m_bottom(head, 22)
+    Gtk.append(col, head)
+    col
+}
+
+priv fn set_group(col: u64, name: std.ffi.CStr) -> u64 needs { Gtk } {
+    let g = vbox(0, c"set-group")
+    if name.len() > 0 { Gtk.append(g, text(name, c"set-heading")) }
+    Gtk.append(col, g)
+    g
+}
+
+priv fn set_row(group: u64, name: std.ffi.CStr, about: str, control: u64) -> (u64, u64) needs { Gtk } {
+    let row = hbox(24, c"set-row")
+    let words = vbox(3, c"set-words")
+    Gtk.valign(words, CENTER)
+    let title = prose(name, c"set-name")
+    Gtk.append(words, title)
+    let note = prose(c"", c"small")
+    put(note, about)
+    show(note, !about.is_empty())
+    Gtk.append(words, note)
+    Gtk.append(row, grow(words))
+    if control != 0 {
+        Gtk.valign(control, CENTER)
+        Gtk.halign(control, END)
+        Gtk.label_mnemonic(title, control)
+        Gtk.append(row, control)
+    }
+    Gtk.append(group, row)
+    (title, note)
+}
+
+priv fn set_switch(which: u64) -> u64 needs { Gtk, Cb } {
+    let s = Gtk.set_switch()
+    Gtk.css(s, c"set-switch")
+    on(s, c"notify::active", Cb.set_notify(), which)
+    s
+}
+
+priv fn set_toggle(group: u64, name: std.ffi.CStr, about: str, which: u64) -> u64 needs { Gtk, Cb } {
+    let s = set_switch(which)
+    let _ = set_row(group, name, about, s)
+    s
+}
+
+priv fn set_choice(items: [(std.ffi.CStr, std.ffi.CStr)]) -> (u64, Vec<u64>) needs { Gtk } {
+    let row = hbox(2, c"filters")
+    Gtk.css(row, c"set-choice")
+    let out: Vec<u64> = []
+    for (label, act) in items {
+        let b = tab(label, act, if out.is_empty() { 0 } else { out[0] })
+        Gtk.append(row, b)
+        out.push(b)
+    }
+    (row, out)
+}
+
+priv fn set_looks(mut p: SetUi) -> u64 needs { Gtk, Cb } {
+    let col = set_sheet(c"Appearance")
+    let row = hbox(18, c"set-themes")
+    Gtk.homogeneous(row, 1)
+    for (i, label, act) in [(0u64, c"System", c"app.set-theme-0"), (1, c"Light", c"app.set-theme-1"), (2, c"Dark", c"app.set-theme-2")] {
+        let b = Gtk.toggle()
+        Gtk.css(b, c"set-theme")
+        if i > 0 { Gtk.toggle_group(b, p.themes[0]) }
+        let inside = vbox(12, c"set-theme-in")
+        let frame = hbox(0, c"set-scene")
+        Gtk.overflow(frame, 1)
+        let art = canvas(DRAW_THEME + i, 96, 138)
+        Gtk.append(frame, grow(art))
+        Gtk.append(inside, frame)
+        Gtk.append(inside, middle(label, c"set-theme-name"))
+        Gtk.button_child(b, inside)
+        Gtk.act(b, act)
+        let hover = Gtk.set_hover()
+        on(hover, c"enter", Cb.set_enter(), i)
+        on(hover, c"leave", Cb.set_leave(), i)
+        Gtk.controller(b, hover)
+        p.themes[i] = b
+        p.scenes[i] = art
+        p.moves[i] = Gtk.g_ref_sink(Gtk.set_anim(art, 0.0, 1.0, 420, Gtk.set_anim_target(Cb.set_live(), i, 0)))
+        Gtk.set_anim_ease(p.moves[i], OUT_CUBIC)
+        Gtk.append(row, b)
+    }
+    Gtk.m_bottom(row, 28)
+    Gtk.append(col, row)
+    let g = set_group(col, c"")
+    let (sizes, list) = set_choice([(c"Small", c"app.set-size-0"), (c"Medium", c"app.set-size-1"), (c"Large", c"app.set-size-2")])
+    for i in 0..3 { p.sizes[i] = list[i] }
+    let _ = set_row(g, c"Cover size", "", sizes)
+    col
+}
+
+priv fn set_library(mut p: SetUi) -> u64 needs { Gtk, Cb } {
+    let col = set_sheet(c"Library")
+    let g = set_group(col, c"")
+    p.online = set_toggle(g, c"Covers and details from Steam", "Game titles are sent to Steam", SN_ONLINE)
+    let (after, list) = set_choice([(c"Keep open", c"app.set-after-0"), (c"Hide", c"app.set-after-1")])
+    for i in 0..2 { p.after[i] = list[i] }
+    let _ = set_row(g, c"When a game starts", "Nazorashi comes back when the game ends", after)
+    let f = set_group(col, c"Finding games")
+    p.automatic = set_toggle(f, c"Look for new games automatically", "Each time Nazorashi opens", SN_AUTO)
+    p.wide = set_toggle(f, c"Look beyond game folders", "Checks your home folder and local drives", SN_WIDE)
+    p.add_folder = button(c"Add folder…", c"line", c"app.set-folder")
+    let _ = set_row(f, c"Your folders", "Launchers and common game folders are always included", p.add_folder)
+    p.folders = vbox(0, c"set-folders")
+    Gtk.append(f, p.folders)
+    let _ = set_row(set_group(col, c""), c"Games on this computer", "", button(c"Import games…", c"line", c"app.lib-import"))
+    col
+}
+
+priv fn set_runners(mut p: SetUi) -> u64 needs { Gtk, Cb } {
+    let col = set_sheet(c"Compatibility")
+    let state = hbox(10, c"set-state")
+    p.wine_dot = hbox(0, c"wine-dot")
+    Gtk.valign(p.wine_dot, CENTER)
+    Gtk.append(state, p.wine_dot)
+    p.wine_body = prose(c"Checking what can run Windows games", c"copy")
+    Gtk.append(state, grow(p.wine_body))
+    let again = button(c"Check again", c"line", c"app.doctor")
+    Gtk.valign(again, CENTER)
+    Gtk.append(state, again)
+    Gtk.m_bottom(state, 18)
+    Gtk.append(col, state)
+    let g = set_group(col, c"Windows games")
+    p.runner = rt_drop(["Best available"], 0)
+    Gtk.size_req(p.runner, 220, -1)
+    on(p.runner, c"notify::selected", Cb.set_notify(), SN_RUNNER)
+    let _ = set_row(g, c"Default runner", "Used unless a game has its own", p.runner)
+    p.prefix = set_toggle(g, c"Own Windows folder for each game", "Keeps one game’s changes away from the others", SN_PREFIX)
+    let b = set_group(col, c"Get a build")
+    p.builds[0] = rt_offer(b, "GE-Proton", RT_ABOUTS[0], c"Download", "app.set-get-0")
+    p.builds[1] = rt_offer(b, "Wine-GE", RT_ABOUTS[1], c"Download", "app.set-get-1")
+    let t = set_group(col, c"While playing")
+    for (i, tool, name, about) in [(0u64, c"gamemoderun", c"GameMode", "Asks the system for full performance"), (1, c"mangohud", c"MangoHud", "Shows frame rate and temperatures over the game"), (2, c"gamescope", c"Gamescope", "Runs the game in a display of its own")] {
+        if take_str(Gtk.rt_find(tool)).is_empty() {
+            let _ = set_row(t, name, about, text(c"Not installed", c"small"))
+        } else { p.tools[i] = set_toggle(t, name, about, SN_TOOL + i) }
+    }
+    let _ = Gtk.append(t, prose(c"Games with their own Compatibility settings keep them.", c"small"))
+    col
+}
+
+priv fn set_speed(which: u64) -> (u64, u64) needs { Gtk, Cb } {
+    let box = hbox(10, c"set-speed")
+    let e = Gtk.entry()
+    Gtk.entry_hint(e, c"No limit")
+    Gtk.entry_width(e, 9)
+    Gtk.valign(e, CENTER)
+    on(e, c"changed", Cb.set_typed(), which)
+    Gtk.append(box, e)
+    Gtk.append(box, text(c"kB/s", c"small"))
+    (box, e)
+}
+
+priv fn set_downloads(mut p: SetUi) -> u64 needs { Gtk, Cb } {
+    let col = set_sheet(c"Downloads")
+    let g = set_group(col, c"")
+    p.count = rt_drop(["One", "Two", "Three", "Four"], 0)
+    Gtk.size_req(p.count, 120, -1)
+    on(p.count, c"notify::selected", Cb.set_notify(), SN_COUNT)
+    let _ = set_row(g, c"Downloads at once", "", p.count)
+    let (down, d) = set_speed(SN_DOWN)
+    let (up, u) = set_speed(SN_UP)
+    p.down = d
+    p.up = u
+    let _ = set_row(g, c"Download limit", "For each transfer, from the next time it starts", down)
+    let _ = set_row(g, c"Upload limit", "", up)
+    p.limit_note = prose(c"", c"small")
+    Gtk.css(p.limit_note, c"bad")
+    Gtk.visible(p.limit_note, 0)
+    Gtk.append(g, p.limit_note)
+    let _ = set_row(set_group(col, c""), c"Download list", "", button(c"Open downloads", c"line", c"app.downloads"))
+    col
+}
+
+priv fn set_updates(mut p: SetUi) -> u64 needs { Gtk, Cb } {
+    let col = set_sheet(c"Updates")
+    let g = set_group(col, c"")
+    p.check = button(c"Check now", c"line", c"app.set-check")
+    let (title, note) = set_row(g, c"Nazorashi", " ", p.check)
+    p.version = title
+    p.version_note = note
+    p.auto_update = set_switch(SN_UPDATES)
+    let (name, _) = set_row(g, c"Download updates automatically", "", p.auto_update)
+    p.auto_name = name
+    let _ = set_row(g, c"What’s new", "", button(c"Read notes", c"line", c"app.up-news"))
+    col
+}
+
+priv fn set_about(mut p: SetUi) -> u64 needs { Gtk, Cb } {
+    let col = vbox(0, c"set-sheet")
+    let top = hbox(20, c"set-about")
+    Gtk.append(top, canvas(DRAW_MARK, 72, 72))
+    let words = vbox(4, c"set-words")
+    Gtk.valign(words, CENTER)
+    Gtk.append(words, text(c"Nazorashi", c"display"))
+    p.about = text(c"", c"copy")
+    Gtk.append(words, p.about)
+    Gtk.append(top, words)
+    Gtk.m_bottom(top, 28)
+    Gtk.append(col, top)
+    let g = set_group(col, c"")
+    let (_, data) = set_row(g, c"Library location", " ", button(c"Open folder", c"line", c"app.set-data"))
+    p.data = data
+    let _ = set_row(g, c"Source code", "github.com/aarsh21/nazorashi", button(c"Open page", c"line", c"app.set-source"))
+    let _ = set_row(g, c"Licences", "", button(c"Read licences", c"line", c"app.set-licences"))
+    col
+}
+
+pub fn set_build() -> SetUi needs { Gtk, Cb } {
+    let p = SetUi {}
+    p.page = hbox(0, c"settings")
+    let slide = Gtk.overlay()
+    Gtk.valign(slide, START)
+    p.mark = hbox(0, c"set-mark")
+    Gtk.halign(p.mark, FILL)
+    Gtk.valign(p.mark, START)
+    p.rail = vbox(2, c"set-rail")
+    provide { std.mem.Arena } {
+        for i in 0..6 {
+            p.tabs[i] = tab(SET_NAMES[i], cs("app.set-tab-$i"), p.tabs[0])
+            Gtk.halign(Gtk.first_child(p.tabs[i]), START)
+            Gtk.append(p.rail, p.tabs[i])
+        }
+    }
+    let under = vbox(0, c"set-under")
+    Gtk.append(under, p.mark)
+    Gtk.overlay_child(slide, under)
+    Gtk.overlay_add(slide, p.rail)
+    Gtk.overlay_measure(slide, p.rail, 1)
+    p.rail_scroll = Gtk.scroll()
+    Gtk.scroll_child(p.rail_scroll, slide)
+    Gtk.append(p.page, p.rail_scroll)
+
+    p.stack = Gtk.stack()
+    Gtk.set_stack_even(p.stack, 0)
+    Gtk.css(p.stack, c"set-stack")
+    let made = [set_looks(mut p), set_library(mut p), set_runners(mut p), set_downloads(mut p), set_updates(mut p), set_about(mut p)]
+    for i in 0..6 {
+        Gtk.valign(made[i], START)
+        Gtk.stack_add(p.stack, made[i], SET_TAGS[i])
+        p.sheets[i] = made[i]
+    }
+    let clamp = Gtk.clamp()
+    Gtk.clamp_max(clamp, SET_PX)
+    Gtk.set_clamp_tight(clamp, SET_PX)
+    Gtk.clamp_child(clamp, p.stack)
+    pad(clamp, 26, 32, 48, 32)
+    p.scroll = Gtk.scroll()
+    Gtk.scroll_policy(p.scroll, 2, 1)
+    Gtk.scroll_child(p.scroll, clamp)
+    Gtk.vexpand(p.scroll, 1)
+    Gtk.append(p.page, grow(p.scroll))
+    let k = Gtk.key_ctl()
+    on(k, c"key-pressed", Cb.set_key(), 0)
+    Gtk.controller(p.page, k)
+    let first = Gtk.key_ctl()
+    Gtk.dc_phase(first, 1)
+    on(first, c"key-pressed", Cb.set_type(), 0)
+    Gtk.controller(p.page, first)
+    let press = Gtk.click_ctl()
+    Gtk.dc_phase(press, 1)
+    on(press, c"pressed", Cb.set_press(), 0)
+    Gtk.controller(p.page, press)
+    p
+}

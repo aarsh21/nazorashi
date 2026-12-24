@@ -8,7 +8,8 @@ cleanup() {
 }
 trap cleanup EXIT
 export HOME="$root" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
-export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
+export WINEDEBUG=-all
+unset WINEDLLOVERRIDES || true
 app=./build/nazorashi-engine
 pack="$root/Fixture [FitGirl Repack]"
 mkdir -p "$pack"

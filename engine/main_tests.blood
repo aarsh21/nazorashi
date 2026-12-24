@@ -174,7 +174,7 @@ test "library lifecycle, persistence, native and Wine launches" {
     }
 }
 
-test "installer and Windows add share the default prefix, with errors kept clean" {
+test "the shared prefix setting covers installs and added games, with errors kept clean" {
     let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
     provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
         std.sys.Env.Test.set("TMPDIR", tmp_base)
@@ -194,10 +194,13 @@ test "installer and Windows add share the default prefix, with errors kept clean
         std.sys.Fs.create_dir_mode(pack, 448u32)?
         let setup = std.path.join(pack, "setup.exe")
         std.sys.Fs.write(setup, std.bytes.of_str("setup"))?
+        std.sys.Fs.make_dir_all(std.path.join(data, "nazorashi"))?
+        std.sys.Fs.write(std.path.join(data, "nazorashi/settings.json"), std.bytes.of_str("{\"own_prefix\":false}"))?
 
         clear_stdio()
         assert run_cli(["install", setup.clone(), ""]) == 0u8
-        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        let report = std.json.decode<InstallReport>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert report == InstallReport { prefix: shared.clone(), programs: [], best: "", problem: "" }
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         let first = std.sys.Fs.read_text(std.path.join(home, "wine-run"))?.trim().split("\n")
         assert first.len() == 3u64

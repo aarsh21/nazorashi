@@ -8,10 +8,11 @@ mode=${1:-browse}
 launcher=${LAUNCHER:-build/nazorashi}
 engine=${ENGINE:-build/nazorashi-engine}
 data="$XDG_DATA_HOME/nazorashi"
-prefix="$data/wineprefix"
+prefix="$data/prefixes/summit"
 game="$prefix/drive_c/Test Game"
 cover="$XDG_CACHE_HOME/nazorashi/covers/0123456789abcdef0123456789abcdef.jpg"
-mkdir -p "$profile/bin" "$profile/My Downloads" "$XDG_CONFIG_HOME"
+mkdir -p "$profile/bin" "$profile/My Downloads" "$XDG_CONFIG_HOME" "$data"
+printf '%s\n' '{"online_art":false}' > "$data/settings.json"
 printf '%s\n' 'XDG_DOWNLOAD_DIR="$HOME/My Downloads"' > "$XDG_CONFIG_HOME/user-dirs.dirs"
 install -m755 tests/store-fixture.sh "$profile/bin/curl"
 printf '%s\n' '#!/bin/sh' 'printf "%s" "$1" > "$HOME/browser"' > "$profile/bin/xdg-open"
@@ -116,12 +117,7 @@ if test "$mode" = download; then
     test ! -e "$game/play.exe"
     activate run
     expect_file "$game/play.exe" 60
-    sleep 1
-    xdotool windowfocus "$window"
-    xdotool key Return
-    sleep 0.6
-    activate d-save
-    expect_file "$data/library.json"
+    expect_file "$data/library.json" 30
     test ! -e "$game/played.txt"
     sleep 0.5
     activate dl-clean

@@ -15,6 +15,14 @@ pub struct DcInfo {
     pub genres: str
     pub systems: str
     pub reviews: str
+    pub about: str = ""
+    pub developer: str = ""
+    pub publisher: str = ""
+    pub released: u64 = 0
+    pub coming: bool = false
+    pub players: str = ""
+    pub controller: str = ""
+    pub hero: str = ""
 }
 
 pub const DC_SHOTS: u64 = 16
@@ -58,7 +66,7 @@ pub fn dc_genre_tag(at: u64) -> u64 {
 }
 
 pub fn dc_details_url(id: str) -> str {
-    let want = "\"include_basic_info\":true,\"include_screenshots\":true,\"include_full_description\":true,\"include_tag_count\":20,\"include_platforms\":true,\"include_reviews\":true"
+    let want = "\"include_basic_info\":true,\"include_screenshots\":true,\"include_full_description\":true,\"include_tag_count\":20,\"include_platforms\":true,\"include_reviews\":true,\"include_release\":true,\"include_assets\":true"
     let ask = "{\"ids\":[{\"appid\":$id}],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{$want}}"
     let url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
     std.url.encode_component(mut url, ask)
@@ -100,15 +108,94 @@ pub fn dc_parse(said: str, id: str) -> Option<DcInfo> fails { std.json.Bad } {
             blocks = dc_blocks(info.str_or("short_description", "")?, true)
         }
     }
-    .Some(DcInfo {
+    let info = DcInfo {
         id: id.clone(),
         blocks: move blocks,
         shots: dc_shots(item)?,
         genres: dc_genres(item)?,
         systems: dc_systems(item)?,
         reviews: dc_reviews(item)?,
-    })
+    }
+    if item.opt_field("basic_info")? is .Some(basic) {
+        info.about = plain(basic.str_or("short_description", "")?)
+        info.developer = dc_people(basic, "developers")?
+        info.publisher = dc_people(basic, "publishers")?
+    }
+    if item.opt_field("release")? is .Some(when) {
+        info.released = when.u64_or("steam_release_date", 0)?
+        info.coming = when.bool_or("is_coming_soon", false)?
+    }
+    if item.opt_field("categories")? is .Some(kinds) {
+        info.players = dc_players(dc_numbers(kinds, "supported_player_categoryids")?)
+        info.controller = dc_controller(dc_numbers(kinds, "controller_categoryids")?)
+    }
+    if item.opt_field("assets")? is .Some(assets) { info.hero = art_name(assets.str_or("library_hero", "")?) }
+    .Some(info)
 }
+
+priv fn dc_people(basic: std.json.Cursor, field: str) -> str fails { std.json.Bad } {
+    let names: Vec<str> = []
+    let .Some(list) = basic.opt_field(field)? else { return "" }
+    while list.next_elem()? is .Some(one) {
+        let name = plain(one.str_or("name", "")?)
+        if !name.is_empty() && !names.contains(name) { names.push(name) }
+    }
+    std.text.join(names, ", ")
+}
+
+priv fn dc_numbers(kinds: std.json.Cursor, field: str) -> Vec<u64> fails { std.json.Bad } {
+    let out: Vec<u64> = []
+    let .Some(list) = kinds.opt_field(field)? else { return out }
+    while list.next_elem()? is .Some(one) { out.push(one.as_u64()?) }
+    out
+}
+
+priv fn dc_modes(have: Vec<u64>, online: u64, shared: u64, lan: u64, any: u64, name: str) -> str {
+    let how: Vec<str> = []
+    if have.contains(online) { how.push("online") }
+    if have.contains(shared) { how.push("shared screen") }
+    if have.contains(lan) { how.push("LAN") }
+    if !how.is_empty() { return "${if how.len() == 3 { "online, shared screen and LAN" } else { std.text.join(how, " and ") }} $name" }
+    if have.contains(any) { name.clone() } else { "" }
+}
+
+pub fn dc_players(have: Vec<u64>) -> str {
+    let parts: Vec<str> = []
+    if have.contains(2) { parts.push("single-player") }
+    for mode in [dc_modes(have, 38, 39, 48, 9, "co-op"), dc_modes(have, 36, 37, 47, 49, "PvP")] {
+        if !mode.is_empty() { parts.push(mode.clone()) }
+    }
+    if have.contains(20) { parts.push("MMO") }
+    let several = parts.len() > if have.contains(2) { 1 } else { 0 }
+    if have.contains(1) && !several { parts.push("multiplayer") }
+    capital(std.text.join(parts, ", "))
+}
+
+pub fn dc_controller(have: Vec<u64>) -> str {
+    if have.contains(28) { "Full support" } else if have.contains(18) { "Partial support" } else if have.contains(60) { "Recommended" } else { "" }
+}
+
+pub fn capital(s: str) -> str {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return s.clone() }
+    "${std.text.from_scalar(s.byte(0).to_u32() - 32)}${s[1..]}"
+}
+
+pub fn dc_hero_url(id: str, name: str) -> str { "https://shared.steamstatic.com/store_item_assets/steam/apps/$id/$name" }
+
+const DETAILS_AGE: u64 = 604_800
+
+pub fn dc_keep_text(now: u64, said: str) -> str { "$now\n$said" }
+
+pub fn dc_kept(text: str, id: str) -> (u64, Option<DcInfo>) {
+    let at = text.find("\n") ?? 0
+    if at == 0 { return (0, .None) }
+    let when = std.num.parse_u64(text[0..at]) ?? 0
+    let body: str = text[at + 1..].clone()
+    let info = (try dc_parse(body, id)).ok() ?? Option<DcInfo>.None
+    (when, move info)
+}
+
+pub fn dc_stale(when: u64, now: u64) -> bool { when > now || now - when > DETAILS_AGE }
 
 priv fn dc_shots(item: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
     let out: Vec<str> = []

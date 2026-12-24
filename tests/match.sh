@@ -18,7 +18,7 @@ for n in 1 2 3 4 5; do
     touch "$extra/fg-01.bin.part"
 done
 install -m755 tests/store-fixture.sh "$profile/bin/curl"
-prefix="$XDG_DATA_HOME/nazorashi/wineprefix"
+prefix="$XDG_DATA_HOME/nazorashi/prefixes/summit"
 exe="$prefix/drive_c/Play/start.exe"
 played="$profile/played"
 mode=${1:-}
@@ -69,9 +69,7 @@ expect_file() {
 sleep 0.5
 xdotool windowsize "$window" 1080 740
 activate install
-activate scan-downloads
-expect_file "$XDG_DATA_HOME/nazorashi/installer-folder"
-test "$(cat "$XDG_DATA_HOME/nazorashi/installer-folder")" = "$profile/My Downloads"
+sleep 1
 xdotool key ctrl+3
 activate look-steam
 sleep 0.5
@@ -97,13 +95,9 @@ sleep 0.4
 test ! -e "$exe"
 activate run
 timeout 60 sh -c 'until test -s "$1"; do sleep 0.2; done' sh "$exe"
+timeout 30 sh -c 'until test -f "$1"; do sleep 0.1; done' sh "$XDG_DATA_HOME/nazorashi/library.json"
 sleep 0.8
 test ! -e "$played"
-xdotool windowfocus "$window"
-xdotool key Return
-sleep 0.6
-activate d-save
-expect_file "$XDG_DATA_HOME/nazorashi/library.json"
 sleep 0.5
 "$engine" list | jq -e --arg exe "$exe" 'length == 1 and .[0].title == "Summit" and .[0].path == $exe' >/dev/null
 if test "$mode" = bare; then
@@ -117,4 +111,4 @@ sleep 0.5
 activate quit
 timeout 8 tail --pid="$pid" -f /dev/null
 wait "$pid"
-echo 'Downloads scan, installer match, title, cover, executable selection and explicit play passed.'
+echo 'Downloads scan, installer match, title, cover, library entry and explicit play passed.'

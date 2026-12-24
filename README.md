@@ -29,11 +29,15 @@ Open the library to see how many games Nazorashi found on this computer. Press *
 
 Nazorashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game shortcuts, Wine and Bottles prefixes, common game and ROM folders, and known game libraries on mounted drives. It limits scan depth and returns up to 512 matches at a time. After importing a batch, scan again to see the next matches.
 
-Windows games imported from Steam use a separate Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes/steam-APPID`. Saves in Steam’s Proton prefix may be unavailable in this separate installation. Steam runtime tools are excluded from discovery.
+Steam games come in with their app ID and the cover and wide artwork Steam already keeps on disk. **Play** starts them through the installed Steam client (native, Flatpak or Snap), so Proton and your saves are the ones Steam uses. Playtime and **Stop** follow the game and leave Steam running. If you choose a runner or set launch options for a game, or Steam isn’t installed, the game starts directly. A Windows game started that way uses a separate Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes/steam-APPID`, which doesn’t contain the saves in Steam’s own prefix. Other Compatibility switches don’t apply to games started through Steam. Steam runtime tools are excluded from discovery.
 
 **Look beyond game folders** is on by default. It checks nearby installs, visible folders under your home directory and local drives for signs of games such as matching Unity data folders, Godot packs and Unreal shipping binaries. The review list shows why a game matched and leaves **Possible game** entries unchecked. The wider search skips hidden folders, symbolic links, source repositories and common system folders. It limits its work to 6,144 folders, 98,304 entries and ten levels per scan.
 
 Use **Where to look** to switch off the wider search, include a folder on another drive or turn off startup scans. Press **F5** to refresh the library after connecting a drive. A game with an unusual location or executable name can be missed. Use **Add game** to select its executable directly.
+
+## Settings
+
+Press **Ctrl+,** or choose the gear to pick a light or dark theme, cover size, where to look for games, a default Windows runner, download limits and update choices. Changes save as you make them, in `$XDG_DATA_HOME/nazorashi/settings.json`. **When a game starts** can hide Nazorashi until the game ends.
 
 ## Updates and release notes
 
@@ -48,7 +52,7 @@ System packages and custom locations get release notifications. Update them with
 1. Open **Discover** and search FitGirl or choose **Latest repacks**. Use the arrows to browse more results. Switch to Steam for cover art, genres, descriptions and screenshots.
 2. Choose **Download…** to see the destination. The folder button lets you choose another drive. **Choose files…** reads the file list first, so you can leave parts out. Confirming starts a peer-to-peer transfer with [btorrent](https://github.com/nexxeln/btorrent). Only download files you have permission to use. Peers can see your IP address and receive pieces from you.
 3. The bottom of the window shows the transfer across all tabs. You can pause and resume it. Closing the app pauses it. Dismissing a paused transfer leaves files on disk. Starting the same download in the same folder rechecks existing files. Open **Downloads** to reorder, remove or edit what’s waiting, or choose **Add link…** to save a file from a direct HTTPS link.
-4. Choose **Review installer** when the transfer finishes. Select the setup program, check the Wine prefix and choose **Run installer** only if you trust it. When setup exits, choose the game executable and save it to your library. Nothing you download runs automatically.
+4. Choose **Review installer** when the transfer finishes. Select the setup program and choose **Install** only if you trust it. When setup closes, the game is added to your library. Nothing you download runs automatically.
 
 The desktop runs one transfer at a time unless you allow up to four in **Downloads** settings, where you can also limit the speed of each transfer. Limits apply when a transfer starts or resumes. After you add a game from a reviewed download, **Clean up installer…** offers to move its installer folder to Trash. If a scan finds no installer, the download remains in the queue. Cleanup reminders survive restarts until you dismiss them or move the installer to Trash. The app never deletes a download on its own. Torrents use the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. If no metadata arrives within a minute, try again when peers are available. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. The queue is recorded in `$XDG_DATA_HOME/nazorashi/download.json` and its settings in `download-settings.json` beside it.
 
@@ -122,23 +126,28 @@ The archive includes the four compiled executables, original illustrations, lice
 | Open game menu | Shift+F10 |
 | Import games | Ctrl+I |
 | Updates and release notes | Ctrl+U |
+| Settings | Ctrl+, then Esc to go back |
 | Edit collections | Ctrl+L |
 | Back up or restore saves | Ctrl+B |
 | Choose an installer | Ctrl+O |
 | Library, Install, Discover | Ctrl+1, Ctrl+2, Ctrl+3 |
 | Refresh | F5 |
 | Downloads | Ctrl+J |
-| Steam game details | Alt+Enter, then Esc to go back |
+| Game page, or Steam details in Discover | Alt+Enter, then Esc to go back |
 | Screenshots | Left and Right to step, + and - to zoom, arrow keys to pan while zoomed |
 | Quit | Ctrl+Q |
 
 ## Using the launcher
 
 - For an installed game, select the Linux executable or Windows game executable. Give it a title and optionally choose local cover art.
-- For a local repack, keep setup.exe beside the required BIN files. Select **Install** and choose an installer, scan Downloads or pick a folder. The scanner also finds setup names such as setup_game.exe or setup-part1.exe, and skips redistributable and uninstaller helpers. The app remembers the last scanned folder. File counts and sizes come from the local directory. The app warns about partial downloads and gaps in numbered files. This check cannot verify file contents.
+- For a local repack, keep setup.exe beside the required BIN files. Select **Install**. Installers in Downloads are listed when the page opens, or choose a file or another folder. The scanner also finds setup names such as setup_game.exe or setup-part1.exe, and skips redistributable and uninstaller helpers. The app remembers the last scanned folder. File counts and sizes come from the local directory. The app warns about partial downloads and gaps in numbered files. This check cannot verify file contents.
 - Select an installer and use **Find cover** to match the game on Steam, or choose **Match an installer** on a Discover result. An ambiguous match lets you choose from the scanned files.
-- Choose a Wine prefix and run setup. A prefix is a directory containing a Windows environment. It is not a security sandbox. After setup finishes, select the game executable from the suggested files or browse for it. Review the title, cover and prefix before adding the game. The suggestions use file names and sizes, so verify which program starts the game.
+- Choose **Install** and follow the setup window. Each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes`, and running the same installer again reuses it. A prefix is a directory containing a Windows environment. It is not a security sandbox. When setup closes, the game appears in your library with **Play** ready. Nazorashi asks which program starts the game only when several could. To use another prefix, open **Advanced** first.
 - Discover sends searches only to the selected source and fetches artwork from its image servers. Find cover in Install and Look up title and cover in Library use Steam.
+- Covers and wide artwork arrive by themselves. For a game without them, Nazorashi asks Steam by its Steam ID, or sends its title and accepts only an exact match. The titles in the import list are sent too when you open it. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this. Artwork you chose is never replaced.
+- Enter in the library search plays the selected game.
+- If a game doesn't start, the message gives the reason and one way forward, such as choosing an emulator.
+- Choose **Details** on a game in your library to see what it is, its screenshots, playtime, size on disk and facts from Steam. The page is kept, so it opens offline later.
 - On Steam, choose a genre beside the search field to narrow a search or the popular games. **View details** shows the full description, release, genres, systems, review score and screenshots. Select a screenshot to enlarge it, step through the rest and zoom in. Screenshots Steam marks as mature are left out. Nothing is fetched until you open the details.
 - The FitGirl catalog contacts fitgirl-repacks.site. Cover requests go to ImageBan and are cached under `$XDG_CACHE_HOME/nazorashi/covers` or `~/.cache/nazorashi/covers`. The catalog returns one page at a time and skips entries tagged Adult. Site markup and network availability can change.
 - Windows game compatibility depends on Wine, drivers and the game. Wine may need extra components for particular titles. Run Nazorashi as your regular desktop user.
@@ -157,17 +166,17 @@ Closing the window during play or installation keeps the launcher running in the
 
 **Stop** appears while a game runs. Choose **Stop installer** for an installation that has stopped responding. Both actions ask for confirmation. Try closing the program normally first to avoid losing progress or leaving an incomplete installation.
 
-With multiple Windows runners available, select a runner under **Advanced** before installing. The game you add afterwards remembers that choice. If no runner is set, Nazorashi uses system Wine when available, then the first usable Windows runner. Choose the game’s `.exe` file when adding it manually.
+With multiple Windows runners available, select a runner under **Advanced** before installing. The game you add afterwards remembers that choice. If no runner is set for a game, Nazorashi uses the runner in Settings, then the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. A prefix that plain Wine made stays on Wine unless you choose Proton for that game. Choose the game’s `.exe` file when adding it manually.
 
-**Compatibility…** lets each game use a different Wine build, a Proton build through `umu-run`, or an emulator you have installed. Add a ROM as a game and choose its emulator before pressing Play. Some emulators also require launch arguments or a core.
+**Compatibility…** lets each game use a different Wine build, a Proton build through `umu-run`, or an emulator you have installed. A ROM starts in an installed emulator that fits its type. If none fits, choose one here. Some emulators also require launch arguments or a core.
 
 **Get a build** downloads Wine-GE or GE-Proton from the upstream GitHub release, checks the published digest, and extracts it with `bsdtar`. Choose **Use build** to select it. Wine-GE goes under `$XDG_DATA_HOME/lutris/runners/wine` and GE-Proton under `~/.local/share/Steam/compatibilitytools.d`. Older Wine builds may need 32-bit libraries. These builds are shared with other launchers and remain installed if you remove Nazorashi. Proton requires `umu-run` for both installation and play.
 
 If an existing library entry points inside Steam’s `steamapps/compatdata` folder, choose a separate Wine prefix before installing components or launching the game. Nazorashi refuses to modify prefixes managed by Steam. Installer output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log` (by default `~/.local/share/nazorashi/logs/installer.log`).
 
-Use **Windows components** to install dependencies in the selected Wine prefix with Winetricks. DXVK and VKD3D switches set DLL preferences. Install the components in the prefix before enabling them. Esync and Fsync depend on the runner. GPU selection sets `DRI_PRIME`. GameMode, MangoHud, Gamescope and CPU affinity use the corresponding installed programs. **Last launch log** shows up to 64 KiB of the last run’s output. Check logs for private information before sharing them.
+Use **Windows components** to install dependencies in the selected Wine prefix with Winetricks. DXVK and VKD3D switches set DLL preferences. Install the components in the prefix before enabling them. Esync and Fsync depend on the runner. GPU selection sets `DRI_PRIME`. GameMode, MangoHud, Gamescope and CPU affinity use the corresponding installed programs. Nazorashi prepares a new or outdated Wine prefix before the first launch, without Wine’s own windows. Wine Mono and Gecko are not installed in that step. **Last launch log** shows up to 64 KiB of the last run’s output. Check logs for private information before sharing them.
 
-Under **Install**, open the advanced controls to enter installer arguments, prepare DirectX 9 or Visual C++ with Winetricks, or use a 2 GiB systemd user scope. The memory limit can terminate a demanding installer. A saved recipe reuses your arguments and options. Check what the installer supports before using unattended flags. The launcher never runs a downloaded script to configure a game.
+Under **Install**, open **Advanced** to choose a Wine prefix or runner, enter installer arguments, prepare DirectX 9 or Visual C++ with Winetricks, or use a 2 GiB systemd user scope. The memory limit can terminate a demanding installer. Saved settings reuse your arguments and options. Check what the installer supports before using unattended flags. The launcher never runs a downloaded script to configure a game.
 
 ## Per-game launch options
 

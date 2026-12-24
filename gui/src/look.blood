@@ -630,6 +630,7 @@ pub fn use_found() needs { Gtk, Cb } {
         return
     }
     let id = std.hot.with_box_mut<S, str>(st()) { mut s => s.look_for.clone() }
+    if !id.is_empty() && !is_repack(f.id) { gp_match(id, f.id) }
     if id.is_empty() { id = owned_id(f.title) }
     open_dialog(game(id), "", "")
     let d = dlg()

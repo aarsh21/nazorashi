@@ -79,3 +79,32 @@ test "missing details stay empty and wrong answers are refused" {
     let .Some(full) = dc_parse(dc_sample(",\"screenshots\":{\"all_ages_screenshots\":[$many]}"), "7")? else { assert false; return }
     assert full.shots.len() == 16
 }
+
+test "facts name the makers, players and controller, and leave out what Steam doesn't say" {
+    let facts = ",\"basic_info\":{\"short_description\":\"Climb &amp; rest.\",\"developers\":[{\"name\":\"Ridge Works\"},{\"name\":\"Ridge Works\"}],\"publishers\":[{\"name\":\"Peak\"}]},\"release\":{\"steam_release_date\":1456509578},\"categories\":{\"supported_player_categoryids\":[2,1,9,38,39,24],\"controller_categoryids\":[55,18]},\"assets\":{\"library_hero\":\"ab12/library_hero.jpg\"}"
+    let .Some(v) = dc_parse(dc_sample(facts), "7")? else { assert false; return }
+    assert v.about == "Climb & rest." && v.developer == "Ridge Works" && v.publisher == "Peak" && v.released == 1456509578
+    assert v.players == "Single-player, online and shared screen co-op" && v.controller == "Partial support"
+    assert dc_hero_url(v.id, v.hero) == "https://shared.steamstatic.com/store_item_assets/steam/apps/7/ab12/library_hero.jpg"
+    let .Some(bare) = dc_parse(dc_sample(",\"assets\":{\"library_hero\":\"../../x.jpg\"}"), "7")? else { assert false; return }
+    assert bare.players.is_empty() && bare.controller.is_empty() && bare.developer.is_empty() && bare.hero.is_empty() && bare.released == 0
+    assert dc_players([2, 1, 9, 38, 48, 39, 24]) == "Single-player, online, shared screen and LAN co-op"
+    assert dc_players([1]) == "Multiplayer" && dc_players([1, 49]) == "PvP" && dc_players([2]) == "Single-player"
+}
+
+test "kept details open again and go stale after a week" {
+    let (when, info) = dc_kept(dc_keep_text(1000, dc_sample(",\"full_description\":\"Up\"")), "7")
+    assert when == 1000 && info.is_some()
+    let (_, other) = dc_kept(dc_keep_text(1000, dc_sample("")), "8")
+    let (_, broken) = dc_kept("nonsense", "7")
+    assert other.is_none() && broken.is_none()
+    assert !dc_stale(1000, 1000 + 604_800) && dc_stale(1000, 1001 + 604_800) && dc_stale(2000, 1000)
+}
+
+test "a game's folder is found without measuring shared places" {
+    assert install_root("/home/a/.local/share/Steam/steamapps/common/Hades/x64/Hades.exe") == "/home/a/.local/share/Steam/steamapps/common/Hades"
+    assert install_root("/home/a/Games/Factorio/bin/x64/factorio") == "/home/a/Games/Factorio"
+    assert install_root("/home/a/Games/Balatro.AppImage") == "/home/a/Games/Balatro.AppImage"
+    assert can_measure("/home/a/Games/Factorio", "/home/a") && can_measure("/home/a/Games/Balatro.AppImage", "/home/a")
+    for shared in ["/usr/bin", "/home/a", "/home", "/home/a/Games", "/home/a/Downloads", ""] { assert !can_measure(shared, "/home/a") }
+}

@@ -58,6 +58,7 @@ smoke: all
 	sh tests/catalog.sh
 	sh tests/storage.sh
 	sh tests/install-checks.sh
+	sh tests/install-result.sh
 	sh tests/smoke.sh
 	sh tests/launch.sh
 	sh tests/uninstall.sh
@@ -71,6 +72,7 @@ smoke: all
 	sh tests/maintenance.sh
 	sh tests/cross-move.sh
 	sh tests/stop.sh
+	sh tests/steam-play.sh
 	sh tests/direct.sh
 	BLOOD="$(BLOOD)" sh tests/updates.sh
 
@@ -147,6 +149,7 @@ window-test: all
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/desktop-features.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discovery-window.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/updates-window.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/settings-window.sh
 
 .PHONY: download-test
 download-test: all wine-fixture build/loopback

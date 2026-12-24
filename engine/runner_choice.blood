@@ -1,0 +1,100 @@
+namespace engine
+
+priv fn prefix_made_by_wine(prefix: str) -> bool needs { std.sys.Fs } {
+    for name in ["tracked_files", "config_info", "version", "pfx"] {
+        if std.sys.Fs.exists(std.path.join(prefix, name)) ?? false { return false }
+    }
+    is_regular_file(std.path.join(prefix, "system.reg")) || is_directory(std.path.join(prefix, "drive_c/windows"))
+}
+
+priv fn mark_proton_prefix(prefix: str) needs { std.sys.Fs } fails { EngineError } {
+    if is_regular_file(std.path.join(prefix, "system.reg")) { return }
+    ensure_private_dir(prefix)?
+    ensure_private_file(std.path.join(prefix, "tracked_files"))?
+}
+
+priv fn version_numbers(name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let digits = ""
+    for i in 0..=name.len() {
+        if i < name.len() && name.byte(i) >= '0' && name.byte(i) <= '9' {
+            digits.push(name[i..i + 1])
+        } else if !digits.is_empty() {
+            out.push(std.num.parse_u64(digits) ?? 0u64)
+            digits = ""
+        }
+    }
+    out
+}
+
+priv fn newer_proton(a: str, b: str) -> bool {
+    let left = version_numbers(a)
+    let right = version_numbers(b)
+    let major = (left.get_cloned(0) ?? 0u64).cmp(right.get_cloned(0) ?? 0u64)
+    if !(major is .Equal) { return major is .Greater }
+    let ge = std.text.ascii_lower_str(a).contains("ge-proton")
+    if ge != std.text.ascii_lower_str(b).contains("ge-proton") { return ge }
+    for i in 1..std.num.max(left.len(), right.len()) {
+        let order = (left.get_cloned(i) ?? 0u64).cmp(right.get_cloned(i) ?? 0u64)
+        if !(order is .Equal) { return order is .Greater }
+    }
+    false
+}
+
+priv fn newest_proton(runners: Vec<RunnerInfo>) -> Option<RunnerInfo> {
+    let best: Option<RunnerInfo> = .None
+    for info in runners {
+        if info.kind != "proton" { continue }
+        let better = match best {
+            .Some(current) => newer_proton(info.name, current.name),
+            .None => true,
+        }
+        if better { best = .Some(info.clone()) }
+    }
+    best
+}
+
+priv fn preferred_runner(wanted: str, runners: Vec<RunnerInfo>) -> Option<RunnerInfo> needs { std.sys.Env, std.sys.Fs } {
+    if wanted.is_empty() { return .None }
+    if std.text.eq_ignore_ascii_case(wanted, "system") {
+        let .Some(path) = find_wine() else { return .None }
+        return .Some(RunnerInfo { name: "System Wine", path, kind: "wine" })
+    }
+    if select_runner(wanted, runners) is .Some(info) {
+        return if info.kind == "wine" || info.kind == "proton" { .Some(info) } else { .None }
+    }
+    if !std.path.is_abs(wanted) { return .None }
+    let kind = custom_runner_kind(wanted)
+    let program = if is_directory(wanted) { proton_program_in(wanted) } else { executable_path(wanted) }
+    if program.is_empty() { return .None }
+    .Some(RunnerInfo { name: base_name(wanted), path: program, kind })
+}
+
+fn default_windows_runner(prefix: str) -> RunnerInfo needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let runners = discover_runners()
+    let proton_allowed = find_tool("umu-run").is_some() && !prefix_made_by_wine(prefix)
+    if preferred_runner(load_settings(storage_paths()?).runner, runners) is .Some(info) {
+        if info.kind == "wine" || proton_allowed { return info }
+    }
+    if proton_allowed {
+        if newest_proton(runners) is .Some(info) { return info }
+    }
+    if find_wine() is .Some(path) { return RunnerInfo { name: "System Wine", path, kind: "wine" } }
+    for info in runners { if info.kind == "wine" { return info.clone() } }
+    fail EngineError { text: "Wine is not installed. Install Wine or choose a compatible runner." }
+}
+
+priv fn newest_of(names: Vec<str>) -> str {
+    let runners: Vec<RunnerInfo> = []
+    for name in names { runners.push(RunnerInfo { name: name.clone(), path: "/$name", kind: "proton" }) }
+    match newest_proton(runners) {
+        .Some(info) => info.name.clone(),
+        .None => "",
+    }
+}
+
+test "the newest Proton wins, with GE-Proton first within a major version" {
+    assert newest_of(["GE-Proton9-27", "GE-Proton10-4", "GE-Proton10-25"]) == "GE-Proton10-25"
+    assert newest_of(["Proton 10.0", "GE-Proton10-4", "Proton 9.0 (Beta)"]) == "GE-Proton10-4"
+    assert newest_of(["GE-Proton7-55", "Proton 10.0", "Proton - Experimental"]) == "Proton 10.0"
+}

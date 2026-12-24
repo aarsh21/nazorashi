@@ -1,0 +1,53 @@
+namespace engine
+
+struct RomKind {
+    system: str
+    programs: Vec<str>
+}
+
+priv fn has_extension(path: str, extensions: Vec<str>) -> bool {
+    for extension in extensions { if ascii_ends_with(path, extension) { return true } }
+    false
+}
+
+priv fn disc_kind(path: str) -> RomKind needs { std.sys.Fs } {
+    let unknown = RomKind { system: "the console this disc is from", programs: [] }
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return unknown }
+    defer std.sys.Fs.close_quiet(move fd)
+    let head = std.bytes.Bytes.new()
+    let _ = try std.sys.Fs.read_at(fd, 24, 8, mut head)
+    let start = head.view_of()
+    if start.len() == 8 {
+        let wii = start[0] == 93 && start[1] == 28 && start[2] == 158 && start[3] == 163
+        let gamecube = start[4] == 194 && start[5] == 51 && start[6] == 159 && start[7] == 61
+        if wii || gamecube { return RomKind { system: "GameCube and Wii", programs: ["dolphin-emu"] } }
+    }
+    let volume = std.bytes.Bytes.new()
+    let _ = try std.sys.Fs.read_at(fd, 32769, 39, mut volume)
+    let label = std.text.from_utf8_lossy(volume.view_of())
+    if !label.starts_with("CD001") { return unknown }
+    if label.contains("PSP GAME") { return RomKind { system: "PSP", programs: ["PPSSPPSDL", "ppsspp", "ppsspp-sdl"] } }
+    if label.contains("PLAYSTATION") { return RomKind { system: "PlayStation 2", programs: ["pcsx2-qt", "pcsx2"] } }
+    unknown
+}
+
+priv fn rom_kind(path: str) -> RomKind needs { std.sys.Fs } {
+    if has_extension(path, [".nes"]) { return RomKind { system: "NES", programs: ["mednafen"] } }
+    if has_extension(path, [".sfc", ".smc"]) { return RomKind { system: "Super Nintendo", programs: ["snes9x", "bsnes", "mednafen"] } }
+    if has_extension(path, [".gba", ".gb", ".gbc"]) { return RomKind { system: "Game Boy", programs: ["mgba-qt", "mgba", "mednafen"] } }
+    if has_extension(path, [".n64", ".z64"]) { return RomKind { system: "Nintendo 64", programs: ["mupen64plus"] } }
+    if has_extension(path, [".nds"]) { return RomKind { system: "Nintendo DS", programs: ["melonDS", "desmume"] } }
+    if has_extension(path, [".3ds", ".cia"]) { return RomKind { system: "Nintendo 3DS", programs: ["citra-qt", "citra"] } }
+    if has_extension(path, [".nsp", ".xci"]) { return RomKind { system: "Nintendo Switch", programs: ["ryujinx", "yuzu"] } }
+    if has_extension(path, [".gcm", ".rvz", ".wbfs"]) { return RomKind { system: "GameCube and Wii", programs: ["dolphin-emu"] } }
+    if has_extension(path, [".cso"]) { return RomKind { system: "PSP", programs: ["PPSSPPSDL", "ppsspp", "ppsspp-sdl"] } }
+    if has_extension(path, [".iso"]) { return disc_kind(path) }
+    RomKind { system: "the console it is from", programs: [] }
+}
+
+fn fitting_emulator(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let kind = rom_kind(path)
+    if find_any_tool(kind.programs) is .Some(program) { return program }
+    let advice = if kind.programs.is_empty() { "Choose it in Compatibility." } else { "Install one such as ${kind.programs[0]}, or choose another in Compatibility." }
+    fail EngineError { text: "This game needs an emulator for ${kind.system}. $advice" }
+}

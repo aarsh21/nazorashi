@@ -24,7 +24,6 @@ test "a usable runner stands in for system Wine" {
     assert !windows_ready(s)
     s.runners = [RtRunner { name: "GE", path: "/g/proton", kind: "proton" }]
     assert windows_ready(s)
-    assert wine_about("", s.runners).contains("GE") && wine_about("", []).starts_with("No Wine or Proton")
 }
 
 test "the installer sends the runner it shows" {

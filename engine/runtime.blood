@@ -81,6 +81,15 @@ priv fn default_runtime_config() -> RuntimeConfig {
     }
 }
 
+priv fn shared_runtime_config() -> RuntimeConfig needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let settings = load_settings(storage_paths()?)
+    let config = default_runtime_config()
+    config.gamemode = settings.gamemode && find_tool("gamemoderun").is_some()
+    config.mangohud = settings.mangohud && find_tool("mangohud").is_some()
+    config.gamescope = settings.gamescope && find_tool("gamescope").is_some()
+    config
+}
+
 priv fn home_dir() -> str needs { std.sys.Env } {
     match std.sys.Env.var_non_empty("HOME") {
         .Some(home) => if std.path.is_abs(home) && !has_nul(home) { std.path.normalize(home) } else { "" },
@@ -492,7 +501,7 @@ priv fn load_runtime_config(id: str) -> RuntimeConfig needs { std.sys.Env, std.s
     let present = std.sys.Fs.exists(path) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the runner settings: ${kind.message()}" },
     }
-    if !present { return default_runtime_config() }
+    if !present { return shared_runtime_config()? }
     let st = std.sys.Fs.stat(path) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the runner settings: ${kind.message()}" },
     }
@@ -834,12 +843,9 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
     if prefix.is_empty() { fail EngineError { text: "The game has no Wine prefix." } }
     protect_steam_prefix(prefix)?
     if config.runner.is_empty() {
-        if find_wine() is .Some(program) { return direct_wine_command(program, prefix, target, dir)? }
-        let choices = setup_runners()
-        if choices.is_empty() { fail EngineError { text: "Wine is not installed. Install Wine or choose a compatible runner." } }
-        let first = choices[0]
-        if first.kind == "proton" { return umu_command(first.path, target, prefix, dir)? }
-        return direct_wine_command(first.path, prefix, target, dir)?
+        let info = default_windows_runner(prefix)?
+        if info.kind == "proton" { return umu_command(info.path, target, prefix, dir)? }
+        return direct_wine_command(info.path, prefix, target, dir)?
     }
     let runners = discover_runners()
     if std.path.is_abs(config.runner) {
@@ -870,11 +876,17 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
     fail EngineError { text: "The selected runner \"${info.name}\" does not run Windows programs." }
 }
 
+priv fn emulator_command(program: str, target: str, dir: str) -> std.sys.Command {
+    let cmd = native_command(program, dir)
+    std.sys.arg(mut cmd, target)
+    cmd
+}
+
 priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix: str) -> std.sys.Command
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     if config.runner.is_empty() {
         if emulator_media(game.path) {
-            fail EngineError { text: "This game is a ROM and needs an emulator. Choose a discovered emulator or an emulator program." }
+            return emulator_command(fitting_emulator(game.path)?, game.path, dir)
         }
         return native_command(game.path, dir)
     }
@@ -892,12 +904,7 @@ priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix:
         if program.is_empty() {
             fail EngineError { text: "The selected runner \"${config.runner}\" was not found or is not executable." }
         }
-        let cmd = std.sys.command(program)
-        std.sys.arg(mut cmd, game.path)
-        std.sys.in_dir(mut cmd, dir)
-        cmd.stdout = std.sys.Stream.Null
-        cmd.stderr = std.sys.Stream.Null
-        return cmd
+        return emulator_command(program, game.path, dir)
     }
     let .Some(info) = select_runner(config.runner, runners) else {
         fail EngineError { text: "The selected runner \"${config.runner}\" was not found. Choose another runner or install it again." }
@@ -905,22 +912,12 @@ priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix:
     if info.kind != "native" {
         fail EngineError { text: "The selected runner \"${info.name}\" runs Windows programs. Choose a native emulator for this game." }
     }
-    let cmd = std.sys.command(info.path)
-    std.sys.arg(mut cmd, game.path)
-    std.sys.in_dir(mut cmd, dir)
-    cmd.stdout = std.sys.Stream.Null
-    cmd.stderr = std.sys.Stream.Null
-    cmd
+    emulator_command(info.path, game.path, dir)
 }
 
 struct GameLaunch {
     runner: str
     command: std.sys.Command
-}
-
-pub fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
-    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    game_launch(game, dir, prefix)?.command
 }
 
 priv fn game_launch(game: Game, dir: str, prefix: str) -> GameLaunch

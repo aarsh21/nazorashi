@@ -35,7 +35,6 @@ pub const A_LOOK_STORE: u64 = 31
 pub const A_LOOK_GAME: u64 = 32
 pub const A_LOOK_FREE: u64 = 33
 pub const A_LOOK_CARRY: u64 = 34
-pub const A_SCAN_DOWNLOADS: u64 = 35
 pub const A_SETUP_BACK: u64 = 36
 pub const A_SETUP_LOOK: u64 = 37
 pub const A_SETUP_FREE: u64 = 38
@@ -96,6 +95,7 @@ pub fn actions(app: u64) needs { Gtk, Cb } {
     lib_actions(app)
     dl_actions(app)
     up_actions(app)
+    set_actions(app)
     action(app, c"play", A_PLAY, c"app.play", c"<Control>Return")
     action(app, c"fav", A_FAV, c"app.fav", c"<Control>d")
     action(app, c"edit", A_EDIT, c"app.edit", c"<Control>e")
@@ -144,6 +144,10 @@ pub fn actions(app: u64) needs { Gtk, Cb } {
     action(app, c"look-game", A_LOOK_GAME, c"app.look-game", c"")
     action(app, c"look-free", A_LOOK_FREE, c"app.look-free", c"")
     action(app, c"dc-open", A_DC_OPEN, c"app.dc-open", c"<Alt>Return")
+    action(app, c"details", A_GP_OPEN, c"app.details", c"")
+    action(app, c"gp-close", A_GP_CLOSE, c"app.gp-close", c"")
+    action(app, c"gp-more", A_GP_MORE, c"app.gp-more", c"")
+    action(app, c"gp-retry", A_GP_RETRY, c"app.gp-retry", c"")
     action(app, c"dc-close", A_DC_CLOSE, c"app.dc-close", c"")
     action(app, c"dc-prev", A_DC_PREV, c"app.dc-prev", c"")
     action(app, c"dc-next", A_DC_NEXT, c"app.dc-next", c"")
@@ -151,7 +155,6 @@ pub fn actions(app: u64) needs { Gtk, Cb } {
     action(app, c"dc-retry", A_DC_RETRY, c"app.dc-retry", c"")
     action(app, c"dc-hide", A_DC_HIDE, c"app.dc-hide", c"")
     action(app, c"look-carry", A_LOOK_CARRY, c"app.look-carry", c"")
-    action(app, c"scan-downloads", A_SCAN_DOWNLOADS, c"app.scan-downloads", c"")
     action(app, c"setup-back", A_SETUP_BACK, c"app.setup-back", c"")
     action(app, c"setup-look", A_SETUP_LOOK, c"app.setup-look", c"")
     action(app, c"setup-free", A_SETUP_FREE, c"app.setup-free", c"")
@@ -177,6 +180,7 @@ pub fn tab(s: std.ffi.CStr, act: std.ffi.CStr, group: u64) -> u64 needs { Gtk } 
 pub fn game_menu() -> u64 needs { Gtk } {
     let m = Gtk.g_menu()
     let a = Gtk.g_menu()
+    Gtk.g_menu_append(a, c"Details", c"app.details")
     Gtk.g_menu_append(a, c"Edit details", c"app.edit")
     Gtk.g_menu_append(a, c"Launch options…", c"app.options")
     Gtk.g_menu_append(a, c"Compatibility…", c"app.rt-open")
@@ -229,6 +233,21 @@ priv fn header(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.append(tabs, u.tab_look)
     Gtk.bar_title(bar, tabs)
 
+    u.gear = icon_button(c"emblem-system-symbolic", c"Settings (Ctrl+,)", c"app.settings")
+    let cog = Gtk.overlay()
+    Gtk.overlay_child(cog, glyph_icon(c"emblem-system-symbolic", 16))
+    Gtk.halign(cog, CENTER)
+    Gtk.valign(cog, CENTER)
+    u.gear_dot = hbox(0, c"up-dot")
+    Gtk.halign(u.gear_dot, END)
+    Gtk.valign(u.gear_dot, START)
+    Gtk.can_target(u.gear_dot, 0)
+    Gtk.overlay_add(cog, u.gear_dot)
+    Gtk.button_child(u.gear, cog)
+    Gtk.valign(u.gear, CENTER)
+    Gtk.m_end(u.gear, 6)
+    Gtk.bar_end(bar, u.gear)
+
     let add = Gtk.button()
     Gtk.css(add, c"line")
     Gtk.act(add, c"app.add")
@@ -246,31 +265,6 @@ priv fn header(mut u: Ui) -> u64 needs { Gtk, Cb } {
     let downloads = icon_button(c"folder-download-symbolic", c"Downloads (Ctrl+J)", c"app.downloads")
     Gtk.valign(downloads, CENTER)
     Gtk.bar_end(bar, downloads)
-    let wine = Gtk.menu_button()
-    Gtk.css(wine, c"plain")
-    Gtk.valign(wine, CENTER)
-    let row = hbox(8, c"wine")
-    u.wine_dot = hbox(0, c"wine-dot")
-    Gtk.valign(u.wine_dot, CENTER)
-    u.wine_label = text(c"Wine", c"wine-name")
-    Gtk.append(row, u.wine_dot)
-    Gtk.append(row, u.wine_label)
-    Gtk.menu_child(wine, row)
-    Gtk.tooltip(wine, c"Wine status")
-    let pop = Gtk.popover()
-    let inner = vbox(12, c"wine-pop")
-    pad(inner, 10, 10, 10, 10)
-    u.wine_body = prose(c"Checking for Wine.", c"small")
-    Gtk.label_width(u.wine_body, 34)
-    Gtk.label_max(u.wine_body, 42)
-    Gtk.append(inner, u.wine_body)
-    let again = button(c"Check again", c"line", c"app.doctor")
-    Gtk.halign(again, START)
-    Gtk.append(inner, again)
-    Gtk.popover_child(pop, inner)
-    Gtk.menu_popover(wine, pop)
-    u.wine_pop = pop
-    Gtk.bar_end(bar, wine)
     bar
 }
 
@@ -319,6 +313,10 @@ priv fn stage_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.tooltip(u.play, c"Play (Enter)")
     Gtk.append(acts, u.play)
     Gtk.m_end(u.play, 6)
+    let details = button(c"Details", c"plain", c"app.details")
+    Gtk.tooltip(details, c"About this game (Alt+Enter)")
+    Gtk.valign(details, CENTER)
+    Gtk.append(acts, details)
     u.fav = icon_button(c"non-starred-symbolic", c"Add to favorites (Ctrl+D)", c"app.fav")
     u.fav_icon = Gtk.first_child(u.fav)
     Gtk.valign(u.fav, CENTER)
@@ -387,16 +385,22 @@ priv fn tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     bar
 }
 
+pub fn card_factory() -> u64 needs { Gtk, Cb } {
+    let f = Gtk.factory()
+    on(f, c"setup", Cb.card_setup(), DRAW_CARD)
+    on(f, c"bind", Cb.card_bind(), DRAW_CARD)
+    on(f, c"unbind", Cb.card_unbind(), DRAW_CARD)
+    f
+}
+
+pub fn cover_width(size: str) -> i32 { if size == "small" { 126 } else if size == "large" { 213 } else { 162 } }
+
 priv fn shelf_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     let nothing: [u64; 1] = [0]
     u.ids = Gtk.strings(nothing)
     u.sel = Gtk.single(u.ids)
     on(u.sel, c"notify::selected", Cb.notify(), N_SELECTED)
-    let f = Gtk.factory()
-    on(f, c"setup", Cb.card_setup(), DRAW_CARD)
-    on(f, c"bind", Cb.card_bind(), DRAW_CARD)
-    on(f, c"unbind", Cb.card_unbind(), DRAW_CARD)
-    u.grid = Gtk.grid(u.sel, f)
+    u.grid = Gtk.grid(u.sel, card_factory())
     Gtk.grid_min(u.grid, 2)
     Gtk.grid_max(u.grid, 14)
     Gtk.grid_tab(u.grid, TAB_ITEM)
@@ -426,6 +430,7 @@ priv fn shelf_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.append(none, u.none_clear)
 
     u.shelf = Gtk.stack()
+    Gtk.css(u.shelf, c"shelf")
     Gtk.vexpand(u.shelf, 1)
     Gtk.stack_add(u.shelf, sc, c"grid")
     let words = Gtk.scroll()
@@ -521,10 +526,22 @@ pub fn build(app: u64) -> Ui needs { Gtk, Cb } {
     Gtk.search_capture(u.search, u.library)
 
     u.toasts = Gtk.toasts()
-    Gtk.toasts_child(u.toasts, whole)
+    u.root = whole
+    u.veil = canvas(DRAW_VEIL, -1, -1)
+    Gtk.can_target(u.veil, 0)
+    Gtk.visible(u.veil, 0)
+    let top = Gtk.overlay()
+    Gtk.overlay_child(top, whole)
+    Gtk.overlay_add(top, u.veil)
+    Gtk.toasts_child(u.toasts, top)
     let d = Gtk.drop_ctl(Gtk.g_file_type(), 1)
     on(d, c"drop", Cb.dropped(), 0)
     Gtk.controller(u.toasts, d)
+    let touch = Gtk.click_ctl()
+    Gtk.click_button(touch, 0)
+    Gtk.dc_phase(touch, 1)
+    on(touch, c"pressed", Cb.touch(), 0)
+    Gtk.controller(u.toasts, touch)
     Gtk.adw_window_content(u.win, u.toasts)
 
     fold_at(u.win, c"max-width: 820px or max-width: 700sp", E_NARROW)
@@ -545,7 +562,14 @@ priv fn fold_at(win: u64, when: std.ffi.CStr, code: u64) needs { Gtk, Cb } {
 pub fn card(item: u64, what: u64) needs { Gtk, Cb } {
     let c = vbox(0, c"game")
     Gtk.halign(c, START)
-    let (frame, art, pic) = cover(what, 162, 216)
+    let wide = if what == DRAW_CARD { cover_width(settings().cover_size) } else { 162 }
+    let (frame, art, pic) = cover(what, wide, wide / 3 * 4)
+    let sheen = hbox(0, c"sheen")
+    Gtk.can_target(sheen, 0)
+    Gtk.overlay_add(frame, sheen)
+    let hover = Gtk.motion_ctl()
+    on(hover, c"motion", Cb.tilt(), 0)
+    Gtk.controller(frame, hover)
     let heart = glyph_icon(c"starred-symbolic", 14)
     Gtk.css(heart, c"badge")
     Gtk.halign(heart, END)

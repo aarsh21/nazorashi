@@ -11,6 +11,7 @@ const P_DESTINATION: u64 = 8
 const P_D_CWD: u64 = 9
 const T_EDIT: u64 = 4
 const T_OPTIONS: u64 = 5
+const A_PLAY_FAILED: u64 = 930
 
 priv fn wants_folder(what: u64) -> bool {
     what == P_DESTINATION || what == P_SCAN || what == P_PREFIX || what == P_D_PREFIX || what == P_D_CWD || what == P_DL_DIR || lib_code(what)
@@ -107,6 +108,15 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             }
             let before = std.hot.with_box_mut<S, Vec<Game>>(st()) { mut s => s.games.clone() }
             let first = std.hot.with_box_mut<S, bool>(st()) { mut s => (!s.loaded || s.games.is_empty()) && s.tab == 0 && !gs.is_empty() }
+            let arrivals: Vec<str> = []
+            if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.pick_new }) {
+                for i in shelf(gs, "", false, std.hot.with_box_mut<S, u32>(st()) { mut s => s.sort }) {
+                    let old = false
+                    for o in before { if o.id == gs[i].id { old = true } }
+                    if !old { arrivals.push(gs[i].id.clone()) }
+                }
+            }
+            if !arrivals.is_empty() { wave_start(arrivals) }
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
                 if s.pick_new {
                     let first = ""
@@ -134,6 +144,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             sync_found_cards()
             auto_library_ready()
             hunt_soon()
+            if land_shown() { return }
             if first && dlg().win == 0 && !lib_open() && !dl_open() && !up_open() { let _ = Gtk.focus(ui().grid) }
         },
         .Doctor => {
@@ -150,33 +161,24 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
                 }
                 rt_setup_runners(old)
                 sync_wine()
-            } else { put(ui().wine_body, "Wine couldn't be checked.\n\n${last_lines(wrong, 300)}") }
+            } else if set_showing() { toast("Wine couldn't be checked. ${last_lines(wrong, 160).trim()}") }
         },
         .Add { title } => {
             if !ok {
                 dialog_failed(wrong)
                 return
             }
-            let added = long(typed(dlg().path))
             close_dialog()
-            let setup = std.hot.with_box_mut<S, str>(st()) { mut s => if s.dlg_setup { s.setup.clone() } else { "" } }
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
                 s.pick_new = true
                 s.look_for = ""
                 s.look_setup = ""
-                if s.dlg_setup {
-                    s.new_runner = s.install_runner.clone()
-                    s.new_path = added.clone()
-                    s.setup = ""
-                    s.installed = false
-                    s.exes = []
-                }
                 s.tab = 0
             }
             sync_install()
             reset_filters()
             go_to(0)
-            if !dl_offer_cleanup(setup, title) { toast(if title.is_empty() { "Added to your library" } else { "Added $title" }) }
+            toast(if title.is_empty() { "Added to your library" } else { "Added $title" })
             refresh()
         },
         .Edit => {
@@ -196,6 +198,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             if !looked.is_empty() {
                 reset_filters()
                 go_to(0)
+                if gp_keep_match(looked) { return }
             }
             refresh()
         },
@@ -213,11 +216,13 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
                 for r in s.running { if r != id { left.push(r.clone()) } }
                 s.running = move left
             }
+            launch_look(false)
+            come_back()
             let ended = stop_over(id)
             let on_purpose = !ok && (halted || ended)
             if on_purpose { toast("Stopped $title") } else if !ok {
                 Gtk.present(ui().win)
-                play_failed(title, wrong)
+                play_failed(id, title, wrong)
             }
             sync_cards()
             sync_stage()
@@ -230,27 +235,30 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
         .Install => {
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
                 s.installing = false
-                s.installed = ok
+                s.install_phase = ""
             }
             let on_purpose = stop_over(STOP_SETUP) && !ok || halted
+            if ok {
+                setup_done(said)
+                return
+            }
+            disc_rest()
             sync_install()
             if on_purpose {
                 let _ = Gtk.focus(ui().run)
                 toast("Installer stopped. It may have left incomplete files.")
                 return
             }
-            if ok { ask_games() }
             Gtk.present(ui().win)
-            if ok { let _ = Gtk.focus(ui().last) }
-            if !ok { let _ = Gtk.focus(ui().run) }
-            if !ok { installer_failed(wrong) }
+            let _ = Gtk.focus(ui().run)
+            installer_failed(wrong)
         },
         .Scan { dir, turn, quiet } => {
             let paths = if ok { (try parse_paths(said)).ok() } else { Option<Vec<str>>.None }
             scanned(dir, turn, quiet, paths, wrong)
         },
         .Inspect { path, queued } => inspected(path, queued, ok, said, wrong),
-        .Candidates { setup } => games_landed(setup, ok, said),
+        .Installed { land } => landed(land, ok, wrong),
         .ListingOpened => listing_opened(ok, wrong),
         .Magnet { id, turn } => magnet_ready(id, turn, ok, said, wrong),
         .TransferDone { id } => dl_ended(id, ok, wrong),
@@ -260,6 +268,9 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
         .Lookup { turn } => looked_up(turn, ok, said, wrong),
         .Art { id, path } => art_landed(id, path, ok),
         .DcDetails { turn } => dc_answered(turn, ok, said, wrong),
+        .GpMatched => refresh(),
+        .GpSize { root } => gp_sized(root, ok, said),
+        .GpHero { id, path, part } => gp_hero_landed(id, path, part, ok),
         .DcShot { turn, at, large, path, part } => dc_shot_landed(turn, at, large, path, part, ok),
         .Library { task } => lib_finished(task, ok, said, wrong),
         .Rt { what, id, title, arg, turn } => rt_finished(what, id, title, arg, turn, ok, said, wrong),
@@ -298,20 +309,72 @@ pub fn play() needs { Gtk, Cb } {
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.running.push(g.id.clone()) }
     mark_starting(g.id)
+    if by_pointer() { launch_look(true) }
     sync_cards()
     sync_stage()
 }
 
-priv fn play_failed(title: str, wrong: str) needs { Gtk } {
-    if wrong.contains("Wine is not installed") {
-        complain("$title needs a runner", "Wine isn't installed. Choose another runner in this game's Compatibility settings, or install Wine.", "")
-        return
+priv fn tuck_away() needs { Gtk } {
+    if settings().after_launch != "hide" { return }
+    let live = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.tucked = !s.running.is_empty()
+        s.tucked
     }
-    complain("$title stopped with an error", "This is the last thing it said.", wrong)
+    if live { Gtk.visible(ui().win, 0) }
 }
 
-priv fn home_free() -> bool needs { Gtk } {
-    std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.dlg.win == 0 && s.rt.w.win == 0 && !s.order.is_empty() } && !lib_open() && !dl_open() && !up_open()
+priv fn come_back() needs { Gtk } {
+    let due = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if !s.tucked || !s.running.is_empty() { return false }
+        s.tucked = false
+        true
+    }
+    if due { Gtk.present(ui().win) }
+}
+
+priv fn play_failed(id: str, title: str, wrong: str) needs { Gtk, Cb } {
+    let f = play_fault(title, wrong, is_windows(if game(id) is .Some(g) { g.path } else { "" }))
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.failed_play = id.clone() }
+    provide { std.mem.Arena } {
+        let d = Gtk.alert(cs(f.head), cs(f.why))
+        if !f.log.is_empty() { Gtk.alert_extra(d, log_box(last_lines(f.log, 1600))) }
+        Gtk.alert_response(d, c"close", c"Close")
+        if f.way == .Emulator { Gtk.alert_response(d, c"fix", c"Choose emulator…") }
+        if f.way == .Compatibility { Gtk.alert_response(d, c"fix", c"Compatibility…") }
+        if f.way == .Log { Gtk.alert_response(d, c"log", c"Open log") }
+        Gtk.alert_close(d, c"close")
+        let lead = if f.way == .None { c"close" } else if f.way == .Log { c"log" } else { c"fix" }
+        if !(f.way == .None) { Gtk.alert_look(d, lead, 1) }
+        Gtk.alert_default(d, lead)
+        on(d, c"response", Cb.response(), A_PLAY_FAILED)
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+priv fn mend_play(log: bool) needs { Gtk, Cb } {
+    let id = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        s.rt.want_log = log
+        s.rt.want_more = !log
+        if s.failed_play != s.selected { s.query = "" }
+        s.selected = std.mem.take(mut s.failed_play)
+        s.selected.clone()
+    }
+    if game(id).is_none() { return }
+    let hidden = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.order.contains(id) }
+    if hidden { reset_filters() }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.selected = id.clone() }
+    go_to(0)
+    sync_shelf()
+    let _ = rt_takes(A_RT_OPEN)
+}
+
+pub fn home_free() -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && !s.gp.open && s.dlg.win == 0 && s.rt.w.win == 0 && !s.order.is_empty() } && !lib_open() && !dl_open() && !up_open()
+}
+
+pub fn land_in_library() needs { Gtk } {
+    reset_filters()
+    go_to(0)
 }
 
 priv fn reset_filters() needs { Gtk } {
@@ -326,11 +389,12 @@ priv fn reset_filters() needs { Gtk } {
 }
 
 priv fn go_to(tab: u32) needs { Gtk } {
+    if tab == 0 { gp_leave() }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.tab = tab }
     sync_page()
     let u = ui()
     let shelf_up = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && !s.order.is_empty() }
-    let _ = Gtk.focus(if shelf_up { u.grid } else if tab == 1 { u.tab_install } else { u.tab_library })
+    let _ = Gtk.focus(if shelf_up { u.grid } else if tab == 1 { u.tab_install } else if tab == TAB_SETTINGS { u.gear } else { u.tab_library })
     if tab == 2 { look_focus() }
 }
 
@@ -339,7 +403,10 @@ pub fn show_install() needs { Gtk, Cb } {
     sync_install()
     let list_up = std.hot.with_box_mut<S, bool>(st()) { mut s => s.setup.is_empty() && !s.found.is_empty() }
     if list_up { enter_list(ui().scan_list) }
+    let shared = downloads()
+    std.hot.with_box_mut<S, ()>(st()) { mut s => if s.scan_dir.is_empty() { s.scan_dir = shared.clone() } }
     scan_again()
+    first_look()
 }
 
 pub fn show_look() needs { Gtk } { go_to(2) }
@@ -477,7 +544,7 @@ pub fn on_picked(d: u64, res: u64, what: u64) needs { Gtk, Cb } {
         P_DESTINATION => change_destination(path),
         P_DL_DIR => dl_link_dir(path),
         P_INSTALLED => {
-            add_installed(path)
+            land_game(path)
         },
         P_PREFIX => type_in(ui().prefix, path),
         P_D_PATH => if w.win != 0 { type_in(w.path, path) },
@@ -489,7 +556,7 @@ pub fn on_picked(d: u64, res: u64, what: u64) needs { Gtk, Cb } {
 
 priv fn run_setup() needs { Gtk, Cb } {
     let u = ui()
-    let (setup, already) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.setup.clone(), s.installing) }
+    let (setup, already) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.setup.clone(), s.installing || s.landing.is_some()) }
     if setup.is_empty() || already { return }
     if !is_file(setup) {
         complain("The installer has moved", "There's no file at ${short(setup)} any more. Choose it again.", "")
@@ -505,8 +572,12 @@ priv fn run_setup() needs { Gtk, Cb } {
         s.installing = true
         s.installed = false
         s.exes = []
+        s.install_wrong = ""
+        s.install_phase = "prepare"
         s.install_prefix = prefix.clone()
     }
+    disc_go()
+    let _ = Gtk.g_timeout(PHASE_MS, Cb.timer(), T_PHASE)
     let _ = Gtk.focus(u.tab_install)
     sync_install()
 }
@@ -521,7 +592,6 @@ pub fn open_dialog(old: Option<Game>, path: str, prefix: str) needs { Gtk, Cb } 
         s.dlg = d
         s.dlg_id = if old is .Some(g) { g.id.clone() } else { "" }
         s.dlg_guess = ""
-        s.dlg_setup = false
     }
     on(d.path, c"changed", Cb.event(), E_D_PATH)
     on(d.title, c"changed", Cb.event(), E_D_TITLE)
@@ -695,7 +765,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
         if code == A_DL_LINK_DIR { pick(P_DL_DIR, c"Choose a download folder", dl_link_from()) } else if dlg().win == 0 { dl_action(code, _p) }
         return
     }
-    if lib_takes(code, _p) || rt_takes(code) { return }
+    if lib_takes(code, _p) || rt_takes(code) || set_takes(code, _p) { return }
     if dc_viewing() && code < A_DC_OPEN && code != A_QUIT { return }
     let open = dlg().win != 0
     if open && (code < A_D_PATH || code == A_OPTIONS || code == A_UNINSTALL || code == A_STOP || code == A_STOP_SETUP) && code != A_QUIT { return }
@@ -737,6 +807,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
                 for g in s.games { if (s.covers.lookup(g.cover) ?? 1) == 0 { gone.push(g.cover.clone()) } }
                 for c in gone { let _ = s.covers.remove(c) }
             }
+            gp_again()
             auto_refresh()
             refresh()
             lib_load(0)
@@ -797,10 +868,6 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
         A_SETUP_BACK => leave_setup(),
         A_SETUP_LOOK => dress_setup(),
         A_SETUP_FREE => drop_carried(),
-        A_SCAN_DOWNLOADS => {
-            let dir = downloads()
-            if !dir.is_empty() { scan(dir) }
-        },
         A_ALL => show_favorites(false),
         A_FAVORITES => show_favorites(true),
         A_CLEAR => {
@@ -918,9 +985,10 @@ pub fn on_event(o: u64, code: u64) needs { Gtk, Cb } {
 priv fn fold_window(narrow: bool, low: bool, tight: bool) needs { Gtk, Cb } {
     let u = ui()
     hold_focus()
-    show(u.wine_label, !narrow)
+    set_fold(narrow)
     show(u.add_label, !tight)
     show(u.wordmark, !narrow)
+    swap_class(u.win, c"narrow", narrow)
     show(u.shown, !narrow)
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.low = low
@@ -988,6 +1056,7 @@ pub fn on_notify(o: u64, _p: u64, code: u64) needs { Gtk, Cb } {
 @c_fn("naz_close")
 pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
     if up_applying() { return 1 }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.tucked = false }
     pause_download()
     if !busy() {
         mark_closed()
@@ -1001,12 +1070,39 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
+    if what == T_PICTURES {
+        pictures_retry()
+        return 0
+    }
+    if what == T_WAVE {
+        wave_end()
+        return 0
+    }
+    if what == T_SETTLE {
+        hero_settle()
+        return 0
+    }
     if what == T_HUNT {
         art_catch_up()
         return 0
     }
+    if what == T_PHASE { return phase_tick() }
+    if what == T_LANDED {
+        land_now()
+        return 0
+    }
+    if what == T_LOOKED {
+        looked()
+        return 0
+    }
+    if what == T_SET_SYNC {
+        set_sync()
+        return 0
+    }
     if what == T_STARTED {
         started()
+        launch_look(false)
+        tuck_away()
         return 0
     }
     if stop_is_timer(what) {
@@ -1014,6 +1110,14 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
         return 0
     }
     if what == T_UP_TICK || what == T_UP_OPEN || what == T_UP_NEWS { return up_timer(what) }
+    if what == T_DC_GROW {
+        dc_grown()
+        return 0
+    }
+    if what == T_GP_RISE {
+        gp_risen()
+        return 0
+    }
     if what == T_DC_CENTER {
         dc_center()
         return 0
@@ -1028,9 +1132,14 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
         if slow { Gtk.stack_show(ui().pages, c"wait") }
     } else if what == 2 {
         let u = ui()
+        hero_bar()
         Gtk.draw_again(u.win)
         if lib_open() || dl_open() || up_open() { return 0 }
         let (home_tab, asking) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.tab == 0 && s.loaded && !s.games.is_empty() && s.dlg.win == 0 && s.rt.w.win == 0, !s.query.is_empty()) }
+        if gp_showing() {
+            gp_sync()
+            return 0
+        }
         if home_tab && asking {
             let _ = Gtk.focus(u.search)
             Gtk.entry_caret(u.search, -1)
@@ -1056,6 +1165,11 @@ pub fn on_response(_d: u64, said: u64, _x: u64) needs { Gtk, Cb } {
     if _x == A_LOOK_TORRENT {
         let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
         confirm_torrent(answer == "open")
+        return
+    }
+    if _x == A_PLAY_FAILED {
+        let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
+        if answer == "fix" || answer == "log" { mend_play(answer == "log") }
         return
     }
     if _x == A_STOP || _x == A_SETUP_LOG {
@@ -1153,6 +1267,7 @@ pub fn on_card_bind(_f: u64, item: u64, what: u64) needs { Gtk, Cb } {
         return
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.cards.insert(id.clone(), c) }
+    wave_dress(c, id)
     let .Some(g) = game(id) else { return }
     dress(c, g)
     provide { std.mem.Arena } { Gtk.item_a11y(item, cs(if g.favorite { "${g.title}, favorite" } else { g.title.clone() })) }
@@ -1162,6 +1277,7 @@ pub fn on_card_bind(_f: u64, item: u64, what: u64) needs { Gtk, Cb } {
 pub fn on_card_unbind(_f: u64, item: u64, what: u64) needs { Gtk } {
     let id = item_id(item)
     let c = Gtk.item_child(item)
+    Gtk.css_off(Gtk.g_get(c, c"pic"), c"arrive")
     if what == DRAW_FOUND {
         std.hot.with_box_mut<S, ()>(st()) { mut s => if (s.found_cards.lookup(id) ?? 0) == c { let _ = s.found_cards.remove(id) } }
         return
@@ -1177,7 +1293,10 @@ pub fn on_cover(_o: u64, res: u64, job: u64) needs { Gtk, Cb } {
         for i in 0..3 { if path == "scene:$i" { scene_ready(i, pix) } }
         return
     }
-    if pix == 0 { return }
+    if pix == 0 {
+        if !is_closed() && picture_again(path) { std.hot.with_box_mut<S, ()>(st()) { mut s => let _ = s.covers.shift_remove(path) } }
+        return
+    }
     if path.is_empty() || is_closed() {
         Gtk.g_unref(pix)
         return
@@ -1243,7 +1362,7 @@ pub fn on_drop(_t: u64, value: u64, _x: f64, _y: f64, _d: u64) -> i32 needs { Gt
     let path = take_str(Gtk.g_file_path(f))
     if path.is_empty() || dlg().win != 0 || lib_open() || rt_is_open() || dl_open() || up_open() { return 0 }
     let (tab, busy_now) = std.hot.with_box_mut<S, (u32, bool)>(st()) { mut s => (s.tab, s.installing) }
-    let setup = fold(base_name(path)).starts_with("setup") && is_windows(path)
+    let setup = names_setup(path)
     if is_dir(path) {
         if busy_now { return 0 }
         go_to(1)
@@ -1296,6 +1415,9 @@ pub fn on_draw(area: u64, cr: u64, wi: i32, hi: i32, what: u64) needs { Gtk } {
             }
             blank_cover(cr, w, h, title)
         },
+        DRAW_DISC => draw_disc(cr, w, h),
+        DRAW_VEIL => sweep_draw(cr, w, h),
+        x if x >= DRAW_THEME && x < DRAW_THEME + 3 => theme_draw(cr, w, h, x - DRAW_THEME),
         DRAW_HERO => hero_draw(cr, w, h, area, dark),
         DRAW_DLG => blank_cover(cr, w, h, typed(dlg().title)),
         _ => {

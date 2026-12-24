@@ -7,14 +7,18 @@ pub fn sync_page() needs { Gtk } {
     let (tab, loaded, failed, empty) = std.hot.with_box_mut<S, (u32, bool, bool, bool)>(st()) { mut s =>
         (s.tab, s.loaded, !s.fail.is_empty(), s.games.is_empty())
     }
-    Gtk.toggle_set(if tab == 1 { u.tab_install } else if tab == 2 { u.tab_look } else { u.tab_library }, 1)
+    if tab == TAB_SETTINGS { for b in [u.tab_library, u.tab_install, u.tab_look] { Gtk.toggle_set(b, 0) } }
+    else { Gtk.toggle_set(if tab == 1 { u.tab_install } else if tab == 2 { u.tab_look } else { u.tab_library }, 1) }
+    swap_class(u.gear, c"on", tab == TAB_SETTINGS)
     show(u.add, tab != 0 || !(failed || (loaded && empty)))
     Gtk.can_focus(u.up.brand, if failed || (loaded && empty) { 1 } else { 0 })
-    if tab == 2 { Gtk.stack_show(u.pages, c"look") }
+    if tab == TAB_SETTINGS { Gtk.stack_show(u.pages, c"settings") }
+    else if tab == 2 { Gtk.stack_show(u.pages, c"look") }
     else if tab == 1 { Gtk.stack_show(u.pages, c"install") }
     else if failed { Gtk.stack_show(u.pages, c"fail") }
     else if !loaded { Gtk.stack_show(u.pages, c"blank") }
     else if empty { Gtk.stack_show(u.pages, c"empty") }
+    else if gp_showing() { Gtk.stack_show(u.pages, c"game") }
     else { Gtk.stack_show(u.pages, c"library") }
     hero_bar()
 }
@@ -110,7 +114,18 @@ pub fn sync_stage() needs { Gtk, Cb } {
     let low = std.hot.with_box_mut<S, bool>(st()) { mut s => s.low }
     show(u.stage_cover, !low)
     hero_wear(u.hero, g)
+    hero_ahead(std.hot.with_box_mut<S, Vec<str>>(st()) { mut s =>
+        let near: Vec<str> = []
+        for i in 0..s.order.len() {
+            if s.order[i] != g.id { continue }
+            for id in [if i + 1 < s.order.len() { s.order[i + 1].clone() } else { "" }, if i > 0 { s.order[i - 1].clone() } else { "" }] {
+                for o in s.games { if o.id == id { near.push(o.hero.clone()) } }
+            }
+        }
+        near
+    })
     Gtk.draw_again(u.stage_cell)
+    gp_sync()
 }
 
 pub fn sync_shelf() needs { Gtk, Cb } {
@@ -122,7 +137,7 @@ pub fn sync_shelf() needs { Gtk, Cb } {
         let was = s.order.clone()
         s.order = ids.clone()
         let kept = s.selected.clone()
-        if !ids.is_empty() && !ids.contains(kept) { s.selected = ids[0].clone() }
+        if !s.gp.open && !ids.is_empty() && !ids.contains(kept) { s.selected = ids[0].clone() }
         s.syncing = true
         (was, ids)
     }
@@ -166,22 +181,11 @@ pub fn sync_shelf() needs { Gtk, Cb } {
 
 pub fn sync_wine() needs { Gtk, Cb } {
     let u = ui()
-    let (wine, known, prefix, library) = std.hot.with_box_mut<S, (str, bool, str, str)>(st()) { mut s =>
-        (s.wine.clone(), s.wine_known, s.shared_prefix.clone(), s.library.clone())
-    }
+    let (known, ready) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.wine_known, windows_ready(s)) }
     if !known { return }
-    let runners = std.hot.with_box_mut<S, Vec<RtRunner>>(st()) { mut s => s.runners.clone() }
-    let have = !wine.is_empty() || !runners.is_empty()
-    let name = if !wine.is_empty() { wine_name(wine) } else if have { one_line(runners[0].name) } else { "No Wine" }
-    swap_class(u.wine_dot, c"ok", have)
-    swap_class(u.wine_dot, c"off", !have)
-    put(u.wine_label, name)
-    let body = wine_about(wine, runners)
-    if !prefix.is_empty() { body.push("\n\nShared prefix\n${short(prefix)}") }
-    if !library.is_empty() { body.push("\n\nLibrary file\n${short(library)}") }
-    hint(Gtk.parent(Gtk.parent(Gtk.parent(u.wine_label))), name)
-    put(u.wine_body, body)
-    if !prefix.is_empty() { provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, cs("Shared, ${short(prefix)}")) } }
+    swap_class(u.gear_dot, c"in", !ready)
+    hint(u.gear, if ready { "Settings (Ctrl+,)" } else { "Nothing here can run Windows games. Open Settings (Ctrl+,)" })
+    set_sync()
     sync_install()
     sync_stage()
 }
