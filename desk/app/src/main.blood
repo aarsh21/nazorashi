@@ -108,6 +108,7 @@ priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
     s.tool(.List, ["engine", "list"])
     s.tool(.Doctor, ["engine", "doctor"])
+    settings_start(mut s)
     s
 }
 
@@ -178,6 +179,7 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
             take(mut s, mut r, move rep)
             fresh = true
         }
+        if s.prefs.leave { r.request_quit() }
         if r.window(.Main) is .Some(info) {
             let beside = info.w >= ROOMY && !s.folded
             let wide = info.w - INSET * 2.0 - 2.0 - if beside { SIDEBAR - INSET } else { 0.0 }

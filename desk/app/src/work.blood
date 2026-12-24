@@ -65,6 +65,17 @@ priv fn tool(dir: str, move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Pro
     .Said { tag: move tag, ok, out: said.stdout.clone(), wrong: said.stderr.clone() }
 }
 
+priv fn open(move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Process } {
+    let cmd = std.sys.command("setsid")
+    std.sys.arg(mut cmd, "-f")
+    for a in args { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    let out = (try std.sys.Process.run_status(cmd)).ok()
+    let ok = out is .Some(said) && (said.status is std.sys.Exit.Code { code } && code == 0)
+    .Said { tag: move tag, ok, out: "", wrong: "" }
+}
+
 priv fn details(cache: str, appid: str, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let path = "$cache/details-$appid.json"
     let kept = read_note(path)
@@ -114,6 +125,7 @@ pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbo
         let rep = match move req {
             .Picture { key, path, w, h } => picture(key, path, w, h),
             .Tool { tag, args } => tool(dir, move tag, args),
+            .Open { tag, args } => open(move tag, args),
             .Details { appid, online } => details(cache, appid, online),
             .Shot { name, large, online } => shot(cache, name, large, online),
             .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),

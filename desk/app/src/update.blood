@@ -111,6 +111,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Flag { name } => flag(mut s, name),
         .Page { msg } => page_update(mut s, move msg),
         .Install { msg } => install_update(mut s, move msg),
+        .Settings { msg } => settings_update(mut s, move msg),
     }
     if s.toast_new {
         s.toast_new = false
@@ -147,5 +148,6 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
         },
         .Page { tag } => page_answer(mut s, move tag, ok, out, wrong),
         .Install { tag } => install_answer(mut s, move tag, ok, out, wrong),
+        .Settings { tag } => settings_answer(mut s, move tag, ok, out, wrong),
     }
 }

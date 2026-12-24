@@ -26,6 +26,7 @@ pub enum Msg {
     Flag { name: str }
     Page { msg: PageMsg }
     Install { msg: InstallMsg }
+    Settings { msg: SetMsg }
 }
 
 pub enum Tag {
@@ -35,11 +36,13 @@ pub enum Tag {
     Quiet { why: str }
     Page { tag: PageTag }
     Install { tag: InstallTag }
+    Settings { tag: SetTag }
 }
 
 pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
+    Open { tag: Tag, args: Vec<str> }
     Save { settings: Settings }
     Hunt { id: str, title: str, appid: str }
     Details { appid: str, online: bool }
@@ -88,6 +91,7 @@ pub struct S {
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
+    pub prefs: PrefState = PrefState {}
 }
 
 pub fn S.dark(s: S) -> bool { if s.settings.theme == "system" { s.system_dark } else { s.settings.theme == "dark" } }

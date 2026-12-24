@@ -1,27 +1,152 @@
 namespace desk
 
-const PAGE_W: f32 = 860.0
-const TILE_GAP: f32 = 16.0
-const EDGE: f32 = 6.0
+const NAV: f32 = 168.0
+const SPLIT: f32 = 720.0
+const ROWS: f32 = 760.0
 const SIDE: f32 = 12.0
+const SET_HEAD: f32 = 124.0
+const RELEASES: str = "https://github.com/aarsh21/nazorashi/releases/latest"
 
-priv fn page_width(s: S) -> f32 { if s.wide - GUTTER * 2.0 < PAGE_W { s.wide - GUTTER * 2.0 } else { PAGE_W } }
+@derive(Copy, Eq)
+pub enum Shelf { Look, Library, Playing, Windows, Updates, About }
 
-priv fn tile_width(s: S) -> f32 { std.f32.floor((page_width(s) + EDGE * 2.0 - TILE_GAP * 2.0) / 3.0) }
+@derive(Copy, Eq)
+pub enum UpStep { Idle, Local, Auto, Check, Stage, Keep, Apply }
 
-priv fn heading(mut v: ui.View<Msg>, key: str, text: str, c: Ink) {
-    v.col(key, ui.Box { pad: ui.Insets { left: SIDE, top: 46.0, right: 0.0, bottom: 10.0 } }) { mut v => label(mut v, "text", text, words(23.0, BOLD, c.ink)) }
+pub enum SetMsg {
+    Show { shelf: Shelf }
+    Step { by: i64 }
+    Automatic
+    Renew
 }
 
-priv fn named(mut v: ui.View<Msg>, key: str, text: str, note: str, c: Ink) {
-    v.col(key, ui.Box { gap: 3.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 12.0 } }) { mut v =>
-        label(mut v, "text", text, words(15.5, MEDIUM, c.ink))
-        if !note.is_empty() { label(mut v, "note", note, words(13.5, REGULAR, c.soft)) }
+pub enum SetTag {
+    Update { step: UpStep }
+    Reopened
+    Paged
+}
+
+@derive(std.Json, Eq)
+pub struct UpReport {
+    pub current: str = ""
+    pub latest: str = ""
+    pub notes: str = ""
+    pub current_notes: str = ""
+    pub automatic: bool = false
+    pub managed: bool = false
+    pub ready: bool = false
+    pub checked: u64 = 0
+    pub bytes: u64 = 0
+}
+
+pub struct PrefState {
+    pub shelf: Shelf = .Look
+    pub tools: Set<str> = Set.new()
+    pub report: UpReport = UpReport {}
+    pub known: bool = false
+    pub step: UpStep = .Idle
+    pub wrong: str = ""
+    pub leave: bool = false
+}
+
+priv fn shelf_name(shelf: Shelf) -> str {
+    match shelf {
+        .Look => "Appearance",
+        .Library => "Library",
+        .Playing => "Playing",
+        .Windows => "Windows games",
+        .Updates => "Updates",
+        .About => "About",
     }
 }
 
-priv fn title(mut v: ui.View<Msg>, key: str, text: str, note: str, c: Ink) {
-    v.col(key, ui.Box { pad: ui.Insets.xy(SIDE, 0.0) }) { mut v => named(mut v, "words", text, note, c) }
+priv fn shelves() -> [Shelf; 6] { [.Look, .Library, .Playing, .Windows, .Updates, .About] }
+
+pub fn settings_start(mut s: S) needs { std.sys.Env, std.sys.Fs } {
+    for name in ["gamemoderun", "mangohud", "gamescope"] {
+        if std.sys.which(name, std.sys.WhichMode.BinaryOnly).is_some() { let _ = s.prefs.tools.insert("$name") }
+    }
+    renew(mut s, .Local)
+}
+
+priv fn renew(mut s: S, step: UpStep) {
+    if s.prefs.step != .Idle { return }
+    let version = s.prefs.report.latest.clone()
+    let args: Vec<str> = match step {
+        .Idle => return,
+        .Local => ["engine", "update-check", "local"],
+        .Auto => ["engine", "update-check", "auto"],
+        .Check => ["engine", "update-check", "manual"],
+        .Stage => ["engine", "update-stage", move version],
+        .Keep => ["engine", "update-auto", if s.prefs.report.automatic { "off" } else { "on" }],
+        .Apply => ["engine", "update-apply", move version],
+    }
+    s.prefs.step = step
+    if step != .Local && step != .Auto { s.prefs.wrong = "" }
+    s.tool(.Settings { tag: .Update { step } }, move args)
+}
+
+priv fn held(s: S) -> str {
+    if !s.running.is_empty() { return "A game is running. Quit it to restart." }
+    if !s.install.running.is_empty() { return "A setup is running. Finish it to restart." }
+    if s.install.total > 0 { return "Games are being added. Wait for them to finish." }
+    ""
+}
+
+pub fn settings_update(mut s: S, move msg: SetMsg) {
+    match move msg {
+        .Show { shelf } => {
+            s.prefs.shelf = shelf
+            s.scroll_to = .Some(0.0)
+        },
+        .Step { by } => {
+            let all = shelves()
+            let at: i64 = 0
+            for i in 0..6u64 { if all[i] == s.prefs.shelf { at = i.to_i64() + by } }
+            if at >= 0 && at < 6 { settings_update(mut s, .Show { shelf: all[at.to_u64()] }) }
+        },
+        .Automatic => if s.prefs.known { renew(mut s, .Keep) },
+        .Renew => {
+            let r = s.prefs.report.clone()
+            if r.latest.is_empty() { renew(mut s, .Check) }
+            else if r.managed { s.ask(.Open { tag: .Settings { tag: .Paged }, args: ["xdg-open", RELEASES] }) }
+            else if !r.ready { renew(mut s, .Stage) }
+            else if held(s).is_empty() { renew(mut s, .Apply) }
+        },
+    }
+}
+
+priv fn trouble(step: UpStep) -> str {
+    match step {
+        .Local => "Update settings couldn't be read.",
+        .Check => "Couldn't check for updates.",
+        .Stage => "The update didn't download.",
+        .Keep => "That setting wasn't saved.",
+        .Apply => "The update wasn't installed.",
+        _ => "",
+    }
+}
+
+pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: str) {
+    match move tag {
+        .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nazorashi and open it again." },
+        .Paged => if !ok { s.say("The release page couldn't be opened", true) },
+        .Update { step } => {
+            s.prefs.step = .Idle
+            if step == .Apply && ok {
+                s.ask(.Open { tag: .Settings { tag: .Reopened }, args: [out.trim().clone()] })
+                return
+            }
+            let got = if ok { (try std.json.decode<UpReport>(out)).ok() } else { Option<UpReport>.None }
+            if move got is .Some(r) {
+                s.prefs.report = r.clone()
+                s.prefs.known = true
+                if step == .Local && r.automatic { renew(mut s, .Auto) }
+                if step == .Check && r.automatic && !r.managed && !r.latest.is_empty() && !r.ready { renew(mut s, .Stage) }
+                if step == .Auto && !r.latest.is_empty() && (r.ready || r.managed) && s.running.is_empty() { s.say("Nazorashi ${r.latest} is ${if r.ready { "ready" } else { "available" }}. See Updates in Settings.", false) }
+            } else if step != .Auto { s.prefs.wrong = "${trouble(step)} ${last_line(wrong)}" }
+        },
+    }
 }
 
 priv fn place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.Style) {
@@ -68,153 +193,281 @@ priv fn both(mut v: ui.View<Msg>, w: f32, h: f32) {
     v.stack("half", ui.Box { w: .Fixed(std.f32.floor(w * 0.5)), h: .Fixed(h), style: half }) { mut v => scene(mut v, "light", w, h, false) }
 }
 
-priv fn radio(mut v: ui.View<Msg>, on: bool, c: Ink) {
-    let look = v.style(ui.Style { corners: .Circle, border_w: if on { 5.5 } else { 1.5 }, border: .Some(if on { c.trace } else { c.soft }), bg: .Some(if on { c.on_trace } else { ui.Color.clear() }) })
-    v.rect("mark", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: look })
+priv fn split(s: S) -> bool { s.wide >= SPLIT }
+
+priv fn row_width(s: S) -> f32 {
+    let free = s.wide - GUTTER * 2.0 - if split(s) { NAV + 24.0 } else { 0.0 }
+    std.num.min(free, ROWS) + SIDE * 2.0
 }
 
-priv fn tile(s: S, mut v: ui.View<Msg>, c: Ink, key: str, text: str, tall: f32, on: bool, edged: bool, move msg: Msg, picture: |mut ui.View<Msg>, f32| -> ()) {
-    let w = tile_width(s)
-    let ring = v.style(ui.Style {
-        radius: 17.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }),
-        transition: .Curve(ui.motion.SWIFT.enter),
-    })
-    let ground = v.style(ui.Style { squircle: true, radius: 17.0, ..row_style(c, s.dark()) })
-    v.col(key, ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 }, style: ground }) { mut v =>
-        v.on_click(move msg)
-        v.col("ring", ui.Box { pad: ui.Insets.all(EDGE), style: ring }) { mut v =>
-            let inner = w - EDGE * 2.0
-            let frame = v.style(ui.Style { radius: 12.0, clip_children: true })
-            v.stack("frame", ui.Box { w: .Fixed(inner), h: .Fixed(tall), style: frame }) { mut v =>
-                picture(mut v, inner)
-                let line = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(if edged { c.rule } else { ui.Color.clear() }) })
-                v.rect("line", ui.Box { w: .Fixed(inner), h: .Fixed(tall), style: line })
-            }
-        }
-        v.row("name", ui.Box { gap: 9.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-            radio(mut v, on, c)
-            label(mut v, "text", text, words(14.5, if on { SEMIBOLD } else { MEDIUM }, if on { c.ink } else { c.soft }))
+priv fn row_style(c: Ink) -> ui.Style {
+    ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: .Curve(ui.motion.SWIFT.enter) }
+}
+
+priv fn named(mut v: ui.View<Msg>, text: str, note: str, face: u8, c: Ink) {
+    v.col("words", ui.Box { gap: 3.0, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
+        label(mut v, "text", text, words(14.0, MEDIUM, c.ink))
+        if !note.is_empty() {
+            let soft = v.style(words(if face == MONO { 12.0 } else { 13.0 }, face, c.soft))
+            v.text_box("note", note, .Fill, .Hug, soft)
         }
     }
 }
 
-priv fn tiles(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { gap: TILE_GAP, pad: ui.Insets.xy(SIDE - EDGE, 0.0) }) { mut v => body(mut v) }
+priv fn plain_row(mut v: ui.View<Msg>, key: str, text: str, note: str, face: u8, c: Ink, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+        named(mut v, text, note, face, c)
+        control(mut v)
+    }
+}
+
+priv fn group_line(mut v: ui.View<Msg>, key: str, c: Ink) {
+    let look = v.style(ui.Style { bg: .Some(c.rule) })
+    v.col(key, ui.Box { pad: ui.Insets.xy(SIDE, 10.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed(1.0), style: look }) }
+}
+
+priv fn theme_tile(mut v: ui.View<Msg>, c: Ink, name: str, text: str, on: bool, w: f32) {
+    let h = std.f32.floor(w * 0.62)
+    v.col(name, ui.Box { w: .Fixed(w + 8.0), gap: 6.0, align: .Center }) { mut v =>
+        v.on_click(.Theme { name: name.clone() })
+        let ring = v.style(ui.Style { radius: 10.0, border_w: 2.0, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }) })
+        v.col("ring", ui.Box { pad: ui.Insets.all(4.0), style: ring }) { mut v =>
+            let frame = v.style(ui.Style { radius: 6.0, clip_children: true })
+            v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+                match name {
+                    "light" => scene(mut v, "scene", w, h, false),
+                    "dark" => scene(mut v, "scene", w, h, true),
+                    _ => both(mut v, w, h),
+                }
+                let edge = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(c.rule) })
+                v.rect("edge", ui.Box { w: .Fixed(w), h: .Fixed(h), style: edge })
+            }
+        }
+        let said = v.style(ui.Style { font: ui.Font.aligned(13.0, MEDIUM, .Center), color: .Some(if on { c.ink } else { c.soft }) })
+        v.text_box("text", text, .Fixed(w), .Hug, said)
+    }
 }
 
 priv fn themes(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let w = tile_width(s) - EDGE * 2.0
-    let h = std.f32.floor(w * 0.62)
     let now = s.settings.theme
-    tiles(mut v, "themes") { mut v =>
-        tile(s, mut v, c, "system", "System", h, now == "system", true, .Theme { name: "system" }) { mut v, w => both(mut v, w, h) }
-        tile(s, mut v, c, "light", "Light", h, now == "light", true, .Theme { name: "light" }) { mut v, w => scene(mut v, "scene", w, h, false) }
-        tile(s, mut v, c, "dark", "Dark", h, now == "dark", true, .Theme { name: "dark" }) { mut v, w => scene(mut v, "scene", w, h, true) }
+    v.row("tiles", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+        theme_tile(mut v, c, "system", "System", now != "light" && now != "dark", 116.0)
+        theme_tile(mut v, c, "light", "Light", now == "light", 116.0)
+        theme_tile(mut v, c, "dark", "Dark", now == "dark", 116.0)
     }
 }
 
-priv fn sample(s: S, mut v: ui.View<Msg>, size: str, wide: f32, tall: f32) {
-    let w = std.f32.floor(cover_width(size) * 0.44)
-    v.row("covers", ui.Box { w: .Fixed(wide), h: .Fixed(tall), gap: 9.0, align: .Center, justify: .Center }) { mut v =>
-        let names: [str; 5] = ["Jade", "Quill", "Dune", "Harbor", "Echo"]
-        let n = ((wide - 14.0) / (w + 9.0)).to_u64()
-        for i in 0..(if n > 5 { 5 } else { n }) {
-            let image = if i < s.order.len() { s.picture("cover-${s.games[s.order[i]].id}") } else { ui.ImageId.none() }
-            let look = v.style(ui.Style { radius: 5.0, clip_children: true, ..wash(sky_of(names[i]), ground_of(names[i]), true) })
-            v.stack("cover-$i", ui.Box { w: .Fixed(w), h: .Fixed(w * 1.5), style: look }) { mut v =>
-                if !image.is_none() {
-                    let round = v.style(ui.Style { radius: 5.0 })
-                    v.image_styled("art", ui.Size { w, h: w * 1.5 }, image, round)
-                }
-            }
+pub struct Part {
+    pub key: str
+    pub text: str
+    pub w: f32
+    pub on: bool
+    pub msg: Msg
+}
+
+pub fn segments(mut v: ui.View<Msg>, key: str, dark: bool, c: Ink, parts: Vec<Part>) {
+    let ground = v.style(ui.Style { bg: .Some(c.press), radius: 8.0 })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, pad: ui.Insets.all(2.0), style: ground }) { mut v =>
+        for p in parts {
+            let on = if dark { c.rule } else { c.raise }
+            let base = ui.Style { radius: 6.0, ..quiet_style(c) }
+            let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), hover_bg: .Some(ui.Color.clear()), ..base } }
+            press(mut v, p.key, p.text, p.w, 28.0, style, p.msg.clone())
+            v.on_key(.Enter, ui.Mods {}, p.msg.clone())
+            v.on_key(.Space, ui.Mods {}, p.msg.clone())
         }
     }
 }
 
-priv fn sizes(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let now = s.settings.cover_size
-    tiles(mut v, "sizes") { mut v =>
-        tile(s, mut v, c, "small", "Small", 152.0, now == "small", false, .CoverSize { name: "small" }) { mut v, w => sample(s, mut v, "small", w, 152.0) }
-        tile(s, mut v, c, "medium", "Medium", 152.0, now != "small" && now != "large", false, .CoverSize { name: "medium" }) { mut v, w => sample(s, mut v, "medium", w, 152.0) }
-        tile(s, mut v, c, "large", "Large", 152.0, now == "large", false, .CoverSize { name: "large" }) { mut v, w => sample(s, mut v, "large", w, 152.0) }
+priv fn size_part(s: S, name: str, text: str) -> Part {
+    let now = if s.settings.cover_size == "small" || s.settings.cover_size == "large" { s.settings.cover_size.clone() } else { "medium" }
+    Part { key: name.clone(), text: text.clone(), w: 76.0, on: now == name, msg: .CoverSize { name: name.clone() } }
+}
+
+priv fn switch(mut v: ui.View<Msg>, c: Ink, on: bool) {
+    let at = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.GLIDE)
+    let off = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.soft, 0.42)) })
+    v.stack("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: off }) { mut v =>
+        let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.trace, at)) })
+        v.rect("fill", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: fill })
+        place(mut v, "knob", 2.0 + at * 14.0, 2.0, 16.0, 16.0, ui.Style { corners: .Circle, bg: .Some(c.on_trace) })
     }
 }
 
-priv fn row_style(c: Ink, dark: bool) -> ui.Style {
-    ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if dark { c.sheet } else { c.hover }), pressed_bg: .Some(if dark { c.raise } else { c.press }), transition: .Curve(ui.motion.SWIFT.enter) }
-}
-
-priv fn toggle(s: S, mut v: ui.View<Msg>, c: Ink, name: str, text: str, note: str, on: bool) {
-    let look = v.style(row_style(c, s.dark()))
-    v.row(name, ui.Box { w: .Fill, gap: 20.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
-        v.on_click(.Flag { name: name.clone() })
-        named(mut v, "words", text, note, c)
-        let at = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.GLIDE)
-        let off = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.soft, 0.42)) })
-        v.stack("track", ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: off }) { mut v =>
-            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.trace, at)) })
-            v.rect("fill", ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: fill })
-            place(mut v, "knob", 3.0 + at * 20.0, 3.0, 20.0, 20.0, ui.Style { corners: .Circle, bg: .Some(c.on_trace), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.22 })
-        }
+priv fn toggle(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, move msg: Msg) {
+    let look = v.style(row_style(c))
+    v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
+        v.on_click(move msg)
+        named(mut v, text, note, REGULAR, c)
+        switch(mut v, c, on)
     }
 }
 
-priv fn choice(s: S, mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, path: str) {
-    let look = v.style(row_style(c, s.dark()))
-    v.row(key, ui.Box { gap: 14.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
+priv fn helper(s: S, mut v: ui.View<Msg>, c: Ink, key: str, program: str, text: str, note: str, on: bool) {
+    if s.prefs.tools.contains(program) { toggle(mut v, c, key, text, note, on, .Flag { name: key.clone() }) }
+    else { plain_row(mut v, key, text, note, REGULAR, c) { mut v => label(mut v, "missing", "Not installed", words(13.0, REGULAR, c.soft)) } }
+}
+
+priv fn radio(mut v: ui.View<Msg>, on: bool, c: Ink) {
+    let look = v.style(ui.Style { corners: .Circle, border_w: if on { 5.0 } else { 1.5 }, border: .Some(if on { c.trace } else { c.soft }), bg: .Some(if on { c.on_trace } else { ui.Color.clear() }) })
+    v.rect("mark", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: look })
+}
+
+priv fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, face: u8, on: bool, path: str) {
+    let look = v.style(row_style(c))
+    v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
         v.on_click(.UseRunner { path: path.clone() })
+        named(mut v, text, note, face, c)
         radio(mut v, on, c)
-        named(mut v, "words", text, note, c)
-    }
-}
-
-priv fn kind_name(kind: str) -> str {
-    match kind {
-        "wine" => "Wine",
-        "proton" => "Proton",
-        _ => kind.clone(),
     }
 }
 
 priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
     let now = s.settings.runner
-    let known = now.is_empty()
-    for r in s.doctor.runners { if r.path == now { known = true } }
-    choice(s, mut v, c, "automatic", "Automatic", if s.doctor_known && s.doctor.runners.is_empty() { "" } else { "The best one on this computer" }, now.is_empty(), "")
-    for r in s.doctor.runners { choice(s, mut v, c, "runner-${r.path}", r.name, kind_name(r.kind), r.path == now, r.path) }
     if !s.doctor_known {
-        v.col("looking", ui.Box { pad: ui.Insets.xy(SIDE, 10.0) }) { mut v => label(mut v, "text", "Looking for Wine and Proton", words(14.0, REGULAR, c.soft)) }
+        plain_row(mut v, "looking", "Looking for Wine and Proton", "", REGULAR, c) { mut _v => {} }
         return
     }
-    if !known { choice(s, mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", true, now) }
-    if s.doctor.runners.is_empty() {
-        v.col("none", ui.Box { pad: ui.Insets.xy(SIDE, 10.0) }) { mut v => label(mut v, "text", "No Windows runner is installed. Games made for Windows need Wine or Proton.", words(14.0, REGULAR, c.soft)) }
+    if s.doctor.runners.is_empty() && now.is_empty() {
+        plain_row(mut v, "none", "No Wine or Proton found", "Games made for Windows need one of them.", REGULAR, c) { mut _v => {} }
+        return
+    }
+    let known = now.is_empty()
+    for r in s.doctor.runners { if r.path == now { known = true } }
+    choice(mut v, c, "automatic", "Automatic", "The best one on this computer", REGULAR, now.is_empty(), "")
+    for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, short(s, r.path), MONO, r.path == now, r.path) }
+    if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", REGULAR, true, now) }
+}
+
+priv fn up_state(p: PrefState) -> str {
+    let r = p.report
+    match p.step {
+        .Apply => return "Installing ${r.latest}",
+        .Stage => return "Downloading ${r.latest}",
+        .Check | .Auto => return "Checking for updates",
+        _ => {},
+    }
+    if !p.known { return "" }
+    if r.latest.is_empty() { return if r.checked == 0 { "Not checked for updates yet" } else { "Up to date when last checked" } }
+    if r.ready { "Version ${r.latest} is ready" } else { "Version ${r.latest} is available" }
+}
+
+priv fn up_word(r: UpReport) -> str {
+    if r.latest.is_empty() { "Check for updates" } else if r.managed { "Open release page" } else if r.ready { "Restart to update" } else { "Download update" }
+}
+
+priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let p = s.prefs
+    let r = p.report
+    let wait = if r.ready && !r.managed { held(s) } else { "" }
+    plain_row(mut v, "state", if p.known { "Nazorashi ${r.current}" } else { "Nazorashi" }, up_state(p), REGULAR, c) { mut v =>
+        if p.known && p.step == .Idle && wait.is_empty() {
+            press(mut v, "go", up_word(r), 152.0, 32.0, if r.latest.is_empty() { line_style(c) } else { go_style(c) }, .Settings { msg: .Renew })
+        }
+    }
+    let said = if !p.wrong.is_empty() && p.step == .Idle { p.wrong.clone() } else if !wait.is_empty() { wait } else if r.managed && !r.latest.is_empty() { "Update with your package manager, or get this version from the release page." } else { "" }
+    if !said.is_empty() {
+        let look = v.style(words(13.0, REGULAR, if p.wrong.is_empty() { c.soft } else { c.bad }))
+        v.col("said", ui.Box { pad: ui.Insets.xy(SIDE, 6.0) }) { mut v => v.text_box("text", said, .Fill, .Hug, look) }
+    }
+    if !p.known { return }
+    toggle(mut v, c, "automatic", if r.managed { "Check for updates automatically" } else { "Download updates automatically" }, if r.managed { "" } else { "They install when you restart Nazorashi from here" }, r.automatic, .Settings { msg: .Automatic })
+    let notes = if r.latest.is_empty() { r.current_notes } else { r.notes }
+    if notes.trim().is_empty() { return }
+    group_line(mut v, "line", c)
+    v.col("notes", ui.Box { pad: ui.Insets.xy(SIDE, 6.0), gap: 4.0 }) { mut v =>
+        label(mut v, "version", "New in ${if r.latest.is_empty() { r.current } else { r.latest }}", words(14.0, MEDIUM, c.ink))
+        let lines = notes.replace("\r", "").split("\n")
+        let first = true
+        for i in 0..std.num.min(lines.len(), 160) {
+            let line = lines[i].trim()
+            if line.is_empty() {
+                first = true
+                continue
+            }
+            let titled = first && i + 1 < lines.len() && !lines[i + 1].trim().is_empty() && line.len() < 80
+            let look = v.style(words(13.0, if titled { MEDIUM } else { REGULAR }, if titled { c.ink } else { c.soft }))
+            if first { v.spacer("air-$i", .Fill, .Fixed(8.0)) }
+            v.text_box("line-$i", line, .Fill, .Hug, look)
+            first = false
+        }
+    }
+}
+
+priv fn about(s: S, mut v: ui.View<Msg>, c: Ink) {
+    plain_row(mut v, "version", "Version", "", REGULAR, c) { mut v => label(mut v, "value", s.prefs.report.current, words(12.5, MONO, c.soft)) }
+    if s.doctor.library.is_empty() { return }
+    group_line(mut v, "line", c)
+    plain_row(mut v, "library", "Library file", short(s, s.doctor.library), MONO, c) { mut _v => {} }
+    plain_row(mut v, "covers", "Artwork", "${short(s, parent_of(s.doctor.library))}/covers", MONO, c) { mut _v => {} }
+}
+
+priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
+    match s.prefs.shelf {
+        .Look => {
+            if s.wide >= 640.0 { plain_row(mut v, "theme", "Theme", "", REGULAR, c) { mut v => themes(s, mut v, c) } } else {
+                plain_row(mut v, "theme", "Theme", "", REGULAR, c) { mut _v => {} }
+                v.col("under", ui.Box { pad: ui.Insets.xy(SIDE - 4.0, 0.0) }) { mut v => themes(s, mut v, c) }
+            }
+            group_line(mut v, "line", c)
+            plain_row(mut v, "size", "Cover size", "", REGULAR, c) { mut v =>
+                segments(mut v, "sizes", s.dark(), c, [size_part(s, "small", "Small"), size_part(s, "medium", "Medium"), size_part(s, "large", "Large")])
+            }
+        },
+        .Library => toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, .Flag { name: "online_art" }),
+        .Playing => {
+            helper(s, mut v, c, "gamemode", "gamemoderun", "GameMode", "Asks the system for full performance", s.settings.gamemode)
+            helper(s, mut v, c, "mangohud", "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", s.settings.mangohud)
+            helper(s, mut v, c, "gamescope", "gamescope", "Gamescope", "Runs the game in a display of its own", s.settings.gamescope)
+        },
+        .Windows => {
+            toggle(mut v, c, "own_prefix", "Own Windows folder for each game", "Applies to games you install from now on", s.settings.own_prefix, .Flag { name: "own_prefix" })
+            if !s.doctor.prefix.is_empty() && !s.settings.own_prefix { plain_row(mut v, "shared", "Shared Windows folder", short(s, s.doctor.prefix), MONO, c) { mut _v => {} } }
+            group_line(mut v, "line", c)
+            plain_row(mut v, "runner", "Default runner", "Used unless a game has its own", REGULAR, c) { mut _v => {} }
+            runners(s, mut v, c)
+        },
+        .Updates => updates(s, mut v, c),
+        .About => about(s, mut v, c),
+    }
+}
+
+priv fn shelf_link(s: S, mut v: ui.View<Msg>, c: Ink, shelf: Shelf, wide: bool) {
+    let on = s.prefs.shelf == shelf
+    let name = shelf_name(shelf)
+    let look = v.style(ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    v.row(name, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(if wide { SIDE } else { 9.0 }, 0.0), style: look }) { mut v =>
+        v.on_click(.Settings { msg: .Show { shelf } })
+        let said = v.style(ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })
+        v.text_box("text", name, .Hug, .Hug, said)
+    }
+}
+
+priv fn shelf_list(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if split(s) {
+        v.col("shelves", ui.Box { w: .Fixed(NAV + GUTTER), gap: 2.0, pad: ui.Insets { left: GUTTER - SIDE, top: SET_HEAD, right: SIDE, bottom: 0.0 } }) { mut v =>
+            for shelf in shelves() { shelf_link(s, mut v, c, shelf, true) }
+        }
+    } else {
+        v.row("shelves", ui.Box { gap: 2.0, pad: ui.Insets { left: GUTTER - 9.0, top: SET_HEAD - 10.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for shelf in shelves() { shelf_link(s, mut v, c, shelf, false) }
+        }
     }
 }
 
 pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let left = if split(s) { GUTTER + NAV + 24.0 } else { GUTTER }
+    let top = if split(s) { SET_HEAD - 7.0 } else { SET_HEAD + 32.0 }
     v.stack("settings-screen", ui.Box { h: .Fill }) { mut v =>
-        v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets { left: GUTTER - SIDE, top: BAR + 26.0, right: 0.0, bottom: 72.0 } }) { mut v =>
-            v.col("title", ui.Box { pad: ui.Insets.xy(SIDE, 0.0) }) { mut v => label(mut v, "text", "Settings", words(42.0, BOLD, c.ink)) }
-            v.col("page", ui.Box { w: .Fixed(page_width(s) + SIDE * 2.0) }) { mut v =>
-                heading(mut v, "appearance", "Appearance", c)
-                themes(s, mut v, c)
-                v.spacer("air", .Fixed(1.0), .Fixed(10.0))
-                title(mut v, "size-name", "Cover size", "", c)
-                sizes(s, mut v, c)
-                heading(mut v, "library", "Library", c)
-                toggle(s, mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art)
-                heading(mut v, "playing", "Playing", c)
-                toggle(s, mut v, c, "gamemode", "GameMode", "Asks the system for full performance, if GameMode is installed", s.settings.gamemode)
-                toggle(s, mut v, c, "mangohud", "MangoHud", "Shows frame rate and temperatures over the game, if MangoHud is installed", s.settings.mangohud)
-                toggle(s, mut v, c, "gamescope", "Gamescope", "Runs the game in a display of its own, if Gamescope is installed", s.settings.gamescope)
-                heading(mut v, "windows", "Windows games", c)
-                toggle(s, mut v, c, "own_prefix", "Own Windows folder for each game", "Keeps one game’s changes away from the others", s.settings.own_prefix)
-                title(mut v, "runner-name", "Default runner", "Used unless a game has its own", c)
-                runners(s, mut v, c)
-            }
+        v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets { left: left - SIDE, top, right: 0.0, bottom: 56.0 } }) { mut v =>
+            v.col(shelf_name(s.prefs.shelf), ui.Box { w: .Fixed(row_width(s)) }) { mut v => rows(s, mut v, c) }
         }
         let cover = v.style(ui.Style { bg: .Some(c.paper) })
-        v.rect("under-bar", ui.Box { h: .Fixed(BAR), style: cover })
+        v.col("head", ui.Box { h: .Fixed(if split(s) { SET_HEAD - 12.0 } else { SET_HEAD + 26.0 }), pad: ui.Insets { left: GUTTER, top: BAR, right: 0.0, bottom: 0.0 }, style: cover }) { mut v =>
+            label(mut v, "title", "Settings", words(44.0, SERIF, c.ink))
+        }
+        shelf_list(s, mut v, c)
     }
+    v.key(.Up, ui.Mods {}, .Settings { msg: .Step { by: 0 - 1 } })
+    v.key(.Down, ui.Mods {}, .Settings { msg: .Step { by: 1 } })
 }
