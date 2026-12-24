@@ -209,7 +209,7 @@ test "empty or missing body produces empty notes" {
 test "update file lists accept new assets and reject missing, duplicate and unsafe paths" {
     let prefix = "nazorashi-linux-x86_64/build/"
     let listing = ""
-    for name in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "art/cartridge.png", "art/disc.png", "art/lens.png", "assets/fonts/title.ttf"] {
+    for name in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "libwgpu_native.so", "fonts/title.ttf", "art/cartridge.png"] {
         listing.push("$prefix$name\n")
     }
     assert (try update_files(listing)).is_ok()

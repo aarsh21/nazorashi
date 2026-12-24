@@ -1,3 +1,10 @@
 #!/bin/sh
 prefix="${WGPU_NATIVE:?Set WGPU_NATIVE to an unpacked wgpu-native v29 release}"
-exec clang -DUI_LINUX_HAS_WGPU=1 -isystem "$prefix/include" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" "$@"
+for arg do
+    shift
+    case "$arg" in
+        -Wl,-rpath,/usr/local/lib) ;;
+        *) set -- "$@" "$arg" ;;
+    esac
+done
+exec clang -DUI_LINUX_HAS_WGPU=1 -isystem "$prefix/include" -L"$prefix/lib" -Wl,-rpath,"${WGPU_RUN_PATH:-\$ORIGIN}" "$@"

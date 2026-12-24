@@ -155,8 +155,9 @@ pub fn S.hunt(mut s: S) {
 
 pub fn S.dress(mut s: S, id: str, cover: str, hero: str, appid: str) {
     if cover.is_empty() && hero.is_empty() { return }
-    for i in 0..s.games.len() {
-        if s.games[i].id != id { continue }
+    let i = 0
+    while i < s.games.len() && s.games[i].id != id { i += 1 }
+    if i < s.games.len() {
         let art = if s.games[i].cover.is_empty() { cover.clone() } else { "" }
         let wide = if s.games[i].hero.is_empty() { hero.clone() } else { "" }
         if art.is_empty() && wide.is_empty() { return }

@@ -115,7 +115,7 @@ priv fn update_files(listing: str) -> Vec<str> fails { EngineError } {
         }
         out.push(name)
     }
-    for required in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "art/cartridge.png", "art/disc.png", "art/lens.png"] {
+    for required in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "libwgpu_native.so"] {
         if !out.contains(required) { fail EngineError { text: "The update is missing $required." } }
     }
     out
@@ -142,7 +142,10 @@ priv fn update_unpack(archive: str, stage: str, version: str) needs { std.sys.Pr
         let _ = ri_run_checked(extract, "Extracting $name")?
         let entry = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail EngineError { text: "The update is missing $name." } }
         if !(entry.kind is .File) || entry.len == 0 { fail EngineError { text: "The update has an invalid $name." } }
+    }
+    for name in files {
         if name.contains("/") || !name.starts_with("nazorashi") { continue }
+        let path = std.path.join(stage, name)
         let mode = std.sys.command(ri_tool("chmod")?)
         std.sys.arg(mut mode, "755")
         std.sys.arg(mut mode, path)
