@@ -45,6 +45,7 @@ pub enum Tag {
 pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
+    Read { tag: Tag, path: str }
     Open { tag: Tag, args: Vec<str> }
     Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
     Save { settings: Settings }

@@ -1,5 +1,7 @@
 namespace desk
 
+pub const ART_LANES: u64 = 3
+
 pub fn data_dir() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
     if !base.is_empty() { return "$base/nazorashi" }
@@ -108,7 +110,12 @@ priv fn details(cache: str, appid: str, online: bool) -> Rep needs { std.sys.Pro
     .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: info.is_some(), out: kept, wrong: "" }
 }
 
-priv fn shot(cache: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs } {
+pub fn art_pace(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let limit = speed_limit(parse_settings(read_note("$home/settings.json")).download_limit)
+    if limit == 0 { ["--max-time", "30"] } else { ["--max-time", "120", "--limit-rate", "${limit / ART_LANES}"] }
+}
+
+priv fn shot(home: str, cache: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs } {
     let key = dc_shot_file(name, large)
     let path = "$cache/$key"
     let w: u32 = if large { 1280 } else { 320 }
@@ -118,7 +125,9 @@ priv fn shot(cache: str, name: str, large: bool, online: bool) -> Rep needs { st
     let _ = try std.sys.Fs.make_dir_all(cache)
     let part = "$path.part"
     let cmd = std.sys.command("curl")
-    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--connect-timeout", "8", "--max-time", "30", "--max-filesize", "4194304", "--remove-on-error", "--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
+    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--connect-timeout", "8", "--max-filesize", "4194304", "--remove-on-error"] { std.sys.arg(mut cmd, a) }
+    for a in art_pace(home) { std.sys.arg(mut cmd, a) }
+    for a in ["--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Null
     cmd.stderr = std.sys.Stream.Null
     let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return had }
@@ -133,6 +142,7 @@ pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbo
         let rep = match move req {
             .Picture { key, path, w, h } => picture(key, path, w, h),
             .Tool { tag, args } => tool(dir, move tag, args),
+            .Read { tag, path } => Rep.Said { tag: move tag, ok: true, out: read_note(path), wrong: "" },
             .Open { tag, args } => open(move tag, args),
             .Add { tag, args, cover, hero } => {
                 args[5] = shelter(home, cover)
@@ -140,9 +150,9 @@ pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbo
                 tool(dir, move tag, args)
             },
             .Details { appid, online } => details(cache, appid, online),
-            .Shot { name, large, online } => shot(cache, name, large, online),
+            .Shot { name, large, online } => shot(home, cache, name, large, online),
             .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
-            .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
+            .Save { settings } => Rep.Saved { ok: (try std.sys.Fs.write_atomic("$home/settings.json", std.bytes.of_str(std.json.encode(settings)))).is_ok() },
         }
         let _ = outbox.try_send(move rep)
     }

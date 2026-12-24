@@ -59,6 +59,11 @@ priv fn setup_runners() -> Vec<RunnerInfo> needs { std.sys.Env, std.sys.Fs } {
     [r.clone() for r in discover_runners() if r.kind == "wine" || (r.kind == "proton" && umu)]
 }
 
+priv fn idle_runners() -> Vec<RunnerInfo> needs { std.sys.Env, std.sys.Fs } {
+    let ready = setup_runners()
+    [r.clone() for r in discover_runners() if r.kind == "proton" && !ready.contains(r)]
+}
+
 priv fn installer_log(storage: Storage) -> str {
     std.path.join(storage.root, "logs/installer.log")
 }

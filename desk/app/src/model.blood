@@ -29,6 +29,16 @@ pub struct Settings {
     pub gamescope: bool = false
     pub own_prefix: bool = true
     pub sort: str = "recent"
+    pub download_limit: std.json.Value = std.json.Value.Null
+}
+
+const SLOWEST_LIMIT: u64 = 10_000
+const FASTEST_LIMIT: u64 = 10_000_000_000
+
+pub fn speed_limit(raw: std.json.Value) -> u64 {
+    let .Number { value } = raw else { return 0 }
+    let bytes = std.num.parse_u64(value.text) ?? 0
+    if bytes < SLOWEST_LIMIT || bytes > FASTEST_LIMIT { 0 } else { bytes }
 }
 
 @derive(std.Json, Eq)
@@ -44,6 +54,9 @@ pub struct Doctor {
     pub prefix: str = ""
     pub library: str = ""
     pub runners: Vec<Runner> = []
+    pub umu: bool = false
+    pub idle: Vec<Runner> = []
+    pub partial: u64 = 0
 }
 
 pub fn parse_games(s: str) -> Option<Vec<Game>> { (try std.json.decode<Vec<Game>>(s)).ok() }

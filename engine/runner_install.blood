@@ -9,15 +9,13 @@ const RI_MAX_MEMBERS: u64 = 300000
 const RI_MAX_TREE_ENTRIES: u64 = 300000
 const RI_MAX_TREE_DIRS: u64 = 50000
 const RI_MAX_DEPTH: u64 = 64
+const RI_NO_ROOM: str = "The build couldn't be unpacked. Check the free space on your disk."
 const RI_API_MAX_SECONDS: str = "30"
 const RI_API_MAX_BYTES: str = "2097152"
 const RI_CHECKSUM_MAX_SECONDS: str = "30"
 const RI_CHECKSUM_MAX_BYTES: str = "65536"
-const RI_DOWNLOAD_MAX_SECONDS: str = "1800"
-const RI_DOWNLOAD_MAX_BYTES: str = "4294967296"
 const RI_API_TIMEOUT_NS: u64 = 35000000000
 const RI_CHECKSUM_TIMEOUT_NS: u64 = 35000000000
-const RI_DOWNLOAD_TIMEOUT_NS: u64 = 1830000000000
 const RI_HASH_TIMEOUT_NS: u64 = 600000000000
 const RI_LIST_TIMEOUT_NS: u64 = 180000000000
 const RI_EXTRACT_TIMEOUT_NS: u64 = 1800000000000
@@ -49,6 +47,7 @@ struct RunnerChoice {
     archive_url: str
     digest: Option<str>
     checksum: Option<RunnerCheckSource>
+    bytes: u64
 }
 
 struct RunnerExpected {
@@ -60,12 +59,6 @@ struct RunnerWalkItem {
     path: str
     rel: str
     depth: u64
-}
-
-struct RunnerLimits {
-    max_seconds: str
-    max_bytes: str
-    timeout_ns: u64
 }
 
 priv fn ri_has_nul(s: str) -> bool {
@@ -229,15 +222,15 @@ priv fn ri_api_command(curl: str, url: str) -> std.sys.Command needs { std.sys.E
     cmd
 }
 
-priv fn ri_download_command(curl: str, url: str, dest: str, limits: RunnerLimits) -> std.sys.Command needs { std.sys.Env } {
-    let cmd = ri_http_command(curl, limits.max_seconds, limits.max_bytes)
+priv fn ri_checksum_command(curl: str, url: str, dest: str) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = ri_http_command(curl, RI_CHECKSUM_MAX_SECONDS, RI_CHECKSUM_MAX_BYTES)
     std.sys.arg(mut cmd, "--output")
     std.sys.arg(mut cmd, dest)
     std.sys.arg(mut cmd, "--")
     std.sys.arg(mut cmd, url)
     cmd.env = Option.Some(ri_env())
     cmd.stdout = std.sys.Stream.Null
-    std.sys.timeout(mut cmd, limits.timeout_ns)
+    std.sys.timeout(mut cmd, RI_CHECKSUM_TIMEOUT_NS)
     cmd
 }
 
@@ -251,11 +244,13 @@ priv fn ri_run_checked(cmd: std.sys.Command, what: str) -> std.sys.Output needs 
     out
 }
 
-priv fn ri_fetch_release(kind: str, curl: str) -> RunnerRelease
-    needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+priv fn ri_fetch_release(job: DownloadJob, kind: str, curl: str) -> RunnerRelease
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let label = ri_label(kind)
     let cmd = ri_api_command(curl, ri_release_url(kind))
-    let out = ri_run_checked(cmd, "Looking up the latest $label release")?
+    let out = download_run(job, move cmd, "Looking up the latest $label release") catch {
+        EngineError { text } => fail EngineError { text: if text == STOPPED { text } else { "GitHub couldn't be asked for the latest $label. Check your connection." } }
+    }
     if out.stdout.is_empty() || out.stdout.len() > RI_MAX_API_BYTES {
         fail EngineError { text: "The $label release information was empty or too large." }
     }
@@ -423,6 +418,7 @@ priv fn ri_choose(release: RunnerRelease, kind: str) -> RunnerChoice fails { Eng
         archive_url: asset.browser_download_url,
         digest: raw_digest,
         checksum,
+        bytes: asset.size ?? 0,
     }
 }
 
@@ -497,15 +493,14 @@ priv fn ri_cleanup_quiet(path: str) -> bool needs { std.sys.Fs } {
     result.is_ok()
 }
 
-priv fn ri_prepare_expected(choice: RunnerChoice, staging: str, curl: str) -> RunnerExpected
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+priv fn ri_prepare_expected(job: DownloadJob, choice: RunnerChoice, staging: str, curl: str) -> RunnerExpected
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     if choice.digest is .Some(raw) { return ri_parse_digest(raw)? }
     let .Some(check) = choice.checksum else {
         fail EngineError { text: "The release has no official SHA-256 digest or checksum." }
     }
     let path = std.path.join(staging, "checksum")
-    let cmd = ri_download_command(curl, check.url, path, RunnerLimits { max_seconds: RI_CHECKSUM_MAX_SECONDS.clone(), max_bytes: RI_CHECKSUM_MAX_BYTES.clone(), timeout_ns: RI_CHECKSUM_TIMEOUT_NS })
-    ri_run_checked(cmd, "Downloading the ${check.algorithm} checksum for ${choice.asset_name}")?
+    let _ = download_run(job, ri_checksum_command(curl, check.url, path), "Downloading the ${check.algorithm} checksum for ${choice.asset_name}")?
     let st = std.sys.Fs.stat(path) catch {
         std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the published checksum file: ${cause.message()}" },
     }
@@ -523,38 +518,18 @@ priv fn ri_prepare_expected(choice: RunnerChoice, staging: str, curl: str) -> Ru
     RunnerExpected { algorithm: check.algorithm.clone(), hex: hash }
 }
 
-priv fn ri_download_archive(curl: str, url: str, dest: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
-    let cmd = ri_download_command(curl, url, dest, RunnerLimits { max_seconds: RI_DOWNLOAD_MAX_SECONDS.clone(), max_bytes: RI_DOWNLOAD_MAX_BYTES.clone(), timeout_ns: RI_DOWNLOAD_TIMEOUT_NS })
-    ri_run_checked(cmd, "Downloading the runner archive")?
-    let st = std.sys.Fs.stat(dest) catch {
-        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the downloaded archive: ${cause.message()}" },
-    }
-    if !(st.kind is std.sys.FileKind.File) {
-        fail EngineError { text: "The downloaded runner archive is not a file." }
-    }
-    if st.len == 0u64 || st.len > RI_MAX_ARCHIVE_BYTES {
-        fail EngineError { text: "The downloaded runner archive is empty or too large." }
-    }
-}
-
-priv fn ri_verify_hash(path: str, label: str, expected: RunnerExpected, sha256: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
-    let tool = if expected.algorithm == "sha256" {
-        sha256
-    } else {
-        ri_tool("sha512sum")?
-    }
-    let cmd = std.sys.command(tool)
-    std.sys.arg(mut cmd, path)
+priv fn ri_verify_hash(job: DownloadJob, file: DownloadFile, expected: RunnerExpected)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let cmd = std.sys.command(ri_tool("${expected.algorithm}sum")?)
+    std.sys.arg(mut cmd, file.path)
     cmd.env = Option.Some(ri_env())
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Capture
     std.sys.timeout(mut cmd, RI_HASH_TIMEOUT_NS)
-    let out = ri_run_checked(cmd, "Verifying the ${expected.algorithm} checksum for the $label archive")?
+    let out = download_run(job, move cmd, "Verifying the ${expected.algorithm} checksum for the ${file.name} archive")?
     let reported = ri_first_word(out.stdout.trim())
     if reported.len() != expected.hex.len() || !ri_hex_eq(reported, expected.hex) {
-        fail EngineError { text: "The downloaded $label archive failed checksum verification." }
+        fail EngineError { text: "The downloaded ${file.name} archive failed checksum verification." }
     }
 }
 
@@ -611,25 +586,25 @@ priv fn ri_check_listing(listing: str) -> str fails { EngineError } {
     top
 }
 
-priv fn ri_list_archive(bsdtar: str, archive: str, label: str) -> str
-    needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+priv fn ri_list_archive(job: DownloadJob, bsdtar: str, file: DownloadFile) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let cmd = std.sys.command(bsdtar)
     std.sys.arg(mut cmd, "-t")
     std.sys.arg(mut cmd, "-f")
-    std.sys.arg(mut cmd, archive)
+    std.sys.arg(mut cmd, file.path)
     cmd.env = Option.Some(ri_env())
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Capture
     std.sys.timeout(mut cmd, RI_LIST_TIMEOUT_NS)
-    let out = ri_run_checked(cmd, "Inspecting the $label archive")?
+    let out = download_run(job, move cmd, "Inspecting the ${file.name} archive")?
     if out.stdout.len() > RI_MAX_LIST_BYTES {
-        fail EngineError { text: "The $label archive listing is too large." }
+        fail EngineError { text: "The ${file.name} archive listing is too large." }
     }
     ri_check_listing(out.stdout)?
 }
 
-priv fn ri_extract_archive(bsdtar: str, archive: str, dest: str)
-    needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+priv fn ri_extract_archive(job: DownloadJob, bsdtar: str, archive: str, dest: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let cmd = std.sys.command(bsdtar)
     for arg in ["-x", "--safe-writes", "--no-same-owner", "--no-same-permissions", "-f", archive.clone(), "-C", dest.clone()] {
         std.sys.arg(mut cmd, arg)
@@ -638,7 +613,7 @@ priv fn ri_extract_archive(bsdtar: str, archive: str, dest: str)
     cmd.stdout = std.sys.Stream.Null
     cmd.stderr = std.sys.Stream.Capture
     std.sys.timeout(mut cmd, RI_EXTRACT_TIMEOUT_NS)
-    let _ = ri_run_checked(cmd, "Extracting the runner archive")?
+    let _ = download_run(job, move cmd, "Extracting the runner archive")?
 }
 
 priv fn ri_safe_link(target: str, parent_rel: str) -> bool {
@@ -719,16 +694,17 @@ priv fn ri_validate_tree(root: str, top: str) needs { std.sys.Fs } fails { Engin
 }
 
 pub fn runner_install(kind: str) -> str
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
     fails { EngineError } {
     if kind != "ge-proton" && kind != "wine-ge" {
         fail EngineError { text: "Unknown runner kind. Choose ge-proton or wine-ge." }
     }
-    let label = ri_label(kind)
     let curl = ri_tool("curl")?
-    let sha256 = ri_tool("sha256sum")?
-    let bsdtar = ri_tool("bsdtar")?
-    let release = ri_fetch_release(kind, curl)?
+    for tool in ["sha256sum", "bsdtar"] { let _ = ri_tool(tool)? }
+    let storage = storage_paths()?
+    let job = download_begin(storage, "runner")?
+    defer download_end(job)
+    let release = ri_fetch_release(job, kind, curl)?
     let choice = ri_choose(release, kind)?
     let root = ri_target_root(kind)?
     let archive_stem = ri_archive_stem(choice.asset_name)
@@ -741,23 +717,33 @@ pub fn runner_install(kind: str) -> str
     }
     let staging = ri_make_staging(root)?
     defer { let _ = ri_cleanup_quiet(staging) }
-    let expected = ri_prepare_expected(choice, staging, curl)?
-    let archive = std.path.join(staging, "archive")
-    ri_download_archive(curl, choice.archive_url, archive)?
-    ri_verify_hash(archive, label, expected, sha256)?
-    let top = ri_list_archive(bsdtar, archive, label)?
-    let final_path = std.path.join(root, top)
-    let present = std.sys.Fs.exists(final_path) catch {
-        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot check whether the runner is already installed: ${cause.message()}" },
+    let expected = ri_prepare_expected(job, choice, staging, curl)?
+    let file = DownloadFile { url: choice.archive_url.clone(), name: stem, path: download_part(storage, kind, expected.hex)?, bytes: choice.bytes }
+    download_fetch(job, file)?
+    let top = ri_unpack(job, file, staging, expected) catch {
+        EngineError { text } => {
+            if text != STOPPED && text != RI_NO_ROOM { let _ = session_remove_file(file.path) }
+            fail EngineError { text }
+        }
     }
-    if present {
-        fail EngineError { text: "That runner is already installed at $final_path." }
-    }
+    let _ = session_remove_file(file.path)
+    ri_publish(root, std.path.join(staging, "extract/$top"), top)?
+}
+
+priv fn ri_unpack(job: DownloadJob, file: DownloadFile, staging: str, expected: RunnerExpected) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let bsdtar = ri_tool("bsdtar")?
+    download_note(job, DownloadProgress { stage: "check", name: file.name.clone() })
+    ri_verify_hash(job, file, expected)?
+    let top = ri_list_archive(job, bsdtar, file)?
     let extract = std.path.join(staging, "extract")
     std.sys.Fs.create_dir_mode(extract, 448u32) catch {
         std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot prepare runner extraction: ${cause.message()}" },
     }
-    ri_extract_archive(bsdtar, archive, extract)?
+    download_note(job, DownloadProgress { stage: "unpack", name: file.name.clone() })
+    ri_extract_archive(job, bsdtar, file.path, extract) catch {
+        EngineError { text } => fail EngineError { text: if text == STOPPED { text } else { RI_NO_ROOM } }
+    }
     let entries = std.sys.Fs.list(extract) catch {
         std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot inspect the extracted runner: ${cause.message()}" },
     }
@@ -767,15 +753,19 @@ pub fn runner_install(kind: str) -> str
     if !(entries[0].kind is std.sys.FileKind.Dir) || entries[0].name != top {
         fail EngineError { text: "The runner archive layout is not valid." }
     }
-    let stage_top = std.path.join(extract, entries[0].name)
-    ri_validate_tree(stage_top, top)?
-    let present_again = std.sys.Fs.exists(final_path) catch {
+    ri_validate_tree(std.path.join(extract, top), top)?
+    top
+}
+
+priv fn ri_publish(root: str, from: str, top: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let final_path = std.path.join(root, top)
+    let present = std.sys.Fs.exists(final_path) catch {
         std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot check whether the runner is already installed: ${cause.message()}" },
     }
-    if present_again {
+    if present {
         fail EngineError { text: "That runner is already installed at $final_path." }
     }
-    std.sys.Fs.rename(stage_top, final_path) catch {
+    std.sys.Fs.rename(from, final_path) catch {
         std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => fail EngineError { text: "That runner is already installed at $final_path." },
         std.sys.IoError { kind: cause, .. } => fail EngineError { text: "Cannot publish the runner: ${cause.message()}" },
     }

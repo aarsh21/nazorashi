@@ -65,15 +65,27 @@ Open a game to find these actions. The last three are hidden while it runs.
 
 ## Settings
 
-Press **Ctrl+,** to choose the theme, cover size, Steam artwork, GameMode, MangoHud, Gamescope, separate Windows folders and the default runner. Changes save as you make them, in `settings.json` beside the library.
+Press **Ctrl+,** to choose the theme, cover size, Steam artwork, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
+
+### Get GE-Proton
+
+If you have no Wine or Proton, open **Windows games** in Settings and choose **Install** beside GE-Proton. Nazorashi downloads the latest build from GitHub, checks it against the published checksum and unpacks it into `~/.local/share/Steam/compatibilitytools.d`. This needs curl and bsdtar. You can stop the download, or close Nazorashi, and choose **Continue** later.
+
+Proton games also need `umu-run` from [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher). Without it, Settings lists the build as **Needs umu-launcher** and games can’t use it. Install it with your package manager.
+
+### Limit the download speed
+
+Open **Downloads** in Settings and choose 1, 5 or 20 MB/s, or type your own limit from 0.01 to 10000 MB/s. The default is **Unlimited**. A new limit applies within a second, also to a download that is already running, and keeps what has arrived.
+
+A launcher update and a GE-Proton download share the limit when they run together. Covers and screenshots share a separate allowance of the same size, so they can briefly add to a running download. The limit is an average. Curl sends data in bursts of about one second. The small requests for release information and game details aren’t limited.
 
 ## Updates
 
 Nazorashi checks GitHub for new versions when it starts, at most once every 12 hours. Automatic checks are on by default. Turn them off under **Updates** in Settings, where you can also check now and read what changed. Set `NAZORASHI_OFFLINE=1` to skip automatic checks.
 
-Personal installs in `~/.local` download updates by themselves. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
+Personal installs in `~/.local` download updates by themselves. **Updates** shows the progress and lets you stop. An interrupted download continues from where it stopped, by itself the next time Nazorashi starts if automatic updates are on. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
 
 ## Keyboard shortcuts
 
@@ -157,6 +169,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 
 ```sh
 ./build/nazorashi-engine doctor
+./build/nazorashi-engine runner-install ge-proton
 ./build/nazorashi-engine scan "$HOME/Downloads"
 ./build/nazorashi-engine inspect "$HOME/Downloads/My Game/setup.exe"
 ./build/nazorashi-catalog search "game title"

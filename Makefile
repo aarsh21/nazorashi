@@ -98,7 +98,7 @@ smoke: all
 	sh tests/source-layouts.sh
 	sh tests/runtime.sh
 	sh tests/runner-choice.sh
-	sh tests/runner-install.sh
+	BLOOD="$(BLOOD)" sh tests/runner-install.sh
 	sh tests/maintenance.sh
 	sh tests/cross-move.sh
 	sh tests/stop.sh

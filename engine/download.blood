@@ -1,0 +1,206 @@
+namespace engine
+
+const DOWNLOAD_STALL_SECONDS: str = "60"
+const DOWNLOAD_NOTE_NS: u64 = 400000000
+const DOWNLOAD_SPEED_NS: u64 = 10000000000
+const DOWNLOAD_KINDS: [str; 2] = ["runner", "update"]
+
+@derive(std.Json, Eq)
+struct DownloadProgress {
+    stage: str
+    name: str = ""
+    done: u64 = 0
+    total: u64 = 0
+    speed: u64 = 0
+}
+
+struct DownloadJob {
+    storage: Storage
+    kind: str
+    token: str
+}
+
+struct DownloadFile {
+    url: str
+    name: str
+    path: str
+    bytes: u64
+}
+
+struct SpeedMeter {
+    marks: Vec<(u64, u64)> = []
+}
+
+priv fn SpeedMeter.mark(mut m: SpeedMeter, now: u64, bytes: u64) {
+    m.marks.push((now, bytes))
+    let kept: Vec<(u64, u64)> = []
+    for mark in m.marks { if mark.0 + DOWNLOAD_SPEED_NS >= now && mark.1 <= bytes { kept.push(mark) } }
+    m.marks = move kept
+}
+
+priv fn SpeedMeter.speed(m: SpeedMeter) -> u64 {
+    if m.marks.len() < 2 { return 0 }
+    let first = m.marks[0]
+    let last = m.marks[m.marks.len() - 1]
+    let ms = (last.0 - first.0) / 1000000
+    if ms < 2000 { 0 } else { (last.1 - first.1) * 1000 / ms }
+}
+
+priv fn download_note_path(storage: Storage, kind: str) -> str { std.path.join(storage.root, "download-$kind.json") }
+
+priv fn download_note(job: DownloadJob, progress: DownloadProgress) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.write_atomic(download_note_path(job.storage, job.kind), std.bytes.of_str(std.json.encode(progress)))
+}
+
+fn download_begin(storage: Storage, kind: str) -> DownloadJob
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    ensure_private_dir(storage.root)?
+    let token = session_register(storage.root, "download", kind) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "The download couldn't be prepared: ${cause.message()}" },
+    }
+    let job = DownloadJob { storage: storage.clone(), kind: kind.clone(), token }
+    download_note(job, DownloadProgress { stage: "look" })
+    job
+}
+
+fn download_end(job: DownloadJob) needs { std.sys.Fs } {
+    session_unregister(job.storage.root, job.token)
+    let _ = session_remove_file(download_note_path(job.storage, job.kind))
+}
+
+fn download_run(job: DownloadJob, move cmd: std.sys.Command, what: str) -> std.sys.Output
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let outcome = session_run_existing(job.storage.root, job.token, move cmd) catch {
+        std.sys.IoError { kind: cause, .. } => fail EngineError { text: "$what failed: ${cause.message()}" },
+    }
+    match move outcome {
+        .Stopped => fail EngineError { text: STOPPED },
+        .Finished { output } => {
+            if !(output.status is .Code(0)) { fail EngineError { text: "$what failed." } }
+            output
+        },
+    }
+}
+
+priv fn download_dir(storage: Storage) -> str { std.path.join(storage.root, "downloads") }
+
+fn download_part(storage: Storage, group: str, digest: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let dir = download_dir(storage)
+    ensure_private_dir(dir)?
+    let name = "$group-${std.text.lower(digest)}.part"
+    for entry in std.sys.Fs.list(dir) ?? [] {
+        if entry.name.starts_with("$group-") && entry.name != name { let _ = session_remove_file(std.path.join(dir, entry.name)) }
+    }
+    std.path.join(dir, name)
+}
+
+fn download_kept(storage: Storage, group: str) -> u64 needs { std.sys.Fs } {
+    let bytes: u64 = 0
+    for entry in std.sys.Fs.list(download_dir(storage)) ?? [] {
+        if entry.name.starts_with("$group-") { bytes += download_size(std.path.join(download_dir(storage), entry.name)) }
+    }
+    bytes
+}
+
+priv fn download_size(path: str) -> u64 needs { std.sys.Fs } {
+    let info = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return 0 }
+    if info.kind is .File { info.len } else { 0 }
+}
+
+priv fn download_running(storage: Storage, kind: str) -> bool needs { std.sys.Fs } {
+    let gate = acquire(storage, "download-$kind", .SharedNonBlocking) catch { EngineError { .. } => return true }
+    std.sys.Fs.close_quiet(move gate)
+    false
+}
+
+priv fn download_rate(job: DownloadJob) -> u64 needs { std.sys.Fs } {
+    let limit = speed_limit(load_settings(job.storage).download_limit)
+    if limit == 0 { return 0 }
+    let sharing: u64 = 1
+    for kind in DOWNLOAD_KINDS { if kind != job.kind && download_running(job.storage, kind) { sharing += 1 } }
+    limit / sharing
+}
+
+priv fn download_command(curl: str, file: DownloadFile, have: u64, rate: u64) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(curl)
+    let most = if file.bytes > have { file.bytes - have } else { RI_MAX_ARCHIVE_BYTES }
+    for arg in ["-q", "--fail", "--silent", "--location", "--globoff", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15", "--speed-limit", "1", "--speed-time", DOWNLOAD_STALL_SECONDS, "--max-redirs", "5", "--max-filesize", "$most"] {
+        std.sys.arg(mut cmd, arg)
+    }
+    if rate > 0 { for arg in ["--limit-rate", "$rate"] { std.sys.arg(mut cmd, arg) } }
+    if have > 0 { for arg in ["--continue-at", "$have"] { std.sys.arg(mut cmd, arg) } }
+    for arg in ["--output", file.path.clone(), "--", file.url.clone()] { std.sys.arg(mut cmd, arg) }
+    cmd.env = .Some(ri_env())
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd
+}
+
+priv fn download_trouble(status: std.sys.Exit) -> str {
+    let code = if status is .Code(code) { code } else { 0u8 }
+    match code {
+        5u8 | 6u8 | 7u8 => "The download server couldn't be reached. Check your connection.",
+        22u8 => "The download server refused the file. Try again later.",
+        23u8 => "The download couldn't be written. Check the free space on your disk.",
+        35u8 | 60u8 => "A secure connection to the download server couldn't be made.",
+        28u8 => "The download stalled. Check your connection.",
+        63u8 => "The file on the server isn't the size that was announced.",
+        _ => "The download was interrupted. Check your connection.",
+    }
+}
+
+fn download_fetch(job: DownloadJob, file: DownloadFile)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let curl = ri_tool("curl")?
+    let gate = acquire(job.storage, "download-${job.kind}", .Exclusive)?
+    defer std.sys.Fs.close_quiet(move gate)
+    if file.bytes == 0 || download_size(file.path) > file.bytes { let _ = session_remove_file(file.path) }
+    let rate = download_rate(job)
+    loop {
+        let have = download_size(file.path)
+        if file.bytes > 0 && have == file.bytes { return }
+        let meter = SpeedMeter {}
+        let noted: u64 = 0
+        let wanted = rate
+        let outcome = session_run_watched(job.storage.root, job.token, download_command(curl, file, have, rate)) {
+            let now = std.sys.Clock.now()
+            if noted == 0 || now - noted >= DOWNLOAD_NOTE_NS {
+                noted = now
+                let done = download_size(file.path)
+                if done > have { meter.mark(now, done) }
+                download_note(job, DownloadProgress { stage: "fetch", name: file.name.clone(), done, total: file.bytes, speed: meter.speed() })
+                wanted = download_rate(job)
+            }
+            wanted != rate
+        } catch {
+            std.sys.IoError { kind: cause, .. } => fail EngineError { text: "The download couldn't be started: ${cause.message()}" },
+        }
+        match move outcome {
+            .Stopped => {
+                if wanted == rate { fail EngineError { text: STOPPED } }
+                rate = wanted
+            },
+            .Finished { output } => {
+                if output.status is .Code(0) { return }
+                let unresumable = have > 0 && (output.status is .Code(33) || output.status is .Code(36))
+                if !unresumable { fail EngineError { text: download_trouble(output.status) } }
+                let _ = session_remove_file(file.path)
+            },
+        }
+    }
+}
+
+test "download speed follows the last few seconds and starts over when the file shrinks" {
+    let second: u64 = 1000000000
+    let m = SpeedMeter {}
+    m.mark(second, 500)
+    assert m.speed() == 0
+    m.mark(2 * second, 2500)
+    assert m.speed() == 0
+    m.mark(3 * second, 4500)
+    assert m.speed() == 2000
+    m.mark(13 * second, 5500)
+    assert m.speed() == 100
+    m.mark(14 * second, 100)
+    assert m.speed() == 0
+}
