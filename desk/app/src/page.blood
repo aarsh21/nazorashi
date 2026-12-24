@@ -2,8 +2,8 @@ namespace desk
 
 const THUMBS: u64 = 10
 
-pub enum PageMsg { Refresh, Shot { at: u64 }, Turn { by: i64 } }
-pub enum PageTag { Details { appid: str } }
+pub enum PageMsg { Refresh, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
+pub enum PageTag { Details { appid: str }, Manage { tag: ManageTag } }
 
 pub struct PageState {
     pub open: str = ""
@@ -12,6 +12,7 @@ pub struct PageState {
     pub waiting: bool = false
     pub failed: bool = false
     pub shot: u64 = 0
+    pub manage: ManageState = ManageState {}
 }
 
 priv fn page_load(mut s: S) {
@@ -61,11 +62,13 @@ pub fn page_update(mut s: S, move msg: PageMsg) {
             s.by_key = true
             page_show(mut s, to.to_u64())
         },
+        .Manage { msg } => manage_update(mut s, move msg),
     }
 }
 
-pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, _wrong: str) {
+pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) {
     match move tag {
+        .Manage { tag } => manage_answer(mut s, move tag, ok, out, wrong),
         .Details { appid } => {
             if s.tab != .Page || s.page.appid != appid { return }
             s.page.waiting = false
@@ -198,6 +201,10 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
     let info = if mine { s.page.info.clone() } else { Option<DcInfo>.None }
     let wide = s.wide - GUTTER * 2.0
     v.scroll("page", ui.Box { h: .Fill }) { mut v =>
+        if mine && s.page.manage.chore != .None {
+            manage(s, g, mut v, c)
+            return
+        }
         page_lead(s, g, mut v, c, 470.0)
         v.col("sheet", ui.Box { gap: 30.0, pad: ui.Insets { left: GUTTER, top: 10.0, right: GUTTER, bottom: 48.0 } }) { mut v =>
             if info is .Some(d) && !d.about.is_empty() {
@@ -214,6 +221,7 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
             let all = if mine { page_shots(s) } else { Vec<str>.new() }
             if !all.is_empty() { shots(s, mut v, c, all, wide) }
             fact(mut v, c, Fact { name: "Install folder", text: install_root(g.path) }, .Fill)
+            if mine { manage_row(s, g, mut v, c) }
         }
     }
 }

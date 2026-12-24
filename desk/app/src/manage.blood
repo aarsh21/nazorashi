@@ -1,0 +1,650 @@
+namespace desk
+
+const FORM_W: f32 = 640.0
+const CORE_CHOICES: [u64; 5] = [0, 1, 2, 4, 8]
+
+@derive(Copy, Eq)
+pub enum Chore { None, Remove, Uninstall, Edit, Options, Saves, Restore }
+
+@derive(Copy, Eq)
+pub enum Blank { Title, Program, Saves, Remote }
+
+pub enum ManageMsg {
+    Open { chore: Chore }
+    Close
+    Type { blank: Blank, text: str }
+    Remove
+    Uninstall
+    SaveEdit
+    Runner { path: str }
+    Switch { name: str }
+    Gpu { name: str }
+    Cores { n: u64 }
+    Copy { push: bool }
+}
+
+pub enum ManageTag {
+    Planned { id: str }
+    Removed { id: str, title: str }
+    Uninstalled { id: str, title: str, kind: str }
+    Edited { id: str }
+    Options { id: str }
+    OptionsKept { id: str }
+    Folders { id: str }
+    FoldersKept { id: str, title: str, push: bool }
+    Copied { id: str, title: str, push: bool }
+}
+
+@derive(std.Json, Eq)
+pub struct RemovalPlan {
+    pub kind: str
+    pub path: str
+    pub reason: str
+    pub token: str
+}
+
+@derive(std.Json, Eq)
+pub struct GameOptions {
+    pub runner: str = ""
+    pub dxvk: bool = false
+    pub vkd3d: bool = false
+    pub esync: bool = false
+    pub fsync: bool = false
+    pub gamemode: bool = false
+    pub mangohud: bool = false
+    pub gamescope: bool = false
+    pub gpu: str = ""
+    pub cores: u64 = 0
+}
+
+@derive(std.Json, Eq)
+pub struct OptionsReport {
+    pub config: GameOptions
+    pub runners: Vec<Runner> = []
+    pub tools: Vec<str> = []
+}
+
+@derive(std.Json, Eq)
+pub struct SaveFolders {
+    pub id: str = ""
+    pub collections: Vec<str> = []
+    pub saves: str = ""
+    pub remote: str = ""
+}
+
+pub struct ManageState {
+    pub chore: Chore = .None
+    pub id: str = ""
+    pub place: f32 = 0.0
+    pub busy: str = ""
+    pub trouble: str = ""
+    pub done: str = ""
+    pub focus: Option<ui.Id> = .None
+    pub plan: Option<RemovalPlan> = .None
+    pub title: str = ""
+    pub program: str = ""
+    pub options: Option<OptionsReport> = .None
+    pub sent: GameOptions = GameOptions {}
+    pub kept: GameOptions = GameOptions {}
+    pub saving: bool = false
+    pub again: bool = false
+    pub folders: SaveFolders = SaveFolders {}
+    pub folders_known: bool = false
+}
+
+pub fn parse_plan(s: str) -> Option<RemovalPlan> {
+    let .Some(p) = (try std.json.decode<RemovalPlan>(s)).ok() else { return .None }
+    let known = p.kind == "wine" || p.kind == "native" || p.kind == "trash" || p.kind == "folder"
+    if p.kind == "none" || (known && !p.path.is_empty() && !p.token.is_empty()) { return .Some(p) }
+    .None
+}
+
+pub fn parse_options(s: str) -> Option<OptionsReport> { (try std.json.decode<OptionsReport>(s)).ok() }
+
+pub fn parse_folders(s: str, id: str) -> Option<SaveFolders> {
+    let .Some(all) = (try std.json.decode<Vec<SaveFolders>>(s)).ok() else { return .None }
+    for m in all { if m.id == id { return .Some(m.clone()) } }
+    .Some(SaveFolders { id: id.clone() })
+}
+
+test "a removal plan is only trusted with a known kind, a path and a token" {
+    let good = parse_plan("{\"kind\":\"folder\",\"path\":\"/games/A\",\"reason\":\"\",\"token\":\"ab\"}")
+    assert good is .Some(p) && p.path == "/games/A" && p.token == "ab"
+    assert parse_plan("{\"kind\":\"none\",\"path\":\"\",\"reason\":\"Shared folder\",\"token\":\"\"}") is .Some(p) && p.reason == "Shared folder"
+    assert parse_plan("{\"kind\":\"folder\",\"path\":\"/games/A\",\"reason\":\"\",\"token\":\"\"}").is_none()
+    assert parse_plan("{\"kind\":\"folder\",\"path\":\"\",\"reason\":\"\",\"token\":\"ab\"}").is_none()
+    assert parse_plan("{\"kind\":\"erase\",\"path\":\"/games/A\",\"reason\":\"\",\"token\":\"ab\"}").is_none()
+    assert parse_plan("").is_none()
+}
+
+test "game options read the engine's report and ignore what the window doesn't use" {
+    let text = "{\"config\":{\"runner\":\"/w\",\"dxvk\":true,\"vkd3d\":false,\"esync\":false,\"fsync\":true,\"gamemode\":false,\"mangohud\":false,\"gamescope\":false,\"gpu\":\"1\",\"cores\":4},\"runners\":[{\"name\":\"Wine\",\"path\":\"/w\",\"kind\":\"wine\"}],\"tools\":[\"taskset\"],\"log\":\"/l\"}"
+    let .Some(r) = parse_options(text) else { assert false; return }
+    assert r.config.runner == "/w" && r.config.dxvk && !r.config.vkd3d && r.config.fsync && r.config.gpu == "1" && r.config.cores == 4
+    assert r.runners.len() == 1 && r.tools == ["taskset"]
+}
+
+test "save folders belong to one game and keep its collections" {
+    let text = "[{\"id\":\"a\",\"collections\":[\"RPG\"],\"saves\":\"/s\",\"remote\":\"/r\"},{\"id\":\"b\",\"collections\":[],\"saves\":\"/t\",\"remote\":\"\"}]"
+    assert parse_folders(text, "a") is .Some(m) && m.saves == "/s" && m.collections == ["RPG"]
+    assert parse_folders(text, "c") is .Some(m) && m.id == "c" && m.saves.is_empty()
+    assert parse_folders("{", "a").is_none()
+}
+
+priv fn send(msg: ManageMsg) -> Msg { .Page { msg: .Manage { msg: msg.clone() } } }
+
+priv fn tagged(tag: ManageTag) -> Tag { .Page { tag: .Manage { tag: tag.clone() } } }
+
+priv fn spot(row: str, name: str) -> ui.Id {
+    ui.key("root").child("page").child("chore").child(row).child(name)
+}
+
+priv fn first_focus(chore: Chore) -> Option<ui.Id> {
+    match chore {
+        .None => .None,
+        .Remove => .Some(spot("acts", "keep")),
+        .Uninstall => .Some(spot("acts", "keep")),
+        .Restore => .Some(spot("acts", "keep")),
+        .Edit => .Some(spot("title", "field")),
+        .Saves => .Some(spot("saves", "field")),
+        .Options => .Some(spot("head", "back")),
+    }
+}
+
+priv fn long_path(s: S, raw: str) -> str {
+    let text = raw.trim().clone()
+    if text == "~" { return s.install.home.clone() }
+    if text.starts_with("~/") { "${s.install.home}${text[1..text.len()]}" } else { text }
+}
+
+priv fn short_path(s: S, path: str) -> str {
+    let home = s.install.home
+    if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+}
+
+priv fn manage_open(mut s: S, chore: Chore) {
+    let .Some(g) = s.game() else { return }
+    let place = if s.page.manage.chore == .None { s.place } else { s.page.manage.place }
+    s.page.manage = ManageState { chore, id: g.id.clone(), place, focus: first_focus(chore) }
+    s.scroll_to = .Some(0.0)
+    match chore {
+        .Uninstall => {
+            s.page.manage.busy = "Checking which files belong to it"
+            s.tool(tagged(.Planned { id: g.id.clone() }), ["engine", "uninstall-plan", g.id.clone()])
+        },
+        .Edit => {
+            s.page.manage.title = g.title.clone()
+            s.page.manage.program = short_path(s, g.path)
+        },
+        .Options => s.tool(tagged(.Options { id: g.id.clone() }), ["engine", "runtime-list", g.id.clone()]),
+        .Saves => s.tool(tagged(.Folders { id: g.id.clone() }), ["engine", "library-meta"]),
+        _ => {},
+    }
+}
+
+priv fn manage_close(mut s: S) {
+    if s.page.manage.chore == .Restore {
+        s.page.manage.chore = .Saves
+        s.page.manage.trouble = ""
+        s.page.manage.focus = first_focus(.Saves)
+        return
+    }
+    s.page.manage.chore = .None
+    s.scroll_to = .Some(s.page.manage.place)
+}
+
+priv fn keep_options(mut s: S) {
+    let .Some(r) = s.page.manage.options.clone() else { return }
+    s.page.manage.trouble = ""
+    if s.page.manage.saving {
+        s.page.manage.again = true
+        return
+    }
+    s.page.manage.saving = true
+    s.page.manage.again = false
+    s.page.manage.sent = r.config.clone()
+    let id = s.page.manage.id.clone()
+    s.tool(tagged(.OptionsKept { id: id.clone() }), ["engine", "runtime-save", id.clone(), std.json.encode(r.config)])
+}
+
+priv fn change_options(mut s: S, change: |mut GameOptions| -> ()) {
+    let .Some(r) = s.page.manage.options.clone() else { return }
+    change(mut r.config)
+    s.page.manage.options = .Some(r)
+    keep_options(mut s)
+}
+
+priv fn flip_option(mut c: GameOptions, name: str) {
+    match name {
+        "dxvk" => c.dxvk = !c.dxvk,
+        "vkd3d" => c.vkd3d = !c.vkd3d,
+        "esync" => c.esync = !c.esync,
+        "fsync" => c.fsync = !c.fsync,
+        "gamemode" => c.gamemode = !c.gamemode,
+        "mangohud" => c.mangohud = !c.mangohud,
+        "gamescope" => c.gamescope = !c.gamescope,
+        _ => {},
+    }
+}
+
+priv fn folders_problem(m: SaveFolders) -> str {
+    if m.saves.is_empty() { return "Enter the folder that holds the saves." }
+    if !m.saves.starts_with("/") { return "The save folder needs a full path, starting with / or ~/." }
+    if m.remote.is_empty() { return "Enter where to keep the backup." }
+    if !m.remote.starts_with("/") && !m.remote.contains(":") { return "The backup needs a full path, starting with / or ~/, or an rclone remote such as cloud:games." }
+    if m.remote == m.saves { return "Keep the backup in a different folder from the saves." }
+    ""
+}
+
+priv fn copy_saves(mut s: S, push: bool) {
+    let .Some(g) = s.game() else { return }
+    if !s.page.manage.busy.is_empty() || !s.page.manage.folders_known { return }
+    let m = s.page.manage.folders.clone()
+    m.saves = long_path(s, m.saves)
+    m.remote = long_path(s, m.remote)
+    s.page.manage.done = ""
+    s.page.manage.trouble = folders_problem(m)
+    if !s.page.manage.trouble.is_empty() { return }
+    if !push && s.page.manage.chore != .Restore {
+        s.page.manage.chore = .Restore
+        s.page.manage.focus = first_focus(.Restore)
+        return
+    }
+    s.page.manage.busy = if push { "Backing up" } else { "Restoring" }
+    s.tool(tagged(.FoldersKept { id: g.id.clone(), title: g.title.clone(), push }), ["engine", "library-save", g.id.clone(), std.json.encode(m)])
+}
+
+pub fn manage_update(mut s: S, move msg: ManageMsg) {
+    let .Some(g) = s.game() else { return }
+    match move msg {
+        .Open { chore } => manage_open(mut s, chore),
+        .Close => manage_close(mut s),
+        .Type { blank, text } => {
+            s.page.manage.trouble = ""
+            s.page.manage.done = ""
+            match blank {
+                .Title => s.page.manage.title = move text,
+                .Program => s.page.manage.program = move text,
+                .Saves => s.page.manage.folders.saves = move text,
+                .Remote => s.page.manage.folders.remote = move text,
+            }
+        },
+        .Remove => {
+            if !s.page.manage.busy.is_empty() { return }
+            s.page.manage.busy = "Removing"
+            s.tool(tagged(.Removed { id: g.id.clone(), title: g.title.clone() }), ["engine", "remove", g.id.clone()])
+        },
+        .Uninstall => {
+            let .Some(p) = s.page.manage.plan.clone() else { return }
+            if !s.page.manage.busy.is_empty() || p.kind == "none" { return }
+            s.page.manage.busy = if own_uninstaller(p.kind) { "Waiting for the game's uninstaller" } else { "Moving to the Trash" }
+            s.page.manage.trouble = ""
+            s.tool(tagged(.Uninstalled { id: g.id.clone(), title: g.title.clone(), kind: p.kind.clone() }), ["engine", "uninstall", g.id.clone(), p.token.clone()])
+        },
+        .SaveEdit => {
+            if !s.page.manage.busy.is_empty() { return }
+            let title = s.page.manage.title.trim().clone()
+            let program = long_path(s, s.page.manage.program)
+            s.page.manage.trouble = if title.is_empty() { "Enter a title." } else if !program.starts_with("/") { "The program needs a full path, starting with / or ~/." } else { "" }
+            if !s.page.manage.trouble.is_empty() { return }
+            s.page.manage.busy = "Saving"
+            s.tool(tagged(.Edited { id: g.id.clone() }), ["engine", "edit", g.id.clone(), program, title, g.prefix.clone(), g.cover.clone(), g.launch.clone(), g.cwd.clone()])
+        },
+        .Runner { path } => change_options(mut s) { mut c => c.runner = path.clone() },
+        .Switch { name } => change_options(mut s) { mut c => flip_option(mut c, name) },
+        .Gpu { name } => change_options(mut s) { mut c => c.gpu = name.clone() },
+        .Cores { n } => change_options(mut s) { mut c => c.cores = n },
+        .Copy { push } => copy_saves(mut s, push),
+    }
+}
+
+priv fn gone(mut s: S, id: str) {
+    let left: Vec<Game> = []
+    for g in s.games { if g.id != id { left.push(g.clone()) } }
+    s.games = move left
+    if s.tab == .Page && s.page.open == id { s.tab = .Library }
+    s.sort()
+    s.tool(.List, ["engine", "list"])
+}
+
+priv fn failed(mut s: S, here: bool, what: str, wrong: str) {
+    let why = last_line(wrong)
+    let text = if why.is_empty() { "$what." } else { "$what. $why" }
+    if here {
+        s.page.manage.busy = ""
+        s.page.manage.trouble = text
+    } else { s.say(text, true) }
+}
+
+pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: str) {
+    let open = if s.tab == .Page && s.page.manage.chore != .None { s.page.manage.id.clone() } else { "" }
+    match move tag {
+        .Planned { id } => {
+            if open != id || s.page.manage.chore != .Uninstall { return }
+            s.page.manage.busy = ""
+            s.page.manage.plan = if ok { parse_plan(out) } else { Option<RemovalPlan>.None }
+            if s.page.manage.plan.is_none() { failed(mut s, true, "The files couldn't be checked, so nothing was changed", wrong) }
+        },
+        .Removed { id, title } => if ok {
+            s.say("Removed $title from your library", false)
+            gone(mut s, id)
+        } else { failed(mut s, open == id, "$title wasn't removed", wrong) },
+        .Uninstalled { id, title, kind } => if ok {
+            s.say(if own_uninstaller(kind) { "Uninstalled $title" } else { "Moved $title to the Trash" }, false)
+            gone(mut s, id)
+        } else {
+            failed(mut s, open == id, "$title wasn't uninstalled", wrong)
+            if open == id && s.page.manage.chore == .Uninstall {
+                s.page.manage.plan = .None
+                s.page.manage.focus = first_focus(.Uninstall)
+            }
+        },
+        .Edited { id } => if ok {
+            s.say("Saved", false)
+            if open == id && s.page.manage.chore == .Edit { manage_close(mut s) }
+            s.tool(.List, ["engine", "list"])
+        } else { failed(mut s, open == id, "Your changes weren't saved", wrong) },
+        .Options { id } => {
+            if open != id { return }
+            s.page.manage.options = if ok { parse_options(out) } else { Option<OptionsReport>.None }
+            if s.page.manage.options.clone() is .Some(r) { s.page.manage.kept = r.config.clone() } else { failed(mut s, true, "These settings couldn't be read", wrong) }
+        },
+        .OptionsKept { id } => {
+            if s.page.manage.id != id { return }
+            s.page.manage.saving = false
+            if ok {
+                s.page.manage.kept = s.page.manage.sent.clone()
+                if s.page.manage.again { keep_options(mut s) }
+                return
+            }
+            s.page.manage.again = false
+            if s.page.manage.options.clone() is .Some(r) {
+                r.config = s.page.manage.kept.clone()
+                s.page.manage.options = .Some(r)
+            }
+            failed(mut s, open == id, "That setting wasn't saved", wrong)
+        },
+        .Folders { id } => {
+            if open != id { return }
+            let known = if ok { parse_folders(out, id) } else { Option<SaveFolders>.None }
+            if move known is .Some(m) {
+                m.saves = short_path(s, m.saves)
+                m.remote = short_path(s, m.remote)
+                s.page.manage.folders = move m
+                s.page.manage.folders_known = true
+            } else { failed(mut s, true, "The save folders couldn't be read", wrong) }
+        },
+        .FoldersKept { id, title, push } => if ok {
+            s.tool(tagged(.Copied { id: id.clone(), title, push }), ["engine", "save-copy", id.clone(), if push { "push" } else { "pull" }])
+        } else { failed(mut s, open == id, "The folders weren't saved, so nothing was copied", wrong) },
+        .Copied { id, title, push } => {
+            if !ok {
+                failed(mut s, open == id, if push { "The backup may be incomplete. Your saves weren't changed" } else { "The restore didn't finish. Some saves may already be replaced" }, wrong)
+                return
+            }
+            let text = if push { "Backed up $title's saves" } else { "Restored $title's saves" }
+            if open != id {
+                s.say(text, false)
+                return
+            }
+            s.page.manage.busy = ""
+            s.page.manage.done = text
+            if s.page.manage.chore == .Restore { manage_close(mut s) }
+        },
+    }
+}
+
+priv fn own_uninstaller(kind: str) -> bool { kind == "wine" || kind == "native" }
+
+priv fn quiet_words(c: Ink) -> ui.Style { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) } }
+
+pub fn manage_row(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let look = quiet_words(c)
+    v.row("manage", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        press(mut v, "edit", "Edit", 52.0, 32.0, look, send(.Open { chore: .Edit }))
+        press(mut v, "options", "Game settings", 118.0, 32.0, look, send(.Open { chore: .Options }))
+        if s.is_running(g.id) { return }
+        press(mut v, "saves", "Save backups", 114.0, 32.0, look, send(.Open { chore: .Saves }))
+        press(mut v, "uninstall", "Uninstall", 84.0, 32.0, look, send(.Open { chore: .Uninstall }))
+        press(mut v, "remove", "Remove from library", 158.0, 32.0, look, send(.Open { chore: .Remove }))
+    }
+}
+
+priv fn prose(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
+    let look = v.style(style)
+    v.text_box(key, text, .Fill, .Hug, look)
+}
+
+priv fn said(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let m = s.page.manage
+    if !m.busy.is_empty() { prose(mut v, "busy", m.busy, words(14.0, REGULAR, c.soft)) }
+    if !m.trouble.is_empty() { prose(mut v, "trouble", m.trouble, words(14.0, REGULAR, c.bad)) }
+    if !m.done.is_empty() { prose(mut v, "done", m.done, words(14.0, REGULAR, c.soft)) }
+}
+
+priv fn risky(c: Ink) -> ui.Style { ui.Style { color: .Some(c.bad), ..line_style(c) } }
+
+priv fn choices(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.row("acts", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v => body(mut v) }
+}
+
+priv fn removing(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    prose(mut v, "note", "This deletes no files. The game leaves your library, along with its playtime and settings.", words(15.0, REGULAR, c.ink))
+    prose(mut v, "path", short_path(s, g.path), words(12.5, REGULAR, c.soft))
+    said(s, mut v, c)
+    choices(mut v) { mut v =>
+        press(mut v, "keep", "Keep game", 108.0, 36.0, line_style(c), send(.Close))
+        if s.page.manage.busy.is_empty() { press(mut v, "go", "Remove from library", 164.0, 36.0, risky(c), send(.Remove)) }
+    }
+}
+
+priv fn what_happens(kind: str) -> str {
+    match kind {
+        "folder" => "This whole folder moves to the Trash, including any saves inside it. The game also leaves your library, along with its playtime.",
+        "trash" => "This file moves to the Trash. Any other files of the game stay. The game also leaves your library, along with its playtime.",
+        _ => "This runs the game's own uninstaller. It chooses what to delete, which can include saves, and that can't be undone here. The game then leaves your library, along with its playtime.",
+    }
+}
+
+priv fn uninstalling(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let can = false
+    if s.page.manage.plan.clone() is .Some(p) {
+        can = p.kind != "none"
+        if can {
+            prose(mut v, "note", what_happens(p.kind), words(15.0, REGULAR, c.ink))
+            prose(mut v, "path", p.path, words(13.0, MEDIUM, c.ink))
+            if !p.reason.is_empty() { prose(mut v, "reason", p.reason, words(14.0, REGULAR, c.soft)) }
+        } else { prose(mut v, "note", "Nazorashi can't uninstall this game. ${p.reason}", words(15.0, REGULAR, c.ink)) }
+    }
+    said(s, mut v, c)
+    choices(mut v) { mut v =>
+        press(mut v, "keep", "Keep game", 108.0, 36.0, line_style(c), send(.Close))
+        if !s.page.manage.busy.is_empty() { return }
+        if s.page.manage.plan.clone() is .Some(p) {
+            if can { press(mut v, "go", if own_uninstaller(p.kind) { "Run uninstaller" } else { "Move to Trash" }, 134.0, 36.0, risky(c), send(.Uninstall)) }
+            else { press(mut v, "remove", "Remove from library", 164.0, 36.0, quiet_style(c), send(.Open { chore: .Remove })) }
+        } else { press(mut v, "retry", "Check again", 112.0, 36.0, quiet_style(c), send(.Open { chore: .Uninstall })) }
+    }
+}
+
+priv fn blank(mut v: ui.View<Msg>, c: Ink, key: str, name: str, hint: str, value: str, at: Blank, move enter: ManageMsg) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        label(mut v, "name", name, words(13.0, MEDIUM, c.soft))
+        let look = v.style(ui.Style { bg: .Some(c.press), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, REGULAR) })
+        v.field("field", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: look }) { move text => send(.Type { blank: at, text: move text }) }
+        v.on_key(.Enter, ui.Mods {}, send(enter))
+    }
+}
+
+priv fn editing(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let m = s.page.manage
+    blank(mut v, c, "title", "Title", "Title", m.title, .Title, .SaveEdit)
+    blank(mut v, c, "program", "Program that starts it", "Full path", m.program, .Program, .SaveEdit)
+    said(s, mut v, c)
+    choices(mut v) { mut v =>
+        press(mut v, "save", "Save", 76.0, 36.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.ink), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..quiet_style(c) }, send(.SaveEdit))
+        press(mut v, "keep", "Cancel", 80.0, 36.0, quiet_style(c), send(.Close))
+    }
+}
+
+priv fn option_words(mut v: ui.View<Msg>, c: Ink, text: str, note: str) {
+    v.col("words", ui.Box { gap: 2.0, pad: ui.Insets.xy(0.0, 9.0) }) { mut v =>
+        label(mut v, "text", text, words(14.0, MEDIUM, c.ink))
+        if !note.is_empty() { label(mut v, "note", note, words(13.0, REGULAR, c.soft)) }
+    }
+}
+
+priv fn option_style(c: Ink) -> ui.Style { ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press) } }
+
+priv fn switch_row(mut v: ui.View<Msg>, c: Ink, name: str, text: str, note: str, on: bool) {
+    let look = v.style(option_style(c))
+    v.row(name, ui.Box { gap: 20.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(send(.Switch { name: name.clone() }))
+        option_words(mut v, c, text, note)
+        let track = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { c.trace } else { ui.Color.with_alpha(c.soft, 0.42) }) })
+        v.row("track", ui.Box { w: .Fixed(36.0), h: .Fixed(20.0), align: .Center, justify: if on { .End } else { .Start }, pad: ui.Insets.xy(2.0, 0.0), style: track }) { mut v =>
+            let knob = v.style(ui.Style { corners: .Circle, bg: .Some(c.on_trace) })
+            v.rect("knob", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: knob })
+        }
+    }
+}
+
+priv fn runner_row(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, path: str) {
+    let look = v.style(option_style(c))
+    v.row(key, ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(send(.Runner { path: path.clone() }))
+        let mark = v.style(ui.Style { corners: .Circle, border_w: if on { 5.0 } else { 1.5 }, border: .Some(if on { c.trace } else { c.soft }), bg: .Some(if on { c.on_trace } else { ui.Color.clear() }) })
+        v.rect("mark", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: mark })
+        option_words(mut v, c, text, note)
+    }
+}
+
+priv fn group_name(mut v: ui.View<Msg>, key: str, text: str, c: Ink) {
+    v.col(key, ui.Box { pad: ui.Insets { left: 12.0, top: 20.0, right: 0.0, bottom: 4.0 } }) { mut v => label(mut v, "text", text, words(13.0, MEDIUM, c.soft)) }
+}
+
+priv fn pill(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, on: bool, move msg: ManageMsg) {
+    press(mut v, key, text, w, 32.0, if on { line_style(c) } else { quiet_words(c) }, send(msg))
+}
+
+priv fn cores_name(n: u64) -> str { if n == 0 { "All" } else { "$n" } }
+
+priv fn hardware(mut v: ui.View<Msg>, c: Ink, r: OptionsReport) {
+    group_name(mut v, "gpu-name", "Graphics card", c)
+    v.row("gpu", ui.Box { gap: 4.0 }) { mut v =>
+        let now = r.config.gpu
+        pill(mut v, c, "default", "Default", 80.0, now.is_empty(), .Gpu { name: "" })
+        pill(mut v, c, "second", "Second card", 112.0, now == "1", .Gpu { name: "1" })
+        if !now.is_empty() && now != "1" { pill(mut v, c, "own", now, 200.0, true, .Gpu { name: now.clone() }) }
+    }
+    if !r.tools.contains("taskset") && r.config.cores == 0 { return }
+    group_name(mut v, "cores-name", "Processor cores it may use", c)
+    v.row("cores", ui.Box { gap: 4.0 }) { mut v =>
+        let listed = false
+        for n in CORE_CHOICES {
+            if n == r.config.cores { listed = true }
+            pill(mut v, c, "n-$n", cores_name(n), 48.0, n == r.config.cores, .Cores { n })
+        }
+        if !listed { pill(mut v, c, "own", cores_name(r.config.cores), 56.0, true, .Cores { n: r.config.cores }) }
+    }
+}
+
+priv fn kind_word(kind: str) -> str { if kind == "wine" { "Wine" } else if kind == "proton" { "Proton" } else { "" } }
+
+priv fn windows_options(mut v: ui.View<Msg>, c: Ink, r: OptionsReport) {
+    group_name(mut v, "runner", "Runner", c)
+    let now = r.config.runner
+    let known = now.is_empty()
+    runner_row(mut v, c, "default", "Default", "The runner chosen in Settings", now.is_empty(), "")
+    for one in r.runners {
+        if one.path == now { known = true }
+        runner_row(mut v, c, "runner-${one.path}", one.name, kind_word(one.kind), one.path == now, one.path)
+    }
+    if !known { runner_row(mut v, c, "own", base_name(now), now, true, now) }
+    group_name(mut v, "graphics", "Graphics", c)
+    switch_row(mut v, c, "dxvk", "DXVK", "DirectX 9 to 11 through Vulkan. Proton includes it, Wine needs it installed.", r.config.dxvk)
+    switch_row(mut v, c, "vkd3d", "VKD3D", "DirectX 12 through Vulkan. Proton includes it, Wine needs it installed.", r.config.vkd3d)
+    switch_row(mut v, c, "esync", "Esync", "Can raise frame rates in games limited by the processor", r.config.esync)
+    switch_row(mut v, c, "fsync", "Fsync", "Does the same with less overhead. Needs Linux 5.16 or later.", r.config.fsync)
+}
+
+priv fn options(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    said(s, mut v, c)
+    let .Some(r) = s.page.manage.options.clone() else {
+        if s.page.manage.trouble.is_empty() { prose(mut v, "wait", "Reading this game's settings", words(14.0, REGULAR, c.soft)) }
+        return
+    }
+    v.col("list", ui.Box { pad: ui.Insets.zero() }) { mut v =>
+        if fold(g.path).ends_with(".exe") || !g.prefix.is_empty() { windows_options(mut v, c, r) }
+        let mode = r.tools.contains("gamemoderun") || r.config.gamemode
+        let hud = r.tools.contains("mangohud") || r.config.mangohud
+        let scope = r.tools.contains("gamescope") || r.config.gamescope
+        if mode || hud || scope { group_name(mut v, "playing", "While playing", c) }
+        if mode { switch_row(mut v, c, "gamemode", "GameMode", "Asks the system for full performance", r.config.gamemode) }
+        if hud { switch_row(mut v, c, "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", r.config.mangohud) }
+        if scope { switch_row(mut v, c, "gamescope", "Gamescope", "Runs the game in a display of its own", r.config.gamescope) }
+        hardware(mut v, c, r)
+    }
+}
+
+priv fn backups(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let m = s.page.manage
+    if !m.folders_known {
+        said(s, mut v, c)
+        return
+    }
+    blank(mut v, c, "saves", "Folder that holds the saves", "Full path", m.folders.saves, .Saves, .Copy { push: true })
+    blank(mut v, c, "remote", "Keep the backup in", "Full path or rclone remote", m.folders.remote, .Remote, .Copy { push: true })
+    said(s, mut v, c)
+    if !m.busy.is_empty() { return }
+    choices(mut v) { mut v =>
+        press(mut v, "push", "Back up now", 116.0, 36.0, line_style(c), send(.Copy { push: true }))
+        if !m.folders.saves.is_empty() && !m.folders.remote.is_empty() { press(mut v, "pull", "Restore…", 92.0, 36.0, quiet_style(c), send(.Copy { push: false })) }
+    }
+}
+
+priv fn restoring(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let m = s.page.manage
+    prose(mut v, "note", "Saves with the same name are replaced by the backup. Other files stay. Nazorashi first keeps a copy of the current saves in its save-backups folder.", words(15.0, REGULAR, c.ink))
+    prose(mut v, "from", "From ${m.folders.remote}", words(13.0, MEDIUM, c.ink))
+    prose(mut v, "to", "To ${m.folders.saves}", words(13.0, MEDIUM, c.ink))
+    said(s, mut v, c)
+    choices(mut v) { mut v =>
+        press(mut v, "keep", "Keep current saves", 152.0, 36.0, line_style(c), send(.Close))
+        if m.busy.is_empty() { press(mut v, "go", "Replace saves", 126.0, 36.0, risky(c), send(.Copy { push: false })) }
+    }
+}
+
+priv fn heading_of(chore: Chore, title: str) -> str {
+    match chore {
+        .None => title.clone(),
+        .Remove => "Remove $title?",
+        .Uninstall => "Uninstall $title?",
+        .Edit => "Edit game",
+        .Options => "Game settings",
+        .Saves => "Save backups",
+        .Restore => "Restore these saves?",
+    }
+}
+
+pub fn manage(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let chore = s.page.manage.chore
+    let wide = s.wide - GUTTER * 2.0
+    v.key(.Escape, ui.Mods {}, send(.Close))
+    v.col("chore", ui.Box { w: .Fixed(if wide < FORM_W { wide } else { FORM_W } + GUTTER * 2.0), gap: 14.0, pad: ui.Insets { left: GUTTER, top: BAR + 6.0, right: GUTTER, bottom: 48.0 } }) { mut v =>
+        v.row("head", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 22.0 } }) { mut v =>
+            press(mut v, "back", "← Back", 78.0, 32.0, quiet_words(c), send(.Close))
+        }
+        prose(mut v, "heading", heading_of(chore, g.title), words(44.0, BOLD, c.ink))
+        if chore == .Edit || chore == .Options || chore == .Saves { prose(mut v, "game", g.title, words(14.0, REGULAR, c.soft)) }
+        match chore {
+            .None => {},
+            .Remove => removing(s, g, mut v, c),
+            .Uninstall => uninstalling(s, mut v, c),
+            .Edit => editing(s, mut v, c),
+            .Options => options(s, g, mut v, c),
+            .Saves => backups(s, mut v, c),
+            .Restore => restoring(s, mut v, c),
+        }
+    }
+}
