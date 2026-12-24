@@ -35,6 +35,10 @@ Windows games imported from Steam use a separate Wine prefix under `$XDG_DATA_HO
 
 Use **Where to look** to switch off the wider search, include a folder on another drive or turn off startup scans. Press **F5** to refresh the library after connecting a drive. A game with an unusual location or executable name can be missed. Use **Add game** to select its executable directly.
 
+## Settings
+
+Press **Ctrl+,** or choose the gear to pick a light or dark theme, cover size, where to look for games, a default Windows runner, download limits and update choices. Changes save as you make them, in `$XDG_DATA_HOME/nazorashi/settings.json`. **When a game starts** can hide Nazorashi until the game ends.
+
 ## Updates and release notes
 
 Press **Ctrl+U** to see what changed, check now or turn off automatic updates. The default is to check GitHub for stable releases every 12 hours while the app is in use. Set `NAZORASHI_OFFLINE=1` to skip background checks. Manual checks still work.
@@ -122,6 +126,7 @@ The archive includes the four compiled executables, original illustrations, lice
 | Open game menu | Shift+F10 |
 | Import games | Ctrl+I |
 | Updates and release notes | Ctrl+U |
+| Settings | Ctrl+, then Esc to go back |
 | Edit collections | Ctrl+L |
 | Back up or restore saves | Ctrl+B |
 | Choose an installer | Ctrl+O |

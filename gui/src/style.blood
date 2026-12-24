@@ -245,6 +245,7 @@ button.tool.on { background: var(--press); }
 .set-choice { background: var(--hover); border-radius: 10px; padding: 3px; }
 .set-choice button { min-height: 30px; border-radius: 7px; }
 .set-choice button:checked { background: var(--raise); color: var(--ink); box-shadow: var(--object); }
+window.night .set-choice button:checked { background: color-mix(in srgb, var(--ink) 18%, var(--paper)); }
 .set-switch { background: color-mix(in srgb, var(--ink) 20%, transparent); }
 .set-switch:checked { background: var(--trace); }
 .set-switch:focus:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

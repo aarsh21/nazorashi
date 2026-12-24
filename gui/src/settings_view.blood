@@ -303,5 +303,13 @@ pub fn set_build() -> SetUi needs { Gtk, Cb } {
     let k = Gtk.key_ctl()
     on(k, c"key-pressed", Cb.set_key(), 0)
     Gtk.controller(p.page, k)
+    let first = Gtk.key_ctl()
+    Gtk.dc_phase(first, 1)
+    on(first, c"key-pressed", Cb.set_type(), 0)
+    Gtk.controller(p.page, first)
+    let press = Gtk.click_ctl()
+    Gtk.dc_phase(press, 1)
+    on(press, c"pressed", Cb.set_press(), 0)
+    Gtk.controller(p.page, press)
     p
 }

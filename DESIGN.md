@@ -34,6 +34,10 @@ Keep everything about versions in one dialog. Lead with the version, then what c
 
 After a failure, keep the current version working, keep the reason visible and offer the step that recovers. Copies managed by the system name the package manager instead of offering a download.
 
+## Settings
+
+Keep settings on one page with plain text categories and one column of rows. Put each control on the right edge. Save every change at once and return the control to its old value if saving fails. Let a pointer choice of theme sweep the new look out from its preview. Switch at once for the keyboard.
+
 ## Library and installation
 
 Show the estimated download size and available space together at confirmation. Refresh the comparison when the destination changes. Keep file selection available when a smaller download might fit.
