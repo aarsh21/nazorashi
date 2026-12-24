@@ -51,6 +51,14 @@ pub fn dc_genre_tag(at: u64) -> u64 {
     }
 }
 
+pub fn dc_details_url(id: str) -> str {
+    let want = "\"include_basic_info\":true,\"include_screenshots\":true,\"include_full_description\":true,\"include_tag_count\":20,\"include_platforms\":true,\"include_reviews\":true,\"include_release\":true,\"include_assets\":true"
+    let ask = "{\"ids\":[{\"appid\":$id}],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},\"data_request\":{$want}}"
+    let url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
+    std.url.encode_component(mut url, ask)
+    url
+}
+
 pub fn dc_shot_url(name: str, large: bool) -> str {
     "https://shared.steamstatic.com/store_item_assets/steam/apps/$name${dc_shot_size(large)}"
 }
