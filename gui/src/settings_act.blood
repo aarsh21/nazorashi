@@ -50,19 +50,26 @@ pub fn choice_at(all: [str], now: str, other: u64) -> u64 {
     other
 }
 
+priv fn brief(name: str) -> str {
+    if name.len() <= 32 { return name.clone() }
+    let end: u64 = 29
+    while end > 0 && name.byte(end) >= 128 && name.byte(end) < 192 { end -= 1 }
+    "${name[..end]}…"
+}
+
 pub fn runner_choices(runners: Vec<RtRunner>, chosen: str) -> (Vec<str>, Vec<str>, u32) {
     let names: Vec<str> = ["Best available"]
     let paths: Vec<str> = [""]
     let listed = rt_setup_names(runners)
     let at: u32 = 0
     for i in 0..runners.len() {
-        names.push(listed[i].clone())
+        names.push(brief(listed[i]))
         paths.push(runners[i].path.clone())
         if runners[i].path == chosen { at = i.to_u32() + 1 }
     }
     if !chosen.is_empty() && at == 0 {
         at = names.len().to_u32()
-        names.push("${base_name(chosen)} (missing)")
+        names.push("${brief(base_name(chosen))} (missing)")
         paths.push(chosen.clone())
     }
     (names, paths, at)
@@ -133,6 +140,13 @@ priv fn set_visit(at: u64) needs { Gtk } {
     Gtk.toggle_set(p.tabs[at], 1)
     Gtk.stack_show(p.stack, SET_TAGS[at])
     Gtk.dc_adjust(Gtk.dc_down(p.scroll), 0.0)
+}
+
+pub fn set_hold() needs { Gtk } {
+    let (held, at) = std.hot.with_box_mut<S, (u64, u64)>(st()) { mut s => (std.mem.replace(mut s.held, 0), s.set.at) }
+    if held == 0 { return }
+    if Gtk.mapped(held) == 0 || Gtk.focus(held) == 0 { let _ = Gtk.focus(set_ui().tabs[at]) }
+    Gtk.g_unref(held)
 }
 
 pub fn set_fold(narrow: bool) needs { Gtk } {
@@ -289,7 +303,7 @@ priv fn set_sync_runners(p: SetUi, chosen: str) needs { Gtk } {
         std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.paths = paths.clone() }
         rt_items(p.runner, names, at)
     } else { Gtk.rt_drop_set(p.runner, at) }
-    if at.to_u64() < names.len() { hint(p.runner, names[at.to_u64()]) }
+    hint(p.runner, if chosen.is_empty() { "Best available" } else { chosen.clone() })
     let umu = !take_str(Gtk.rt_find(c"umu-run")).is_empty()
     for i in 0..2 {
         let works = umu || RT_KINDS[i] != "ge-proton"
@@ -434,4 +448,5 @@ test "runner choices keep a chosen build that has gone" {
     assert at == 2 && names[2] == "wine-ge (missing)" && paths[2] == "/opt/ge/bin/wine-ge"
     let (_, _, first) = runner_choices(runners, "")
     assert first == 0
+    assert brief("aaaaaaaaaaaaaaaaaaaaaaaaaaaaéaaaaaaa") == "aaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
 }

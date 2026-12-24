@@ -284,6 +284,7 @@ pub fn set_build() -> SetUi needs { Gtk, Cb } {
 
     p.stack = Gtk.stack()
     Gtk.set_stack_even(p.stack, 0)
+    Gtk.css(p.stack, c"set-stack")
     let made = [set_looks(mut p), set_library(mut p), set_runners(mut p), set_downloads(mut p), set_updates(mut p), set_about(mut p)]
     for i in 0..6 {
         Gtk.valign(made[i], START)
