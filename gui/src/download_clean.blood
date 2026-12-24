@@ -99,7 +99,7 @@ pub fn dl_offer_cleanup(setup: str, title: str) -> bool needs { Gtk } {
     }
     if !offered { return false }
     dl_clean_keep_note()
-    dl_toast(if title.is_empty() { "Added to your library" } else { "Added $title" }, c"Clean up installer…", c"app.dl-clean")
+    dl_toast("$title is ready to play", c"Clean up installer…", c"app.dl-clean")
     true
 }
 

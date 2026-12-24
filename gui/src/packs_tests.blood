@@ -18,6 +18,7 @@ test "installer titles drop tags and versions" {
     assert clean_title("Hollow Garden (v1.2.3 + 2 DLCs, MULTi9) [Some Repack]") == "Hollow Garden"
     assert clean_title("Hollow.Garden.v1.2") == "Hollow Garden"
     assert clean_title("Tide – v2.0 [x]") == "Tide" && clean_title("V Rising") == "V Rising"
+    assert clean_title("Fallout 3 1.7 Deluxe") == "Fallout 3" && clean_title("F1 2019") == "F1 2019" && clean_title("Tide build 1234") == "Tide"
     assert clean_title("[only tags]") == "" && clean_title("Ōkami HD") == "Ōkami HD"
 }
 
@@ -25,7 +26,12 @@ test "an installer is named by itself, then its folder, but never by the shared 
     let roots: Vec<str> = ["/home/u/Downloads"]
     assert pack_title("/home/u/Downloads/Hollow_Garden [x]/setup.exe", roots) == "Hollow Garden"
     assert pack_title("/home/u/Downloads/setup.exe", roots) == ""
-    assert pack_title("/home/u/Downloads/setup_tetra_(64bit).exe", roots) == "tetra"
+    assert pack_title("/home/u/Downloads/setup_tetra_(64bit).exe", roots) == "Tetra"
+    assert pack_title("/home/u/Downloads/Summit 1.2/setup.exe", roots) == "Summit" && pack_title("/home/u/Downloads/Portal 2/setup.exe", roots) == "Portal 2"
+    assert pack_title("/home/u/Downloads/setup_game_1.0.exe", roots) == "Game"
+    assert pack_title("/home/u/Downloads/setup_heroes_of_iron_iii_1.5.78.11833_(64bit)_(51754).exe", roots) == "Heroes of Iron III"
+    assert pack_title("/home/u/Downloads/SummitSetup.exe", roots) == "Summit" && pack_title("/home/u/Downloads/Summit-2-Setup-1.0.exe", roots) == "Summit 2"
+    assert pack_title("/home/u/Downloads/setup-half-life.exe", roots) == "Half Life" && pack_title("/home/u/Downloads/Half-Life 2 Setup.exe", roots) == "Half-Life 2"
 }
 
 test "a title picks its installer only when one fits" {

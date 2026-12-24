@@ -4,57 +4,76 @@ pub const A_SETUP_LOG: u64 = 53
 const LIST_SETUPS: u64 = 0
 const LIST_GAMES: u64 = 1
 const ROW_PX: i32 = 56
+const CASE_W: i32 = 150
+const CASE_H: i32 = 200
 
 priv fn setup_frame(mut u: Ui) -> u64 needs { Gtk, Cb } {
-    let (frame, art, pic) = cover(DRAW_SETUP, 150, 200)
+    let (frame, art, pic) = cover(DRAW_SETUP, CASE_W, CASE_H)
     Gtk.css(frame, c"setup-cover")
-    Gtk.m_top(frame, 16)
-    Gtk.m_bottom(frame, 24)
-    u.setup.frame = frame
     u.setup.art = art
     u.setup.pic = pic
-    frame
+    let whole = Gtk.overlay()
+    Gtk.halign(whole, CENTER)
+    u.setup.disc = canvas(DRAW_DISC, DISC_W, DISC_H)
+    Gtk.overlay_child(whole, u.setup.disc)
+    Gtk.overlay_add(whole, frame)
+    Gtk.m_top(whole, 8)
+    Gtk.m_bottom(whole, 16)
+    u.setup.frame = whole
+    whole
 }
 
 priv fn prefix_field(mut u: Ui) -> u64 needs { Gtk, Cb } {
-    u.prefix_box = vbox(6, c"prefix")
+    u.prefix_box = vbox(0, c"prefix")
     Gtk.size_req(u.prefix_box, 400, -1)
     Gtk.halign(u.prefix_box, CENTER)
-    Gtk.m_top(u.prefix_box, 22)
+    Gtk.m_top(u.prefix_box, 14)
+    let field = vbox(5, c"field")
     let name = text(c"Wine prefix", c"field-name")
-    Gtk.append(u.prefix_box, name)
+    Gtk.append(field, name)
     let row = hbox(8, c"prefix-row")
     u.prefix = Gtk.entry()
-    Gtk.entry_hint(u.prefix, c"Shared")
     Gtk.tooltip(u.prefix, c"The folder that holds this game's Windows drive")
     Gtk.label_mnemonic(name, u.prefix)
     Gtk.append(row, grow(u.prefix))
     Gtk.append(row, button(c"Browse…", c"line", c"app.prefix"))
-    Gtk.append(u.prefix_box, row)
-    Gtk.append(u.prefix_box, rt_setup_field())
+    Gtk.append(field, row)
+    Gtk.append(u.prefix_box, rt_setup_field(field))
     u.prefix_box
 }
 
 priv fn install_actions(mut u: Ui) -> u64 needs { Gtk } {
-    let acts = hbox(8, c"install-acts")
-    Gtk.halign(acts, CENTER)
-    Gtk.m_top(acts, 22)
+    let all = vbox(8, c"install-acts")
+    Gtk.halign(all, CENTER)
+    Gtk.m_top(all, 22)
+    let first = hbox(8, c"install-main")
+    Gtk.halign(first, CENTER)
     u.again = button(c"Check again", c"go", c"app.doctor")
-    u.run = button(c"Run installer", c"go", c"app.run")
-    u.last = button(c"Choose game file…", c"go", c"app.installed")
-    u.setup.dress = button(c"Find cover", c"line", c"app.setup-look")
-    Gtk.tooltip(u.setup.dress, c"Look the title up on Steam")
+    u.run = button(c"Install", c"go", c"app.run")
+    Gtk.css(u.run, c"big")
+    u.last = button(c"Choose game file…", c"line", c"app.installed")
     u.pick = button(c"Choose installer…", c"go", c"app.setup")
-    u.setup.downloads = button(c"Scan Downloads", c"plain", c"app.scan-downloads")
-    u.scan_btn = button(c"Scan folder…", c"plain", c"app.scan")
     u.setup.stop = button(c"Stop installer", c"line", c"app.stop-setup")
+    Gtk.css(u.setup.stop, c"big")
+    for b in [u.again, u.run, u.pick, u.last, u.setup.stop] {
+        Gtk.valign(b, CENTER)
+        Gtk.append(first, b)
+    }
+    let more = hbox(4, c"install-more")
+    Gtk.halign(more, CENTER)
+    u.scan_btn = button(c"Look in a folder…", c"plain", c"app.scan")
+    u.setup.dress = button(c"Find cover", c"plain", c"app.setup-look")
+    Gtk.tooltip(u.setup.dress, c"Look the title up on Steam")
     u.setup.back = button(c"All installers", c"plain", c"app.setup-back")
     u.setup.free = button(c"Cancel", c"plain", c"app.setup-free")
-    for b in [u.again, u.last, u.run, u.setup.dress, u.pick, u.setup.downloads, u.scan_btn, u.setup.back, u.setup.free, u.setup.stop] {
+    u.setup.more = more
+    for b in [u.setup.back, u.setup.dress, u.scan_btn, u.setup.free] {
         Gtk.valign(b, CENTER)
-        Gtk.append(acts, b)
+        Gtk.append(more, b)
     }
-    acts
+    Gtk.append(all, first)
+    Gtk.append(all, more)
+    all
 }
 
 priv fn row_list(what: u64) -> (u64, u64) needs { Gtk, Cb } {
@@ -119,17 +138,18 @@ pub fn install_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     u.setup.games = games
     u.setup.game_list = game_list
     Gtk.append(col, games)
+    Gtk.append(col, install_actions(mut u))
     Gtk.append(col, prefix_field(mut u))
     rc_summary(col)
-    Gtk.append(col, install_actions(mut u))
     sc
 }
 
 pub fn fold_install(low: bool) needs { Gtk } {
     let u = ui()
-    Gtk.size_req(u.setup.art, if low { 60 } else { 150 }, if low { 80 } else { 200 })
-    Gtk.m_top(u.setup.frame, if low { 0 } else { 16 })
-    Gtk.m_bottom(u.setup.frame, if low { 12 } else { 24 })
+    Gtk.size_req(u.setup.art, if low { CASE_W * 2 / 5 } else { CASE_W }, if low { CASE_H * 2 / 5 } else { CASE_H })
+    Gtk.size_req(u.setup.disc, if low { DISC_W * 2 / 5 } else { DISC_W }, if low { DISC_H * 2 / 5 } else { DISC_H })
+    Gtk.m_top(u.setup.frame, if low { 0 } else { 8 })
+    Gtk.m_bottom(u.setup.frame, if low { 8 } else { 16 })
     Gtk.label_lines(u.setup_name, if low { 1 } else { 2 })
     Gtk.label_wrap(u.setup_name, if low { 0 } else { 1 })
     size_lists()
@@ -206,7 +226,10 @@ priv fn look_through(dir: str, quiet: bool) needs { Gtk, Cb } {
 
 pub fn scanned(dir: str, turn: u64, quiet: bool, paths: Option<Vec<str>>, wrong: str) needs { Gtk, Cb } {
     let current = std.hot.with_box_mut<S, bool>(st()) { mut s =>
-        if s.scan_turn == turn { s.scanning = false }
+        if s.scan_turn == turn {
+            s.scanning = false
+            s.looked = true
+        }
         s.scan_turn == turn
     }
     if !current { return }
@@ -219,6 +242,12 @@ pub fn scanned(dir: str, turn: u64, quiet: bool, paths: Option<Vec<str>>, wrong:
         let _ = dl_reviewed(dir, false)
         fill_setups()
         sync_install()
+        return
+    }
+    let shared = downloads()
+    if quiet && ps.is_empty() && !shared.is_empty() && dir != shared && !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.dl.reviewing != 0 }) {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.scan_dir = shared.clone() }
+        look_through(shared, true)
         return
     }
     remember(dir)
@@ -235,7 +264,8 @@ pub fn scanned(dir: str, turn: u64, quiet: bool, paths: Option<Vec<str>>, wrong:
     }
     sync_install()
     let on_page = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 1 && s.setup.is_empty() && !s.found.is_empty() }
-    if !quiet && on_page { enter_list(ui().scan_list) }
+    let waiting = Gtk.focused(ui().win) == ui().tab_install
+    if on_page && (!quiet || waiting) { enter_list(ui().scan_list) }
     read_next()
 }
 
@@ -284,7 +314,7 @@ priv fn shown_title(path: str) -> str needs { Gtk } {
     if t.is_empty() { base_name(path) } else { t }
 }
 
-priv fn cover_of(path: str) -> str needs { Gtk } {
+pub fn cover_of(path: str) -> str needs { Gtk } {
     let c = std.hot.with_box_mut<S, str>(st()) { mut s => if s.matched.get_view(path) is .Some(m) { m.cover.clone() } else { "" } }
     if !c.is_empty() && is_file(c) { c } else { "" }
 }
@@ -392,7 +422,7 @@ pub fn leave_setup() needs { Gtk, Cb } {
     if busy || was.is_empty() { return }
     sync_install()
     let any = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.found.is_empty() }
-    if any { enter_list(ui().scan_list) }
+    if any { enter_list(ui().scan_list) } else { let _ = Gtk.focus(ui().pick) }
 }
 
 pub fn dress_setup() needs { Gtk, Cb } {
@@ -432,45 +462,12 @@ pub fn drop_carried() needs { Gtk, Cb } {
     sync_install()
 }
 
-pub fn ask_games() needs { Gtk, Cb } {
-    let (prefix, path) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.install_prefix.clone(), s.setup.clone()) }
-    let _ = engine(["candidates", prefix], Job.Candidates { setup: path })
-}
-
-pub fn games_landed(setup: str, ok: bool, said: str) needs { Gtk, Cb } {
-    let list = if ok { (try parse_paths(said)).ok() } else { Option<Vec<str>>.None }
-    let .Some(all) = list else { return }
-    let kept = std.hot.with_box_mut<S, Vec<str>>(st()) { mut s =>
-        if s.setup != setup || !s.installed { return [] }
-        let out: Vec<str> = []
-        for p in all {
-            let have = false
-            for g in s.games { if g.path == p { have = true } }
-            if !have && out.len() < 12 { out.push(p.clone()) }
-        }
-        s.exes = out.clone()
-        out
-    }
-    if kept.is_empty() { return }
+pub fn fill_programs() needs { Gtk } {
     let u = ui()
+    let kept = std.hot.with_box_mut<S, Vec<str>>(st()) { mut s => s.exes.clone() }
     Gtk.listbox_clear(u.setup.game_list)
     for p in kept { let _ = found_row(u.setup.game_list, base_name(p), folder(inside_drive(p))) }
     size_lists()
-    sync_install()
-    let free = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 1 && s.dlg.win == 0 }
-    if free { enter_list(u.setup.game_list) }
-}
-
-pub fn add_installed(path: str) needs { Gtk, Cb } {
-    let (prefix, setup) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.install_prefix.clone(), s.setup.clone()) }
-    open_dialog(Option<Game>.None, path, prefix)
-    let d = dlg()
-    if d.win == 0 || setup.is_empty() { return }
-    std.hot.with_box_mut<S, ()>(st()) { mut s => s.dlg_setup = true }
-    let title = title_of(setup)
-    if !title.is_empty() { type_in(d.title, title) }
-    let art = cover_of(setup)
-    if !art.is_empty() { type_in(d.cover, art) }
 }
 
 @c_fn("naz_row")
@@ -484,12 +481,12 @@ pub fn on_row(_l: u64, row: u64, what: u64) needs { Gtk, Cb } {
         if at < s.found.len() { s.found[at].clone() } else { "" }
     }
     if path.is_empty() { return }
-    if what == LIST_GAMES { add_installed(path) } else { choose_setup(path) }
+    if what == LIST_GAMES { land_game(path) } else { choose_setup(path) }
 }
 
 pub fn installer_failed(wrong: str) needs { Gtk, Cb } {
     let head = "The installer didn't finish"
-    let body = "Nothing was added to your library. You can run it again."
+    let body = "Nothing was added to your library. You can install it again."
     let log = std.hot.with_box_mut<S, str>(st()) { mut s => s.installer_log.clone() }
     if log.is_empty() || !is_file(log) || !wrong.contains("The installer ") {
         complain(head, body, wrong)
@@ -538,60 +535,60 @@ pub fn sync_setup_art() needs { Gtk, Cb } {
 pub fn sync_install() needs { Gtk, Cb } {
     let u = ui()
     let (setup, scanning, busy, done, wine) = std.hot.with_box_mut<S, (str, bool, bool, bool, bool)>(st()) { mut s =>
-        (s.setup.clone(), s.scanning, s.installing, s.installed, windows_ready(s))
+        (s.setup.clone(), s.scanning, s.installing || s.landing.is_some(), s.installed, windows_ready(s))
     }
     let (some, games, note, carried, pack) = std.hot.with_box_mut<S, (bool, bool, str, str, Option<Pack>)>(st()) { mut s =>
         let c = if s.carried is .Some(m) { m.title.clone() } else { "" }
         (!s.found.is_empty(), !s.exes.is_empty(), s.scan_note.clone(), c, s.packs.lookup(s.setup))
     }
-    let (dir, missing) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.scan_dir.clone(), if pack is .Some(p) { p.incomplete } else { false }) }
+    let missing = if pack is .Some(p) { p.incomplete } else { false }
     let halting = is_stopping(STOP_SETUP)
+    let (seen, own, wrong, landing) = std.hot.with_box_mut<S, (bool, bool, bool, bool)>(st()) { mut s => (s.looked, s.settings.own_prefix, !s.install_wrong.is_empty(), s.landing.is_some()) }
     let chosen = !setup.is_empty()
     let ready = chosen && wine
     let shelf = wine && some && !chosen
     let bare = wine && !chosen && !busy
-    show(u.scenes[DISC], !chosen && !shelf || !wine)
+    let hold = bare && !shelf && scanning && !seen
+    let idle = ready && !busy && !done
+    show(u.scenes[DISC], !chosen && !shelf && !hold || !wine)
     show(u.setup.frame, ready)
-    put(u.setup_name, if !wine { "Install Wine first" } else if chosen { shown_title(setup) } else if !carried.is_empty() { "Choose the installer for $carried" } else if shelf { "Choose an installer" } else { "Install a Windows game" })
+    put(u.setup_name, if !wine { "Install Wine first" } else if chosen { shown_title(setup) } else if !carried.is_empty() { "Choose the installer for $carried" } else if shelf { "Choose an installer" } else if hold { "" } else { "Install a Windows game" })
     hint(u.setup_name, if chosen { shown_title(setup) } else { "" })
     put(u.setup.size, if pack is .Some(p) { pack_text(p) } else { "" })
-    show(u.setup.size, ready && pack.is_some() && !busy && !done)
+    show(u.setup.size, idle && pack.is_some())
     put(u.setup_path, if chosen { short(setup) } else { "" })
     hint(u.setup_path, setup)
-    show(u.setup_path, ready && !done)
-    show(u.setup.warn, ready && missing && !busy && !done)
-    put(u.run_note, if halting { "Stopping the installer." } else if busy { rc_run_note(rt_setup_note()) } else if !wine { "Your package manager has it. You can also get a runner from a Windows game's Compatibility settings." } else if done && games { "Which file starts the game?" } else if done { "Installer closed. Now add the game it installed." } else { "" })
+    show(u.setup_path, idle)
+    show(u.setup.warn, idle && missing)
+    let question = if wrong { "Setup reported a problem, so the game may be incomplete. Which one starts the game?" } else { "Which one starts the game?" }
+    put(u.run_note, if halting { "Stopping the installer" } else if landing { "Adding it to your library" } else if busy { phase_note() } else if !wine { "Your package manager has it. You can also get a runner from a Windows game's Compatibility settings." } else if done && games { question } else if done { "Setup finished without installing anything new." } else { "" })
     show(u.run_row, busy || done || !wine)
-    show(u.run_spin, busy)
+    show(u.run_spin, false)
     put(u.scan_note, note)
     show(u.scan_note, bare && !note.is_empty())
     show(u.scan_wrap, shelf)
     show(u.setup.games, ready && done && games && !busy)
     show(u.again, !wine && !busy)
-    show(u.prefix_box, ready && !busy && !done)
+    show(u.prefix_box, idle)
+    provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, if own { c"A separate one for this game" } else { c"The shared one" }) }
     show(u.last, ready && done && !busy)
     Gtk.button_label(u.last, if games { c"Another file…" } else { c"Choose game file…" })
-    swap_class(u.last, c"go", !games)
-    swap_class(u.last, c"line", games)
     show(u.run, ready && !busy)
-    Gtk.button_label(u.run, if done { c"Run again" } else { c"Run installer" })
-    swap_class(u.run, c"go", !done)
-    swap_class(u.run, if done && games { c"plain" } else { c"line" }, done)
-    swap_class(u.run, if done && games { c"line" } else { c"plain" }, false)
-    show(u.setup.stop, busy)
+    Gtk.button_label(u.run, if done { c"Run again" } else { c"Install" })
+    swap_class(u.run, c"go", !done || !games)
+    swap_class(u.run, c"line", done && games)
+    show(u.setup.stop, busy && !landing)
     enable(u.setup.stop, !halting)
-    show(u.setup.dress, ready && !busy && !done)
-    show(u.pick, wine && !busy && !(chosen && some))
-    Gtk.button_label(u.pick, if chosen { c"Change…" } else if shelf { c"Choose file…" } else { c"Choose installer…" })
-    swap_class(u.pick, c"go", !chosen && !shelf)
+    show(u.setup.dress, idle && cover_of(setup).is_empty())
+    show(u.pick, wine && !busy && !chosen && !hold)
+    Gtk.button_label(u.pick, if shelf { c"Choose file…" } else { c"Choose installer…" })
+    swap_class(u.pick, c"go", !shelf)
     swap_class(u.pick, c"line", shelf)
-    swap_class(u.pick, c"plain", chosen)
-    show(u.setup.downloads, bare && !some && dir.is_empty() && !downloads().is_empty())
-    enable(u.setup.downloads, !scanning)
-    show(u.scan_btn, bare)
-    Gtk.button_label(u.scan_btn, if shelf { c"Change folder…" } else { c"Scan folder…" })
+    show(u.scan_btn, bare && !hold)
+    Gtk.button_label(u.scan_btn, if shelf { c"Change folder…" } else { c"Look in a folder…" })
     enable(u.scan_btn, !scanning)
-    show(u.setup.back, ready && some && !busy)
+    show(u.setup.back, ready && !busy)
+    Gtk.button_label(u.setup.back, if some { c"All installers" } else { c"Choose another" })
     show(u.setup.free, bare && !carried.is_empty())
     sync_setup_art()
     rc_sum()

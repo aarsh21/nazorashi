@@ -30,6 +30,7 @@ live() {
     while test ! -e "$MOCK/end-$1"; do sleep 0.05; done
     code=$(cat "$MOCK/end-$1")
     test "$code" != 1 || echo 'The installer exited with code 1.' >&2
+    if test "$1$code" = installer0; then jq -n --arg dir "$HOME/Game" '{prefix: "/p", programs: [$dir + "/Ember.exe", $dir + "/Dusk.exe"], best: "", problem: ""}'; fi
     exit "$code"
 }
 case "$1" in
@@ -38,7 +39,6 @@ case "$1" in
             runners: [{name: "Wine-GE 8-26", path: $game, kind: "wine"}, {name: "Wine 9", path: "/bin/true", kind: "wine"}]}' ;;
     play) live game ;;
     install) live installer ;;
-    candidates) jq -n --arg game "$HOME/Game/Ember.exe" '[$game]' ;;
     stop)
         if test -e "$MOCK/refuse"; then
             echo 'It has no process to stop.' >&2
@@ -140,8 +140,6 @@ expect 'stop ' 3
 sleep 0.8
 
 act install
-act scan-downloads
-sleep 0.6
 xdotool key Return
 sleep 0.6
 shot ready
@@ -156,7 +154,6 @@ agree
 expect 'stop installer' 1
 sleep 0.8
 shot installer-stopped
-expect 'candidates' 0
 act run
 expect 'install ' 2
 printf 1 > "$MOCK/end-installer"
@@ -167,11 +164,9 @@ sleep 0.5
 act run
 expect 'install ' 3
 printf 0 > "$MOCK/end-installer"
-expect 'candidates' 1
-sleep 0.8
+sleep 1
+shot which
 xdotool key Return
-sleep 0.8
-act d-save
 expect 'runtime-save ' 1
 "$real" list | jq -e 'length == 2' >/dev/null
 id=$("$real" list | jq -r '.[] | select(.path | endswith("Ember.exe")) | .id')

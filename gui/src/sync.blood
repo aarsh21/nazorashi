@@ -171,11 +171,10 @@ pub fn sync_shelf() needs { Gtk, Cb } {
 
 pub fn sync_wine() needs { Gtk, Cb } {
     let u = ui()
-    let (known, ready, prefix) = std.hot.with_box_mut<S, (bool, bool, str)>(st()) { mut s => (s.wine_known, windows_ready(s), s.shared_prefix.clone()) }
+    let (known, ready) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.wine_known, windows_ready(s)) }
     if !known { return }
     swap_class(u.gear_dot, c"in", !ready)
     hint(u.gear, if ready { "Settings (Ctrl+,)" } else { "Nothing here can run Windows games. Open Settings (Ctrl+,)" })
-    if !prefix.is_empty() { provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, cs("Shared, ${short(prefix)}")) } }
     set_sync()
     sync_install()
     sync_stage()

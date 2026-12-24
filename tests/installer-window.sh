@@ -4,7 +4,7 @@ root=$(mktemp -d)
 export HOME="$root" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
 export NAZORASHI_OFFLINE=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
 export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
-prefix="$root/data/nazorashi/wineprefix"
+prefix="$root/data/nazorashi/prefixes/fixture"
 pack="$root/Fixture [FitGirl Repack]"
 game="$prefix/drive_c/Test Game"
 mkdir -p "$pack"
@@ -43,12 +43,10 @@ choose 'Choose an installer' "$pack/setup.exe"
 activate run
 timeout 60 sh -c 'until test -s "$1"; do sleep 0.2; done' sh "$game/play.exe"
 cmp "$pack/data.bin" "$game/play.exe"
+timeout 30 sh -c 'until test -s "$1"; do sleep 0.2; done' sh "$root/data/nazorashi/library.json"
 sleep 1
-activate installed
-choose 'Choose the game' "$game/play.exe"
-activate d-save
-sleep 1
-build/nazorashi-engine list | jq -e --arg prefix "$prefix" 'length == 1 and .[0].prefix == $prefix' >/dev/null
+test ! -e "$game/played.txt"
+build/nazorashi-engine list | jq -e --arg prefix "$prefix" --arg path "$game/play.exe" 'length == 1 and .[0].prefix == $prefix and .[0].path == $path and .[0].title == "Fixture" and .[0].source == "Installed"' >/dev/null
 activate play
 timeout 20 sh -c 'until test -s "$1"; do sleep 0.2; done' sh "$game/played.txt"
 test "$(cat "$game/played.txt")" = ok

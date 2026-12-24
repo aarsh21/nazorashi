@@ -122,6 +122,8 @@ pub struct Setup {
     pub back: u64 = 0
     pub free: u64 = 0
     pub stop: u64 = 0
+    pub more: u64 = 0
+    pub disc: u64 = 0
 }
 
 @derive(Copy, Default)
@@ -161,7 +163,7 @@ pub enum Job {
     Install
     Scan { dir: str, turn: u64, quiet: bool }
     Inspect { path: str, queued: bool }
-    Candidates { setup: str }
+    Installed { land: Landing }
     Lookup { turn: u64 }
     ListingOpened
     Magnet { id: u64, turn: u64 }
@@ -187,7 +189,6 @@ pub struct S {
     pub dlg: Dlg = Dlg {}
     pub dlg_id: str = ""
     pub dlg_guess: str = ""
-    pub dlg_setup: bool = false
     pub dir: str = ""
     pub dark: bool = false
     pub closed: bool = false
@@ -236,6 +237,11 @@ pub struct S {
     pub installed: bool = false
     pub install_prefix: str = ""
     pub install_runner: str = ""
+    pub install_phase: str = ""
+    pub install_wrong: str = ""
+    pub landing: Option<Landing> = .None
+    pub disc: Disc = Disc {}
+    pub looked: bool = false
     pub new_runner: str = ""
     pub new_path: str = ""
     pub scenes: [u64; 3] = [0, 0, 0]

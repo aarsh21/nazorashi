@@ -639,7 +639,7 @@ pub fn rt_setup_command(setup: str, prefix: str) -> Vec<str> needs { Gtk } {
         s.install_runner = rt_setup_runner(s.runners, s.wine, at)
         s.install_runner.clone()
     }
-    rc_setup_args(setup, prefix, extra, rc_arguments(), runner)
+    rc_setup_args(setup, prefix, extra, rc_arguments(), runner, title_of(setup))
 }
 
 pub fn rt_setup_runners(old: Vec<RtRunner>) needs { Gtk } {
@@ -676,9 +676,4 @@ pub fn rt_setup_reset() needs { Gtk } {
     Gtk.rt_drop_set(f.runner, 0)
     rc_reset()
     Gtk.expander_set(f.more, 0)
-}
-
-pub fn rt_setup_note() -> str needs { Gtk } {
-    let first = std.hot.with_box_mut<S, bool>(st()) { mut s => s.rt.extra.directx || s.rt.extra.vcredist }
-    if first { "Winetricks runs first, then the installer opens. Note the folder it installs to." } else { "The installer is open. Note the folder it installs to." }
 }

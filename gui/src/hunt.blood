@@ -1,6 +1,6 @@
 namespace naz
 
-pub const T_HUNT: u64 = 810
+pub const T_HUNT: u64 = 815
 
 const HUNT_AT_ONCE: u64 = 4
 const HUNT_WAIT_MS: u32 = 1200

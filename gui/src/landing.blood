@@ -1,0 +1,164 @@
+namespace naz
+
+pub const T_PHASE: u64 = 810
+pub const T_LOOKED: u64 = 811
+pub const T_LANDED: u64 = 812
+const SETTLE_MS: u32 = 520
+pub const PHASE_MS: u32 = 300
+const LOOK_MS: u32 = 250
+const SHOWN_PROGRAMS: u64 = 12
+
+@derive(std.Json, Eq)
+pub struct SetupReport {
+    pub prefix: str
+    pub programs: Vec<str>
+    pub best: str = ""
+    pub problem: str = ""
+}
+
+@derive(Eq)
+pub struct Landing {
+    pub title: str
+    pub path: str
+    pub setup: str
+}
+
+pub fn setup_report(s: str) -> SetupReport fails { std.json.Bad } { std.json.decode<SetupReport>(s)? }
+
+pub fn phase_text(phase: str, extras: bool, quiet: bool) -> str {
+    match phase {
+        "finish" => "Finishing up",
+        "setup" => if quiet { "Setup is running. It may not open a window." } else { "Follow the steps in the setup window" },
+        _ => if extras { "Adding the Windows files you chose" } else { "Getting Windows ready" },
+    }
+}
+
+pub fn phase_note() -> str needs { Gtk } {
+    let (phase, extras) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.install_phase.clone(), s.rt.extra.directx || s.rt.extra.vcredist) }
+    phase_text(phase, extras, !rc_arguments().is_empty())
+}
+
+pub fn phase_tick() -> i32 needs { Gtk, Cb } {
+    if !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing }) { return 0 }
+    let phase = read_note("${data_folder()}/install-phase").trim().clone()
+    let changed = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if phase.is_empty() || s.install_phase == phase { return false }
+        s.install_phase = phase.clone()
+        true
+    }
+    if changed { sync_install() }
+    1
+}
+
+pub fn first_look() needs { Gtk, Cb } {
+    let fresh = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if s.looked { return false }
+        s.scanning
+    }
+    if fresh { let _ = Gtk.g_timeout(LOOK_MS, Cb.timer(), T_LOOKED) } else { looked() }
+}
+
+pub fn looked() needs { Gtk, Cb } {
+    let was = std.hot.with_box_mut<S, bool>(st()) { mut s => std.mem.replace(mut s.looked, true) }
+    if !was { sync_install() }
+}
+
+pub fn setup_done(said: str) needs { Gtk, Cb } {
+    Gtk.present(ui().win)
+    let report = (try setup_report(said)).ok() ?? SetupReport { prefix: "", programs: [] }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        if !report.prefix.is_empty() { s.install_prefix = report.prefix.clone() }
+        s.install_wrong = report.problem.clone()
+        s.exes = report.programs.slice(0, std.num.min(report.programs.len(), SHOWN_PROGRAMS)).clone()
+    }
+    if !report.best.is_empty() {
+        land_game(report.best)
+        return
+    }
+    ask_which()
+}
+
+priv fn ask_which() needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.installed = true }
+    disc_rest()
+    fill_programs()
+    sync_install()
+    let some = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.exes.is_empty() }
+    if !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 1 && s.dlg.win == 0 }) { return }
+    if some { enter_list(ui().setup.game_list) } else { let _ = Gtk.focus(ui().run) }
+}
+
+pub fn land_game(path: str) needs { Gtk, Cb } {
+    let (prefix, setup, busy) = std.hot.with_box_mut<S, (str, str, bool)>(st()) { mut s => (s.install_prefix.clone(), s.setup.clone(), s.landing.is_some()) }
+    if busy || setup.is_empty() { return }
+    let known = title_of(setup)
+    let title = if known.is_empty() { guess_title(path) } else { known }
+    let land = Landing { title: title.clone(), path: path.clone(), setup: setup.clone() }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.landing = .Some(land.clone()) }
+    sync_install()
+    let have = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        for g in s.games { if g.path == path { return true } }
+        false
+    }
+    if have {
+        landed(land, true, "")
+        return
+    }
+    let args: Vec<str> = ["add", path.clone(), title, prefix, keep_cover(cover_of(setup)), "", "", "Installed", "", ""]
+    if !engine(args, Job.Installed { land: land.clone() }) { landed(land, false, MISSING) }
+}
+
+pub fn landed(land: Landing, ok: bool, wrong: str) needs { Gtk, Cb } {
+    if !ok {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.landing = .None }
+        ask_which()
+        complain("${land.title} wasn't added", "The game is installed. Choose its file to try again.", wrong)
+        return
+    }
+    disc_rest()
+    sync_install()
+    let moving = std.hot.with_box_mut<S, bool>(st()) { mut s => s.disc.ticking && s.tab == 1 }
+    if moving { let _ = Gtk.g_timeout(SETTLE_MS, Cb.timer(), T_LANDED) } else { land_now() }
+}
+
+pub fn land_now() needs { Gtk, Cb } {
+    let .Some(land) = (std.hot.with_box_mut<S, Option<Landing>>(st()) { mut s => s.landing.clone() }) else { return }
+    let free = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.new_runner = s.install_runner.clone()
+        s.new_path = land.path.clone()
+        s.setup = ""
+        s.installed = false
+        s.exes = []
+        s.look_for = ""
+        s.look_setup = ""
+        s.query = ""
+        s.favorites = false
+        s.lib.collection = ""
+        s.dlg.win == 0
+    }
+    sync_install()
+    if free { land_in_library() }
+    if !dl_offer_cleanup(land.setup, land.title) { toast("${land.title} is ready to play") }
+    refresh()
+}
+
+pub fn land_shown() -> bool needs { Gtk, Cb } {
+    let landing = std.hot.with_box_mut<S, Option<Landing>>(st()) { mut s => if s.setup.is_empty() { std.mem.take(mut s.landing) } else { .None } }
+    let .Some(land) = landing else { return false }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        for g in s.games { if g.path == land.path { s.selected = g.id.clone() } }
+    }
+    sync_shelf()
+    if home_free() { let _ = Gtk.focus(ui().play) }
+    true
+}
+
+test "setup progress uses plain words for the real phase" {
+    assert phase_text("setup", false, false).contains("setup window") && !phase_text("setup", false, true).contains("steps")
+    assert phase_text("finish", true, true) == "Finishing up" && phase_text("prepare", true, false) != phase_text("prepare", false, false)
+}
+
+test "an install report decodes and tolerates what it doesn't know" {
+    let r = setup_report("{\"prefix\":\"/p\",\"programs\":[\"/p/a.exe\"],\"best\":\"/p/a.exe\",\"problem\":\"\",\"later\":1}")?
+    assert r.best == "/p/a.exe" && r.programs.len() == 1 && (try setup_report("nothing")).is_err()
+}

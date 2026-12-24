@@ -39,7 +39,7 @@ pub fn rc_pick_field(page: u64) needs { Gtk } {
     let nothing: [u64; 1] = [0]
     let d = Gtk.dropdown(nothing)
     Gtk.css(d, c"rt-pick")
-    let row = rc_labelled(c"Recipe", d)
+    let row = rc_labelled(c"Saved settings", d)
     Gtk.visible(row, 0)
     Gtk.append(page, row)
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.rc.w = RcUi { pick_row: row, pick: d } }
@@ -57,8 +57,8 @@ pub fn rc_args_field(page: u64) needs { Gtk } {
 
     w.acts = hbox(4, c"rc-acts")
     Gtk.size_req(w.acts, -1, 36)
-    w.update = button(c"Update recipe", c"line", c"app.rc-update")
-    w.save = button(c"Save recipe…", c"line", c"app.rc-save")
+    w.update = button(c"Update", c"line", c"app.rc-update")
+    w.save = button(c"Save settings…", c"line", c"app.rc-save")
     w.remove = button(c"Delete", c"plain", c"app.rc-remove")
     w.clear = button(c"Clear", c"plain", c"app.rc-clear")
     w.undo = button(c"Undo delete", c"line", c"app.rc-undo")
@@ -74,7 +74,7 @@ pub fn rc_args_field(page: u64) needs { Gtk } {
     Gtk.append(line_up, button(c"Save", c"line", c"app.rc-keep"))
     Gtk.append(line_up, button(c"Cancel", c"plain", c"app.rc-cancel"))
     w.name_row = vbox(5, c"field")
-    let l = text(c"Recipe name", c"field-name")
+    let l = text(c"Name for these settings", c"field-name")
     Gtk.label_mnemonic(l, w.name)
     Gtk.append(w.name_row, l)
     Gtk.append(w.name_row, line_up)

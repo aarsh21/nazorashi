@@ -9,6 +9,7 @@ pub const DRAW_FOUND: u64 = 7
 pub const DRAW_LOOK: u64 = 8
 pub const DRAW_SETUP: u64 = 9
 pub const DRAW_SCENE: u64 = 10
+pub const DRAW_DISC: u64 = 40
 
 pub const CARTRIDGE: u64 = 0
 pub const DISC: u64 = 1

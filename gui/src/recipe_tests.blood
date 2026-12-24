@@ -41,12 +41,12 @@ test "arguments the engine would misread are caught" {
 }
 
 test "arguments reach the engine as one string" {
-    assert rc_setup_args("/s.exe", "/p", RtInstall {}, "", "").len() == 3
-    let args = rc_setup_args("/s.exe", "/p", RtInstall { memory: true }, "/S \"/D=C:\\A B\"", "")
-    assert args.len() == 4 && args[3] == "{\"memory\":true,\"directx\":false,\"vcredist\":false,\"arguments\":\"/S \\\"/D=C:\\\\A B\\\"\",\"runner\":\"\"}"
+    assert rc_setup_args("/s.exe", "/p", RtInstall {}, "", "", "").len() == 3
+    let args = rc_setup_args("/s.exe", "/p", RtInstall { memory: true }, "/S \"/D=C:\\A B\"", "", "")
+    assert args.len() == 4 && args[3] == "{\"memory\":true,\"directx\":false,\"vcredist\":false,\"arguments\":\"/S \\\"/D=C:\\\\A B\\\"\",\"runner\":\"\",\"title\":\"\"}"
 }
 
 test "the installer runner is sent only when chosen" {
-    let args = rc_setup_args("/s.exe", "/p", RtInstall {}, "", "/r/a b/proton")
+    let args = rc_setup_args("/s.exe", "/p", RtInstall {}, "", "/r/a b/proton", "")
     assert args.len() == 4 && std.json.decode<RcInstall>(args[3])?.runner == "/r/a b/proton"
 }
