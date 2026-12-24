@@ -571,7 +571,7 @@ pub fn sync_install() needs { Gtk, Cb } {
     show(u.setup.games, ready && done && games && !busy)
     show(u.again, !wine && !busy)
     show(u.prefix_box, idle)
-    provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, if own { c"A separate one for this game" } else { c"The shared one" }) }
+    Gtk.entry_hint(u.prefix, if own { c"A separate one for this game" } else { c"The shared one" })
     show(u.last, ready && done && !busy)
     Gtk.button_label(u.last, if games { c"Another file…" } else { c"Choose game file…" })
     show(u.run, ready && !busy)
