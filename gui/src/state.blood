@@ -171,6 +171,7 @@ pub enum Job {
     DlClean
     Art { id: str, path: str }
     DcDetails { turn: u64 }
+    GpMatched
     GpSize { root: str }
     GpHero { id: str, path: str, part: str }
     DcShot { turn: u64, at: u64, large: bool, path: str, part: str }

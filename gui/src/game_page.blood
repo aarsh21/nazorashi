@@ -47,6 +47,8 @@ pub struct Gp {
     pub heroes: Map<str, str> = Map.new()
     pub rest: Vec<u64> = []
     pub long: bool = false
+    pub match_id: str = ""
+    pub match_app: str = ""
 }
 
 priv fn gp_ui() -> GpUi needs { Gtk } { std.hot.with_box_mut<S, GpUi>(st()) { mut s => s.gp.ui } }
@@ -585,4 +587,19 @@ pub fn gp_key(key: u32) -> i32 needs { Gtk, Cb } {
         _ => return 0,
     }
     1
+}
+
+pub fn gp_match(id: str, appid: str) needs { Gtk } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.gp.match_id = id.clone()
+        s.gp.match_app = appid.clone()
+    }
+}
+
+pub fn gp_keep_match(id: str) -> bool needs { Gtk, Cb } {
+    let appid = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        let app = std.mem.take(mut s.gp.match_app)
+        if s.gp.match_id == id { app } else { "" }
+    }
+    !appid.is_empty() && engine(["art", id.clone(), "", "", appid.clone()], Job.GpMatched)
 }

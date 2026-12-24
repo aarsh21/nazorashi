@@ -190,6 +190,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             if !looked.is_empty() {
                 reset_filters()
                 go_to(0)
+                if gp_keep_match(looked) { return }
             }
             refresh()
         },
@@ -254,6 +255,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
         .Lookup { turn } => looked_up(turn, ok, said, wrong),
         .Art { id, path } => art_landed(id, path, ok),
         .DcDetails { turn } => dc_answered(turn, ok, said, wrong),
+        .GpMatched => refresh(),
         .GpSize { root } => gp_sized(root, ok, said),
         .GpHero { id, path, part } => gp_hero_landed(id, path, part, ok),
         .DcShot { turn, at, large, path, part } => dc_shot_landed(turn, at, large, path, part, ok),
