@@ -1,0 +1,32 @@
+namespace engine
+
+@derive(std.Json, Eq)
+pub struct Settings {
+    pub theme: str = "system"
+    pub cover_size: str = "medium"
+    pub online_art: bool = true
+    pub after_launch: str = "keep"
+    pub runner: str = ""
+    pub gamemode: bool = false
+    pub mangohud: bool = false
+    pub gamescope: bool = false
+    pub own_prefix: bool = true
+}
+
+fn parse_settings(text: str) -> Settings {
+    (try std.json.decode<Settings>(text)).ok() ?? Settings {}
+}
+
+fn load_settings(storage: Storage) -> Settings needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(storage.root, "settings.json")) catch {
+        _ => return Settings {},
+    }
+    parse_settings(text)
+}
+
+test "settings survive missing, partial and damaged files" {
+    assert parse_settings("") == Settings {}
+    assert parse_settings("{\"theme\":3}") == Settings {}
+    let some = parse_settings("{\"theme\":\"dark\",\"own_prefix\":false}")
+    assert some.theme == "dark" && !some.own_prefix && some.online_art
+}

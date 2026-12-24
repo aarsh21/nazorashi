@@ -12,6 +12,9 @@ pub struct Game {
     pub cover: str
     pub launch: str = ""
     pub cwd: str = ""
+    pub source: str = ""
+    pub appid: str = ""
+    pub hero: str = ""
 }
 
 @derive(std.Json, Eq)
@@ -633,6 +636,9 @@ struct Fields {
     cover: str
     launch: str
     cwd: str
+    source: str
+    appid: str
+    hero: str
     configured: bool
 }
 
@@ -644,6 +650,9 @@ priv fn fields(args: Vec<str>, at: u64) -> Fields {
         cover: args[at + 3].clone()
         launch: args.get_cloned(at + 4) ?? ""
         cwd: args.get_cloned(at + 5) ?? ""
+        source: args.get_cloned(at + 6) ?? ""
+        appid: args.get_cloned(at + 7) ?? ""
+        hero: args.get_cloned(at + 8) ?? ""
         configured: args.len() > at + 4
     }
 }
@@ -687,12 +696,16 @@ priv fn prepare_fields(input: Fields) -> Game
         cover: cover
         launch: input.launch.clone()
         cwd: cwd
+        source: input.source.clone()
+        appid: input.appid.clone()
+        hero: resolve_cover(input.hero)?
     }
 }
 
 enum Change {
     Add { input: Fields }
     Edit { input: Fields }
+    Art { cover: str, hero: str, appid: str }
     Favorite
     Remove
     Played { elapsed: u64, finished: u64 }
@@ -715,10 +728,19 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
                 game.launch = games[idx].launch.clone()
                 game.cwd = games[idx].cwd.clone()
             }
+            game.source = games[idx].source.clone()
+            game.appid = games[idx].appid.clone()
+            game.hero = games[idx].hero.clone()
             game.favorite = games[idx].favorite
             game.last_played = games[idx].last_played
             game.play_seconds = games[idx].play_seconds
             games[idx] = move game
+        },
+        .Art { cover, hero, appid } => {
+            let idx = require_game(games, id)?
+            if !cover.is_empty() { games[idx].cover = resolve_cover(cover)? }
+            if !hero.is_empty() { games[idx].hero = resolve_cover(hero)? }
+            if !appid.is_empty() { games[idx].appid = appid.clone() }
         },
         .Favorite => {
             let idx = require_game(games, id)?
@@ -737,6 +759,7 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
             let g = games[idx].clone()
             games[idx].path = relocated(g.path, plan)
             games[idx].cover = relocated(g.cover, plan)
+            games[idx].hero = relocated(g.hero, plan)
             games[idx].cwd = relocated(g.cwd, plan)
         },
         .Played { elapsed, finished } => {
@@ -1103,7 +1126,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if args[0] == "add" {
         let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
         defer std.sys.Fs.close_quiet(move gate)
-        if args.len() != 5 && args.len() != 7 { fail EngineError { text: "Usage: add PATH TITLE PREFIX COVER [LAUNCH CWD]" } }
+        if args.len() != 5 && args.len() != 7 && args.len() != 10 { fail EngineError { text: "Usage: add PATH TITLE PREFIX COVER [LAUNCH CWD [SOURCE APPID HERO]]" } }
         update_library("", .Add { input: fields(args, 1) })?
         return
     }
@@ -1113,6 +1136,11 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         if args.len() != 6 && args.len() != 8 { fail EngineError { text: "Usage: edit ID PATH TITLE PREFIX COVER [LAUNCH CWD]" } }
         update_library(args[1], .Edit { input: fields(args, 2) })?
         if !owned_shortcut(args[1]).is_empty() { let _ = try library_shortcut(args[1]) }
+        return
+    }
+    if args[0] == "art" {
+        if args.len() != 5 { fail EngineError { text: "Usage: art ID COVER HERO APPID" } }
+        update_library(args[1], .Art { cover: args[2].clone(), hero: args[3].clone(), appid: args[4].clone() })?
         return
     }
     if args[0] == "favorite" {

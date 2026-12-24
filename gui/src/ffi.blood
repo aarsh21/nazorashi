@@ -86,6 +86,7 @@ extern service Gtk {
     fn adw_breakpoint(c: u64) -> u64 = "adw_breakpoint_new";
     fn adw_style() -> u64 = "adw_style_manager_get_default";
     fn adw_style_dark(m: u64) -> i32 = "adw_style_manager_get_dark";
+    fn adw_style_scheme(m: u64, scheme: i32) = "adw_style_manager_set_color_scheme";
     fn adw_animations(w: u64) -> i32 = "adw_get_enable_animations";
     fn accels(app: u64, act: std.ffi.CStr, @ptr keys: [u64]) = "gtk_application_set_accels_for_action";
     fn present(w: u64) = "gtk_window_present";

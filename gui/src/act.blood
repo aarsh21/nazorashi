@@ -1313,9 +1313,11 @@ pub fn on_activate(app: u64, _d: u64) needs { Gtk, Cb } {
     Gtk.css_use(Gtk.display(), sheet, 700)
     Gtk.g_unref(sheet)
     Gtk.win_icon(c"io.github.nazorashi.Nazorashi")
+    let settings = settings_recall()
+    wear_theme(settings.theme)
     let style = Gtk.adw_style()
     let dark = Gtk.adw_style_dark(style) != 0
-    Gtk.g_set(app, c"naz", std.hot.box_new<S>(S { dir: dir.clone(), dark }))
+    Gtk.g_set(app, c"naz", std.hot.box_new<S>(S { dir: dir.clone(), dark, settings }))
     actions(app)
     let u = build(app)
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.ui = u }

@@ -12,6 +12,9 @@ pub struct Game {
     pub cover: str
     pub launch: str = ""
     pub cwd: str = ""
+    pub source: str = ""
+    pub appid: str = ""
+    pub hero: str = ""
 }
 
 @derive(std.Json, Eq)

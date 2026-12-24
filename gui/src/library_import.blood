@@ -165,7 +165,7 @@ priv fn import_next() needs { Gtk, Cb } {
     let d = lib_dlg()
     if d.pages != 0 { provide { std.mem.Arena } { Gtk.button_label(d.go, cs("Importing ${grouped(at + 1)} of ${grouped(total)}")) } }
     let title = if f.title.trim().is_empty() { guess_title(f.path) } else { f.title.clone() }
-    if !lib_task(["add", f.path.clone(), title, f.prefix.clone(), keep_cover(f.cover), "", ""], LibTask.Import) {
+    if !lib_task(["add", f.path.clone(), title, f.prefix.clone(), keep_cover(f.cover), "", "", f.source.clone(), f.appid.clone(), keep_cover(f.hero)], LibTask.Import) {
         std.hot.with_box_mut<S, ()>(st()) { mut s =>
             s.lib.failed.push(MISSING.clone())
             s.lib.stop = true

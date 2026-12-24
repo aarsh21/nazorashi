@@ -264,6 +264,7 @@ pub struct S {
     pub lib: Lib = Lib {}
     pub rt: Rt = Rt {}
     pub rc: Rc = Rc {}
+    pub settings: Settings = Settings {}
     pub up: Up = Up {}
 }
 
