@@ -3,7 +3,7 @@ set -eu
 docker run --rm -v "$PWD/dist:/packages:ro" -v "$PWD/tests:/qa/tests:ro" -v "$PWD/assets:/qa/assets:ro" -w /qa debian:trixie-slim sh -ec '
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
-apt-get -qy install --no-install-recommends /packages/nazorashi_*deb jq cage grim wtype mesa-vulkan-drivers curl desktop-file-utils fonts-dejavu-core >/tmp/apt.log || { tail -25 /tmp/apt.log; exit 1; }
+apt-get -qy install --no-install-recommends /packages/nazorashi_*deb jq cage grim wtype xwayland mesa-vulkan-drivers curl desktop-file-utils fonts-dejavu-core libarchive-tools >/tmp/apt.log || { tail -25 /tmp/apt.log; exit 1; }
 desktop-file-validate /usr/share/applications/io.github.nazorashi.Nazorashi.desktop
 (cd /packages && sha256sum -c nazorashi_*deb.sha256)
 for name in nazorashi nazorashi-transfer; do ldd -r "/usr/lib/nazorashi/$name"; done >/tmp/ldd

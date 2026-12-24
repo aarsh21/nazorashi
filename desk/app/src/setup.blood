@@ -197,7 +197,7 @@ pub fn setup_going(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.row("bar", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => meter(mut v, c, std.num.min(add_width(s), FORM_W), done_part(p).to_f32() / 100.0) }
     }
     if !p.step.is_empty() { setup_note(mut v, "figures", figures(p), MONO, c.soft) }
-    if s.install.stopping { return }
+    if s.install.stopping || !s.install.landing.is_empty() { return }
     v.row("stop", ui.Box { pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v => act(mut v, c, "halt", "Stop", line_style(c), .Halt) }
 }
 

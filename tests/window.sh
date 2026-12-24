@@ -92,3 +92,49 @@ if test "$(cat "$root/busy")" -ge 20; then
     exit 1
 fi
 echo "Six games ran side by side while the window used $(cat "$root/busy")% of a core."
+
+app=$(dirname "$(readlink -f "$launcher")")
+mkdir "$root/logged"
+ln -s "$app"/* "$root/logged/"
+rm "$root/logged/nazorashi-engine"
+cat >"$root/logged/nazorashi-engine" <<WRAP
+#!/bin/sh
+echo "\$(date +%s%3N) begins \$1" >>"$root/calls"
+code=0
+"$app/nazorashi-engine" "\$@" || code=\$?
+echo "\$(date +%s%3N) ends \$1" >>"$root/calls"
+exit "\$code"
+WRAP
+chmod +x "$root/logged/nazorashi-engine"
+sh "$(dirname "$0")/linux-setup.sh" "$root/setup_tide.sh" 'Tide Pool (GOG.com)' <<'SETUP'
+for word do case $word in --destination=*) to=${word#*=} ;; esac; done
+mkdir -p "$to"
+sleep 8
+printf '#!/bin/sh\n' >"$to/start.sh"
+chmod +x "$to/start.sh"
+SETUP
+cat >"$root/chain" <<'INSIDE'
+#!/bin/sh
+set -eu
+test -n "${DISPLAY:-}" || { echo 'Install Xwayland to test the window on X11.' >&2; exit 1; }
+"$2/logged/nazorashi-engine" install "$2/setup_tide.sh" '' '{"title":"Tide Pool","keep":true}' >"$2/setup.log" 2>&1 &
+sleep 1
+NAZORASHI_BIN="$2/logged" env -u WAYLAND_DISPLAY "$1" >"$2/log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+tries=0
+while ! grep -q 'ends add' "$2/calls" && test "$tries" -lt 200; do sleep 0.1; tries=$((tries + 1)); done
+sleep 3
+INSIDE
+session "$root/chain"
+gap=$(awk '$2 == "ends" && $3 == "install-wait" { ended = $1 } $2 == "ends" && $3 == "list" && ended { print $1 - ended; exit }' "$root/calls")
+if test -z "$gap"; then
+    cat "$root/cage" "$root/log" "$root/setup.log" "$root/calls" >&2 || true
+    echo 'The window on X11 did not add the game its setup installed.' >&2
+    exit 1
+fi
+if test "$gap" -ge 1000; then
+    echo "The window on X11 took $gap ms to add a game after its setup ended." >&2
+    exit 1
+fi
+echo "The window on X11 added a game $gap ms after its setup ended."

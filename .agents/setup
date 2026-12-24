@@ -12,7 +12,7 @@ packages=(
   libvulkan1 mesa-vulkan-drivers libglib2.0-bin fonts-dejavu-core
   desktop-file-utils xdg-utils libarchive-tools
   iproute2 util-linux
-  xvfb xauth cage grim wtype
+  xvfb xauth cage grim wtype xwayland
   wine gcc-mingw-w64-ucrt64
 )
 
