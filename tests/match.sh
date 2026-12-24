@@ -69,9 +69,7 @@ expect_file() {
 sleep 0.5
 xdotool windowsize "$window" 1080 740
 activate install
-activate scan-downloads
-expect_file "$XDG_DATA_HOME/nazorashi/installer-folder"
-test "$(cat "$XDG_DATA_HOME/nazorashi/installer-folder")" = "$profile/My Downloads"
+sleep 1
 xdotool key ctrl+3
 activate look-steam
 sleep 0.5

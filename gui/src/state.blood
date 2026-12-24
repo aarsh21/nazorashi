@@ -118,7 +118,6 @@ pub struct Setup {
     pub games: u64 = 0
     pub game_list: u64 = 0
     pub dress: u64 = 0
-    pub downloads: u64 = 0
     pub back: u64 = 0
     pub free: u64 = 0
     pub stop: u64 = 0
