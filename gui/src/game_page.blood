@@ -104,6 +104,7 @@ priv fn gp_build() needs { Gtk, Cb } {
     Gtk.m_top(d.scroll, BAR_PX)
     d.rise = vbox(0, c"gp-rise")
     d.head = vbox(0, c"gp-head")
+    Gtk.vexpand(d.head, 0)
     let leave = Gtk.button()
     Gtk.css(leave, c"gp-back")
     Gtk.act(leave, c"app.gp-close")
