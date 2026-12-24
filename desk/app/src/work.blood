@@ -65,16 +65,20 @@ priv fn tool(dir: str, move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Pro
     .Said { tag: move tag, ok, out: said.stdout.clone(), wrong: said.stderr.clone() }
 }
 
-priv fn details(dir: str, cache: str, appid: str, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+priv fn details(cache: str, appid: str, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let path = "$cache/details-$appid.json"
     let kept = read_note(path)
     let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
     let (when, info) = dc_kept(kept, appid)
     if info.is_some() && (!online || !dc_stale(when, now)) { return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: true, out: kept, wrong: "" } }
     if !online { return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: false, out: "", wrong: "" } }
-    let rep = tool(dir, .Page { tag: .Details { appid: appid.clone() } }, ["catalog", "details", appid.clone()])
-    if rep is .Said { ok, out, .. } && ok {
-        let fresh = dc_keep_text(now, out)
+    let cmd = std.sys.command("curl")
+    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--compressed", "--connect-timeout", "8", "--max-time", "20", "--max-filesize", "4194304", "--", dc_details_url(appid)] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Null
+    let got = (try std.sys.Process.run_status(cmd)).ok()
+    if move got is .Some(said) {
+        let fresh = dc_keep_text(now, said.stdout)
         let (_, known) = dc_kept(fresh, appid)
         if known.is_some() {
             let _ = try std.sys.Fs.make_dir_all(cache)
@@ -110,7 +114,7 @@ pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbo
         let rep = match move req {
             .Picture { key, path, w, h } => picture(key, path, w, h),
             .Tool { tag, args } => tool(dir, move tag, args),
-            .Details { appid, online } => details(dir, cache, appid, online),
+            .Details { appid, online } => details(cache, appid, online),
             .Shot { name, large, online } => shot(cache, name, large, online),
             .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
         }
