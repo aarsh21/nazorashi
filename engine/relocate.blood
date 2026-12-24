@@ -256,13 +256,14 @@ priv fn source_matches(source: str, snapshot: Vec<str>) -> bool needs { std.sys.
     current == snapshot
 }
 
-priv fn make_move_stage(parent: str) -> str needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
+priv fn make_move_stage(storage: Storage, parent: str, snapshot: Vec<str>) -> str needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
     loop (attempt: u64 = 0u64) {
         let raw = std.sys.Random.bytes(16u64) catch {
             std.os.Errno { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." },
         }
         let token = std.enc.hex_str(raw)
-        let path = std.path.join(parent, ".nazorashi-move-$token")
+        let path = std.path.join(parent, "$COPY_PREFIX$token")
+        if !note_copy(storage, path, token, snapshot) { fail EngineError { text: "Could not prepare a temporary folder for the move." } }
         let created = try {
             std.sys.Fs.create_dir_mode(path, 448u32)?
             true
@@ -270,7 +271,12 @@ priv fn make_move_stage(parent: str) -> str needs { std.sys.Fs, std.sys.Random }
             std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => false,
             std.sys.IoError { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." },
         }
-        if created { break path }
+        if created {
+            std.sys.Fs.write(std.path.join(path, COPY_PROOF), std.bytes.of_str(token)) catch {
+                std.sys.IoError { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." },
+            }
+            break path
+        }
         if attempt >= 7u64 { fail EngineError { text: "Could not prepare a temporary folder for the move." } }
         continue(attempt + 1u64)
     }
@@ -304,18 +310,18 @@ priv fn remove_moved_source(source: str, snapshot: Vec<str>) -> bool needs { std
     result.is_ok()
 }
 
-priv fn stage_move(source: str, dest: str) -> StagedMove
+priv fn stage_move(storage: Storage, source: str, dest: str) -> StagedMove
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { EngineError } {
     let snapshot = source_snapshot(source)?
     let parent = parent_dir(dest)
-    let stage = make_move_stage(parent)?
+    let stage = make_move_stage(storage, parent, snapshot)?
     let stage_stat = std.sys.Fs.stat(stage) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." }
     }
     if !(stage_stat.kind is std.sys.FileKind.Dir) {
         fail EngineError { text: "Could not prepare a temporary folder for the move." }
     }
-    let item = std.path.join(stage, "item")
+    let item = std.path.join(stage, COPY_ITEM)
     let cp = move_tool("cp")
     let cp_args: Vec<str> = ["-a", "--", source.clone(), item.clone()]
     if !run_move_tool(cp, cp_args) {
@@ -396,7 +402,12 @@ priv fn publish_direct(id: str, mapping: MovePlan, state: LibraryState, entries:
 
 priv fn cross_fs_move(id: str, mapping: MovePlan, state: LibraryState, entries: Vec<LibraryMeta>, moved: Vec<LibraryMeta>)
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process } fails { EngineError } {
-    let staged = stage_move(mapping.from, mapping.to)?
+    let storage = storage_paths()?
+    let turn = acquire(storage, "moves", .Exclusive)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let _ = tidy_copies(storage)
+    defer { let _ = tidy_copies(storage) }
+    let staged = stage_move(storage, mapping.from, mapping.to)?
     publish_move(id, mapping, state, entries, moved) catch {
         EngineError { text } => {
             let restored = rollback_published(mapping.to, staged.item, staged.item_dev, staged.item_inode)
@@ -564,6 +575,8 @@ priv fn location_cli(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process
         write_json(review_move(move_plan(storage, games, games[idx], args[2])?)?)?
     } else if args[0] == "move-game" && args.len() == 4 {
         move_game(args[1], args[2], args[3])?
+    } else if args[0] == "tidy" && args.len() == 1 {
+        tidy()?
     } else if args[0] == "cleanup-plan" && args.len() == 2 {
         write_json(cleanup_plan(args[1])?)?
     } else if args[0] == "cleanup" && args.len() == 3 {

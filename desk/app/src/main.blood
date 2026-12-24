@@ -114,6 +114,7 @@ priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     s.tool(.List, ["engine", "list"])
     s.tool(.Doctor, ["engine", "doctor"])
     look_for_unfinished(mut s)
+    s.tool(.Quiet { why: "An unfinished copy wasn't removed" }, ["engine", "tidy"])
     settings_start(mut s)
     s
 }
