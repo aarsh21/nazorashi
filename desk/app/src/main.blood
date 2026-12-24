@@ -3,22 +3,60 @@ namespace desk
 @derive(Copy, Eq)
 priv enum Win { Main }
 
-const FACE: str = "Adwaita Sans"
+const FALLBACK: str = "Adwaita Sans"
+
+priv fn load_font(mut r: ui.app.Runner<Win, Msg>, dir: str, face: u8, file: str, weight: u8) needs { ui.WindowHost, std.sys.Fs } {
+    let path = "$dir/fonts/$file.ttf"
+    let there = (try std.sys.Fs.exists(path)).ok() ?? false
+    r.font(face, if there { path } else { FALLBACK }, weight)
+}
+
+priv fn load_fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHost, std.sys.Fs } {
+    load_font(mut r, dir, REGULAR, "Geist-Regular", 0)
+    load_font(mut r, dir, MEDIUM, "Geist-Medium", 1)
+    load_font(mut r, dir, SEMIBOLD, "Geist-SemiBold", 2)
+    load_font(mut r, dir, BOLD, "Geist-Bold", 3)
+    load_font(mut r, dir, MONO, "GeistMono-Regular", 0)
+    load_font(mut r, dir, MONO_MEDIUM, "GeistMono-Medium", 1)
+    load_font(mut r, dir, SERIF, "GeistSerif-Regular", 0)
+}
 
 priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
     let c = ink_of(s.dark())
-    let root = v.style(ui.Style { bg: .Some(c.paper) })
+    let root = v.style(ui.Style { bg: .Some(c.canvas) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        match s.tab {
-            .Library => library(s, mut v, c),
-            .Page => page(s, mut v, c),
-            .Install => install(s, mut v, c),
-            .Settings => settings(s, mut v, c),
-        }
-        bar(s, mut v, c)
+        frame(s, mut v, c)
         toast(s, mut v, c)
     }
     keys(s, mut v)
+}
+
+priv fn screen(s: S, mut v: ui.View<Msg>, c: Ink) {
+    match s.tab {
+        .Library => library(s, mut v, c),
+        .Page => page(s, mut v, c),
+        .Install => install(s, mut v, c),
+        .Settings => settings(s, mut v, c),
+    }
+}
+
+priv fn panel(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let look = v.style(ui.Style { bg: .Some(c.paper), border: .Some(c.rule), border_w: 1.0, radius: 10.0, clip_children: true })
+    v.stack("panel", ui.Box { h: .Fill, style: look }) { mut v => screen(s, mut v, c) }
+}
+
+priv fn frame(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if s.beside {
+        v.row("wide", ui.Box { h: .Fill }) { mut v =>
+            sidebar(s, mut v, c)
+            v.col("inset", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: INSET, right: INSET, bottom: INSET } }) { mut v => panel(s, mut v, c) }
+        }
+    } else {
+        v.col("slim", ui.Box { h: .Fill }) { mut v =>
+            top_row(s, mut v, c)
+            v.col("inset", ui.Box { h: .Fill, pad: ui.Insets { left: INSET, top: 0.0, right: INSET, bottom: INSET } }) { mut v => panel(s, mut v, c) }
+        }
+    }
 }
 
 priv fn keys(s: S, mut v: ui.View<Msg>) {
@@ -29,6 +67,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '1' }, ctrl, .Go { tab: .Library })
     v.key(.Char { ch: '2' }, ctrl, .Go { tab: .Install })
     v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
+    v.key(.Char { ch: 'b' }, ctrl, .Fold)
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
     if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
     if s.tab == .Page && s.page.manage.chore == .None {
@@ -91,7 +130,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
 }
 
 priv fn screen_id(s: S) -> ui.Id {
-    let root = ui.key("root")
+    let root = ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel")
     match s.tab {
         .Library => root.child("library"),
         .Page => root.child("page"),
@@ -121,15 +160,13 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     }
 }
 
-priv fn window(quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let s = open_state()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
-    r.font(REGULAR, FACE, 0)
-    r.font(MEDIUM, FACE, 1)
-    r.font(SEMIBOLD, FACE, 2)
-    r.font(BOLD, FACE, 3)
+    load_fonts(mut r, dir)
+    let shown: (i64, i64) = (0, 0)
     while r.next(mut s, shell, draw, update) {
         if r.has_open_error(.Main) { return 2 }
         for req in std.mem.take(mut s.out) {
@@ -143,10 +180,13 @@ priv fn window(quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: s
             fresh = true
         }
         if r.window(.Main) is .Some(info) {
-            let columns = columns_for(info.w, cover_width(s.settings.cover_size))
-            s.tall = info.h
-            if info.w != s.wide || columns != s.columns {
-                s.wide = info.w
+            let beside = info.w >= ROOMY && !s.folded
+            let wide = info.w - INSET * 2.0 - 2.0 - if beside { SIDEBAR - INSET } else { 0.0 }
+            let columns = columns_for(wide, cover_width(s.settings.cover_size))
+            s.tall = info.h - INSET - 2.0 - if beside { INSET } else { TOP }
+            if wide != s.wide || columns != s.columns || beside != s.beside {
+                s.wide = wide
+                s.beside = beside
                 s.columns = columns
                 fresh = true
             }
@@ -157,9 +197,10 @@ priv fn window(quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: s
             fresh = true
         }
         s.place = scroll_place(mut r, screen_id(s))
-        let below = s.place > 24.0
-        if below != s.scrolled {
-            s.scrolled = below
+        s.list_place = if s.beside { scroll_place(mut r, ui.key("root").child("wide").child("side").child("games")) } else { 0.0 }
+        let near = ((s.place / 100.0).to_i64(), (s.list_place / LINE).to_i64())
+        if near != shown {
+            shown = near
             fresh = true
         }
         if fresh { r.invalidate_all() }
@@ -188,7 +229,7 @@ pub fn main() -> u8 {
             for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done) }) }
             for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, long, done) }) }
             for _ in 0..3 { crew.push_linear(fork { work(dir, home, cache, far, done) }) }
-            let code = window(quick, far, long, done)
+            let code = window(dir, quick, far, long, done)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)
             while far.try_recv() is .Ok(_) {}
