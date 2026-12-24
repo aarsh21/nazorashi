@@ -76,7 +76,7 @@ priv fn discovery_forbidden_folder(path: str) -> bool needs { std.sys.Env } {
     for exact in ["/home", "/tmp", "/var", "/usr", "/etc", "/opt", "/mnt", "/media", "/run", "/srv", "/proc", "/sys", "/dev"] {
         if path == exact { return true }
     }
-    if parent_dir(path) == "/" { return true }
+    if parent_dir(path) == "/" && !discovery_library_name(base_name(path)) { return true }
     if !home.is_empty() && source_within(path, home) { return false }
     for root in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/root", "/sbin", "/sys", "/usr", "/var"] {
         if source_within(path, root) { return true }
@@ -270,15 +270,16 @@ priv fn discovery_key_for_entry(path: str, home: str) -> str needs { std.sys.Fs 
 priv fn discovery_guess_prefix(root: str, path: str) -> str needs { std.sys.Fs } {
     let dir = discovery_install_dir(root, parent_dir(path))
     for leaf in ["prefix", "pfx", "wineprefix"] {
-        let candidate = std.path.join(dir, leaf)
-        if source_dir_exists(candidate) { return std.path.normalize(candidate) }
+        let candidate = std.path.normalize(std.path.join(dir, leaf))
+        if source_dir_exists(candidate) && !source_prefix_is_steam_compat(candidate) { return candidate }
     }
     let parent = parent_dir(dir)
     if parent != dir && parent != "/" {
-        let heroic = std.path.join(std.path.join(parent, "Prefixes"), base_name(dir))
-        if source_dir_exists(heroic) { return std.path.normalize(heroic) }
+        let heroic = std.path.normalize(std.path.join(std.path.join(parent, "Prefixes"), base_name(dir)))
+        if source_dir_exists(heroic) && !source_prefix_is_steam_compat(heroic) { return heroic }
     }
-    if source_dir_exists(std.path.join(dir, "drive_c")) { return std.path.normalize(dir) }
+    let self_prefix = std.path.normalize(dir)
+    if source_dir_exists(std.path.join(self_prefix, "drive_c")) && !source_prefix_is_steam_compat(self_prefix) { return self_prefix }
     ""
 }
 
@@ -296,7 +297,7 @@ priv fn discovery_add(mut s: DiscoveryScan, entry: SourceEntry, key: str) {
 }
 
 priv fn discovery_skip_dir(name: str) -> bool {
-    if source_skip_dir(name) || skip_candidate_dir(name) { return true }
+    if source_skip_dir(name) || skip_candidate_dir(name) || source_steam_tool_name(name) { return true }
     let lower = source_lower_name(name)
     for word in ["prefixes", "compatdata", "shadercache", "downloading", "workshop", "userdata", "common files", "programdata", "users", "recovered", "lost+found", "appdata", "application data", "local settings", "libexec", "include", "share", "doc", "docs", "documentation", "manuals", "locale", "locales", "data", "content", "assets", "textures", "audio", "sound", "music", "video", "movies", "shaders", "maps", "levels", "resources", "plugins", "mods", "screenshots"] {
         if ascii_equals(lower, word) { return true }
@@ -306,8 +307,8 @@ priv fn discovery_skip_dir(name: str) -> bool {
 
 priv fn discovery_scan_tree(mut s: DiscoveryScan, root_raw: str, prefix_hint: str, max_depth: u64, max_dirs: u64, max_entries: u64) needs { std.sys.Fs } {
     let root = discovery_real_dir(root_raw)
-    if root.is_empty() { return }
-    let fixed_prefix = if !prefix_hint.is_empty() && source_dir_exists(prefix_hint) { std.path.normalize(prefix_hint) } else { "" }
+    if root.is_empty() || source_steam_tool_dir(root, base_name(root)) { return }
+    let fixed_prefix = if !prefix_hint.is_empty() && source_dir_exists(prefix_hint) && !source_prefix_is_steam_compat(prefix_hint) { std.path.normalize(prefix_hint) } else { "" }
     let queue: Vec<DiscoveryDir> = [DiscoveryDir { path: root.clone(), depth: 0u64 }]
     let next = 0u64
     let local_dirs = 0u64
@@ -335,7 +336,7 @@ priv fn discovery_scan_tree(mut s: DiscoveryScan, root_raw: str, prefix_hint: st
             let full = std.path.join(current, e.name)
             if e.kind is std.sys.FileKind.Dir {
                 if depth < max_depth && queue.len() + subdirs.len() < max_dirs {
-                    if !discovery_skip_dir(e.name) { subdirs.push(DiscoveryDir { path: full, depth: depth + 1u64 }) }
+                    if !discovery_skip_dir(e.name) && !source_tool_marker(full) { subdirs.push(DiscoveryDir { path: full, depth: depth + 1u64 }) }
                 }
             } else if e.kind is std.sys.FileKind.File {
                 if source_is_rom_name(e.name) {
@@ -395,7 +396,11 @@ priv fn discovery_scan_common(mut s: DiscoveryScan) needs { std.sys.Env, std.sys
         std.path.join(home, "SteamLibrary/steamapps/common"),
         std.path.join(home, "Steam/steamapps/common"),
         std.path.join(home, ".local/share/Steam/steamapps/common"),
+        std.path.join(home, ".steam/debian-installation/steamapps/common"),
         std.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common"),
+        std.path.join(home, ".var/app/com.valvesoftware.Steam/data/Steam/steamapps/common"),
+        std.path.join(home, "snap/steam/common/.local/share/Steam/steamapps/common"),
+        std.path.join(home, "snap/steam/common/.steam/steam/steamapps/common"),
     ]
     for root in roots {
         if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
@@ -421,7 +426,7 @@ priv fn discovery_scan_common(mut s: DiscoveryScan) needs { std.sys.Env, std.sys
 priv fn discovery_push_prefix(mut out: Vec<str>, raw: str, max: u64) needs { std.sys.Fs } {
     if out.len() >= max || raw.is_empty() || raw.len() > 4096u64 || has_nul(raw) || source_has_control(raw) || !std.path.is_abs(raw) { return }
     let norm = std.path.normalize(raw)
-    if norm == "/" || out.contains(norm) || !source_dir_exists(norm) { return }
+    if norm == "/" || out.contains(norm) || !source_dir_exists(norm) || source_prefix_is_steam_compat(norm) { return }
     out.push(norm)
 }
 
@@ -445,6 +450,7 @@ priv fn discovery_prefix_candidates(storage: Storage) -> Vec<str> needs { std.sy
             std.path.join(home, ".local/share/lutris/prefixes"),
             std.path.join(home, ".local/share/lutris/pfx"),
             std.path.join(home, "Games/Heroic/Prefixes"),
+            std.path.join(home, "Games/Heroic/Prefixes/default"),
             std.path.join(home, ".local/share/bottles/bottles"),
             std.path.join(home, ".var/app/com.usebottles.bottles/data/bottles/bottles"),
             std.path.join(home, ".var/app/net.lutris.Lutris/data/lutris/prefixes"),

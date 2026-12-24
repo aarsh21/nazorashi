@@ -108,10 +108,10 @@ printf 'rom' > "$custom/roms/Chrono Trigger.sfc"
 ln -s "$root" "$custom/loop"
 
 sources=$("$engine" sources "$custom")
-printf '%s' "$sources" | jq -e '
+printf '%s' "$sources" | jq -e --arg steam_prefix "$XDG_DATA_HOME/nazorashi/prefixes/steam-123" '
     length >= 9 and
     all(.[]; (keys | sort) == ["cover","path","prefix","source","title"] and (.source|type)=="string" and (.title|type)=="string" and (.path|type)=="string" and (.prefix|type)=="string" and (.cover|type)=="string") and
-    any(.[]; .source == "Steam" and .title == "Steam Game" and (.prefix|endswith("/compatdata/123/pfx"))) and
+    any(.[]; .source == "Steam" and .title == "Steam Game" and .prefix == $steam_prefix) and
     any(.[]; .source == "Steam" and .title == "Extra Quest") and
     any(.[]; .source == "GOG" and .title == "Dusk GOG") and
     any(.[]; .source == "Heroic" and .title == "Heroic Game" and (.prefix|endswith("/Games/Heroic/Prefixes/Hero Game"))) and
@@ -126,7 +126,16 @@ printf '%s' "$sources" | jq -e '
     all(.[]; .title != "Hidden Game")
 ' >/dev/null
 printf '%s' "$sources" | jq -r '.[].path' | while IFS= read -r path; do test -e "$path"; done
-printf '%s' "$sources" | jq -r '.[].prefix' | while IFS= read -r prefix; do if [ -n "$prefix" ]; then test -d "$prefix"; fi; done
+printf '%s' "$sources" | jq -r '.[].prefix' | while IFS= read -r prefix; do
+    if [ -n "$prefix" ]; then
+        if ! test -d "$prefix"; then
+            case "$prefix" in
+                "$XDG_DATA_HOME/nazorashi/prefixes/"*) ;;
+                *) exit 1 ;;
+            esac
+        fi
+    fi
+done
 
 default_sources=$("$engine" sources)
 printf '%s' "$default_sources" | jq -e 'any(.[]; .source == "Steam") and all(.[]; .source != "Folder") and all(.[]; .title != "Shell")' >/dev/null
