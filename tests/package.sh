@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 archive="nazorashi-linux-$(uname -m)"
-(cd dist && sha256sum --check "$archive.tar.gz.sha256")
+(cd dist && sha256sum --check "$archive.tar.gz.sha256" install.sh.sha256)
+if test "$(id -u)" -ne 0; then sh tests/bootstrap.sh; fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 tar -xzf "dist/$archive.tar.gz" -C "$stage"

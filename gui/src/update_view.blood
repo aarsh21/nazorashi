@@ -1,0 +1,160 @@
+namespace naz
+
+pub const A_UP_OPEN: u64 = 600
+pub const A_UP_NEWS: u64 = 601
+pub const A_UP_GO: u64 = 602
+pub const A_UP_CLOSE: u64 = 603
+pub const A_UP_LAST: u64 = 699
+pub const E_UP_CLOSED: u64 = 610
+pub const E_UP_AUTO: u64 = 611
+pub const T_UP_TICK: u64 = 620
+pub const T_UP_OPEN: u64 = 621
+pub const T_UP_NEWS: u64 = 622
+
+const UP_PX: i32 = 560
+const UP_TALL: i32 = 500
+
+@derive(Copy, Default)
+pub struct UpUi {
+    pub brand: u64 = 0
+    pub dot: u64 = 0
+}
+
+@derive(Copy, Default)
+pub struct UpWin {
+    pub win: u64 = 0
+    pub head: u64 = 0
+    pub spin: u64 = 0
+    pub meta: u64 = 0
+    pub scroll: u64 = 0
+    pub notes: u64 = 0
+    pub note: u64 = 0
+    pub auto_check: u64 = 0
+    pub auto_text: u64 = 0
+    pub go: u64 = 0
+    pub close: u64 = 0
+}
+
+pub fn up_actions(app: u64) needs { Gtk, Cb } {
+    action(app, c"updates", A_UP_OPEN, c"app.updates", c"<Control>u")
+    action(app, c"up-news", A_UP_NEWS, c"app.up-news", c"")
+    action(app, c"up-go", A_UP_GO, c"app.up-go", c"")
+    action(app, c"up-close", A_UP_CLOSE, c"app.up-close", c"")
+}
+
+pub fn up_brand(mut u: Ui) -> u64 needs { Gtk, Cb } {
+    let row = hbox(9, c"brand-row")
+    let mark = Gtk.overlay()
+    Gtk.valign(mark, CENTER)
+    Gtk.overlay_child(mark, canvas(DRAW_MARK, 24, 24))
+    let dot = hbox(0, c"up-dot")
+    Gtk.halign(dot, END)
+    Gtk.valign(dot, START)
+    Gtk.can_target(dot, 0)
+    Gtk.overlay_add(mark, dot)
+    Gtk.append(row, mark)
+    u.wordmark = text(c"Nazorashi", c"wordmark")
+    Gtk.append(row, u.wordmark)
+    let b = Gtk.button()
+    Gtk.css(b, c"brand")
+    Gtk.button_child(b, row)
+    Gtk.act(b, c"app.updates")
+    Gtk.tooltip(b, c"Updates (Ctrl+U)")
+    Gtk.valign(b, CENTER)
+    Gtk.can_focus(b, 0)
+    u.up = UpUi { brand: b, dot }
+    b
+}
+
+pub fn up_window() -> UpWin needs { Gtk, Cb } {
+    let w = UpWin {}
+    w.win = Gtk.dlg()
+    Gtk.dlg_title(w.win, c"Updates")
+    Gtk.dlg_width(w.win, UP_PX)
+    Gtk.dlg_height(w.win, UP_TALL)
+    let whole = vbox(0, c"updates")
+
+    let top = hbox(12, c"up-top")
+    pad(top, 24, 16, 0, 28)
+    let words = vbox(6, c"up-words")
+    w.head = prose(c"", c"display")
+    Gtk.append(words, w.head)
+    let state = hbox(8, c"up-state")
+    w.meta = prose(c"", c"small")
+    Gtk.append(state, w.meta)
+    w.spin = Gtk.spinner()
+    Gtk.size_req(w.spin, 14, 14)
+    Gtk.valign(w.spin, CENTER)
+    Gtk.append(state, w.spin)
+    Gtk.append(words, state)
+    Gtk.append(top, grow(words))
+    w.close = icon_button(c"window-close-symbolic", c"Close (Escape)", c"app.up-close")
+    Gtk.valign(w.close, START)
+    Gtk.append(top, w.close)
+    Gtk.append(whole, top)
+
+    w.notes = vbox(0, c"up-notes")
+    pad(w.notes, 0, 28, 16, 28)
+    w.scroll = Gtk.scroll()
+    Gtk.scroll_policy(w.scroll, 2, 1)
+    Gtk.scroll_child(w.scroll, w.notes)
+    Gtk.vexpand(w.scroll, 1)
+    Gtk.up_reachable(w.scroll, 0)
+    Gtk.m_top(w.scroll, 18)
+    Gtk.append(whole, w.scroll)
+
+    w.note = prose(c"", c"small")
+    pad(w.note, 10, 28, 0, 28)
+    Gtk.append(whole, w.note)
+
+    let foot = hbox(16, c"checks")
+    pad(foot, 12, 28, 24, 20)
+    w.auto_text = prose(c"", c"check-name")
+    w.auto_check = Gtk.lib_check()
+    Gtk.lib_check_child(w.auto_check, w.auto_text)
+    Gtk.valign(w.auto_check, CENTER)
+    on(w.auto_check, c"toggled", Cb.event(), E_UP_AUTO)
+    Gtk.append(foot, grow(w.auto_check))
+    w.go = button(c"", c"line", c"app.up-go")
+    Gtk.size_req(w.go, 168, 36)
+    Gtk.valign(w.go, CENTER)
+    Gtk.append(foot, w.go)
+    Gtk.append(whole, foot)
+
+    let k = Gtk.key_ctl()
+    Gtk.dc_phase(k, 1)
+    on(k, c"key-pressed", Cb.up_key(), 0)
+    Gtk.controller(whole, k)
+    on(w.win, c"closed", Cb.event(), E_UP_CLOSED)
+    Gtk.dlg_child(w.win, whole)
+    Gtk.dlg_default(w.win, w.go)
+    w
+}
+
+priv fn up_line(n: UpNote) -> u64 needs { Gtk } {
+    let l = prose(c"", if n.part is .Title { c"up-title" } else { c"up-copy" })
+    put(l, n.text)
+    if !(n.part is .Point) { return l }
+    let row = hbox(10, c"up-point")
+    let mark = text(c"•", c"up-copy")
+    Gtk.valign(mark, START)
+    Gtk.append(row, mark)
+    Gtk.append(row, grow(l))
+    row
+}
+
+pub fn up_fill(w: UpWin, notes: str) needs { Gtk } {
+    loop {
+        let old = Gtk.first_child(w.notes)
+        if old == 0 { break }
+        Gtk.box_remove(w.notes, old)
+    }
+    let all = up_notes(notes)
+    if all.is_empty() { all.push(UpNote { part: .Text, text: "No release notes for this version.", first: true }) }
+    for i in 0..all.len() {
+        let row = up_line(all[i])
+        Gtk.m_top(row, if i == 0 { 0 } else if all[i].first { 18 } else { 4 })
+        Gtk.append(w.notes, row)
+    }
+    Gtk.dc_adjust(Gtk.dc_down(w.scroll), 0.0)
+}

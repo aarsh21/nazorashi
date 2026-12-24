@@ -1,0 +1,207 @@
+namespace engine
+
+const UF_HASH: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const UF_UPPER: str = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+
+priv fn uf_bool(value: bool) -> str {
+    if value { "true" } else { "false" }
+}
+
+priv fn uf_url(tag: str) -> str {
+    "https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz"
+}
+
+priv fn uf_asset_raw(name: str, url: str, size: str, digest: str, state: str) -> str {
+    "{\"name\":\"$name\",\"browser_download_url\":\"$url\",\"size\":$size,\"digest\":$digest,\"state\":$state}"
+}
+
+priv fn uf_asset(tag: str, size: u64, digest: str, state: str) -> str {
+    uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "$size", "\"sha256:$digest\"", "\"$state\"")
+}
+
+priv fn uf_release(tag: str, draft: bool, prerelease: bool, body: str, assets: str) -> str {
+    "{\"tag_name\":\"$tag\",\"draft\":${uf_bool(draft)},\"prerelease\":${uf_bool(prerelease)},\"body\":${std.json.encode(body)},\"assets\":$assets}"
+}
+
+priv fn uf_bad(json: str, current: str) -> bool {
+    let result: Result<UpdateRelease, EngineError> = try { update_feed(json, current)? }
+    match result {
+        .Ok(_) => false,
+        .Err(_) => true,
+    }
+}
+
+test "update versions compare numerically and reject loose tags" {
+    assert newer_version("v1.2.3", "v1.2.2")
+    assert newer_version("v1.10.0", "v1.9.9")
+    assert newer_version("v2.0.0", "v1.99.99")
+    assert newer_version("v0.0.1", "v0.0.0")
+    assert newer_version("v1.2.3", "1.2.2")
+    assert newer_version("1.2.3", "1.2.2")
+    assert !newer_version("v1.2.3", "v1.2.3")
+    assert !newer_version("v1.2.2", "v1.2.3")
+    assert !newer_version("v0.9.9", "v1.0.0")
+    for bad in ["", "v", "v1", "v1.2", "v1.2.3.4", "V1.2.3", "v01.2.3", "v1.02.3", "v1.2.03", "v1.2.3-beta", "v1.2.3+meta", "v1.2.x", " v1.2.3", "v1.2.3 ", "v18446744073709551616.0.0"] {
+        assert !newer_version(bad, "v0.0.0")
+        assert !newer_version("v9.9.9", bad)
+    }
+}
+
+test "latest stable release returns bare version notes digest and size" {
+    let hash = UF_HASH
+    let body = "Install notes outside the markers.\n\n<!-- nazorashi:notes -->\nFixed crashes in Discover.\n\n- Faster downloads\n- Better saves\n<!-- /nazorashi:notes -->\n\n```sh\ncurl -fsSL https://example.test/install.sh | sh\n```"
+    let assets = "[${uf_asset("v1.2.3", 123456u64, hash, "uploaded")}]"
+    let release = update_feed(uf_release("v1.2.3", false, false, body, assets), "1.2.2")?
+    assert release.version == "1.2.3"
+    assert release.bytes == 123456u64
+    assert release.digest == hash
+    assert release.notes == "Fixed crashes in Discover.\n\n- Faster downloads\n- Better saves"
+}
+
+test "digest is normalized to lowercase and other assets are ignored" {
+    let hash = UF_HASH
+    let tag = "v2.0.0"
+    let other = uf_asset_raw("install.sh", "https://github.com/aarsh21/nazorashi/releases/download/$tag/install.sh", "999", "null", "\"uploaded\"")
+    let target = uf_asset(tag, 128u64 * 1024u64 * 1024u64, UF_UPPER, "uploaded")
+    let release = update_feed(uf_release(tag, false, false, "Team notes", "[$other,$target]"), "1.9.9")?
+    assert release.version == "2.0.0"
+    assert release.digest == hash
+    assert release.bytes == 134217728u64
+    assert release.notes == "Team notes"
+}
+
+test "equal and older stable versions are ignored" {
+    let assets = "[${uf_asset("v1.2.3", 100u64, UF_HASH, "uploaded")}]"
+    let equal = update_feed(uf_release("v1.2.3", false, false, "New", assets), "1.2.3")?
+    assert equal == UpdateRelease.default()
+    assert equal.version.is_empty() && equal.notes.is_empty() && equal.digest.is_empty() && equal.bytes == 0u64
+    let older = update_feed(uf_release("v1.2.2", false, false, "New", "[]"), "v1.2.3")?
+    assert older == UpdateRelease.default()
+    let huge = update_feed(uf_release("v1.2.2", false, false, "New", "[]"), "2.0.0")?
+    assert huge == UpdateRelease.default()
+}
+
+test "feed validation rejects malformed and unstable releases" {
+    let assets = "[${uf_asset("v1.2.3", 100u64, UF_HASH, "uploaded")}]"
+    let valid = uf_release("v1.2.3", false, false, "Notes", assets)
+    for bad in ["", "{", "[]", "null", "{}", valid.replace("\"tag_name\":", "\"tag_name\":\"x\",\"tag_name\":")] {
+        assert uf_bad(bad, "0.1.0")
+    }
+    assert !uf_bad(valid.replace("\"assets\":", "\"extra\":true,\"assets\":"), "0.1.0")
+    assert uf_bad(uf_release("v1.2.3", true, false, "Notes", assets), "0.1.0")
+    assert uf_bad(uf_release("v1.2.3", false, true, "Notes", assets), "0.1.0")
+    assert uf_bad(uf_release("1.2.3", false, false, "Notes", assets), "0.1.0")
+    assert uf_bad(uf_release("v01.2.3", false, false, "Notes", assets), "0.1.0")
+    assert uf_bad(uf_release("v1.2.3-beta", false, false, "Notes", assets), "0.1.0")
+    assert uf_bad(valid, "bad")
+    assert uf_bad(valid, "")
+    assert uf_bad(valid.replace("\"draft\":false", "\"draft\":\"no\""), "0.1.0")
+    assert uf_bad(valid.replace("\"assets\":", "\"assets\":null,\"other\":"), "0.1.0")
+}
+
+test "newer release needs one uploaded canonical archive" {
+    let tag = "v1.2.3"
+    let good = uf_asset(tag, 100u64, UF_HASH, "uploaded")
+    assert uf_bad(uf_release(tag, false, false, "", "[]"), "0.1.0")
+    assert uf_bad(uf_release(tag, false, false, "", "[$good,$good]"), "0.1.0")
+    assert uf_bad(uf_release(tag, false, false, "", "[${uf_asset(tag, 100u64, UF_HASH, "starter")}]"), "0.1.0")
+    assert uf_bad(uf_release(tag, false, false, "", "[${uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "100", "\"sha256:$UF_HASH\"", "null")}]"), "0.1.0")
+    let wrong_name = uf_asset_raw("nazorashi-linux-aarch64.tar.gz", uf_url(tag), "100", "\"sha256:$UF_HASH\"", "\"uploaded\"")
+    assert uf_bad(uf_release(tag, false, false, "", "[$wrong_name]"), "0.1.0")
+    for url in [
+        "http://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz",
+        "https://evil.test/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz",
+        "https://github.com/aarsh21/nazorashi/releases/download/v1.2.4/nazorashi-linux-x86_64.tar.gz",
+        "https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz?x=1",
+        "https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz#x",
+        " https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz",
+    ] {
+        let asset = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", url, "100", "\"sha256:$UF_HASH\"", "\"uploaded\"")
+        assert uf_bad(uf_release(tag, false, false, "", "[$asset]"), "0.1.0")
+    }
+    let missing_size = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "null", "\"sha256:$UF_HASH\"", "\"uploaded\"")
+    assert uf_bad(uf_release(tag, false, false, "", "[$missing_size]"), "0.1.0")
+    for size in ["0", "134217729", "18446744073709551616", "-1", "\"100\""] {
+        let asset = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), size, "\"sha256:$UF_HASH\"", "\"uploaded\"")
+        assert uf_bad(uf_release(tag, false, false, "", "[$asset]"), "0.1.0")
+    }
+    let max = uf_asset(tag, 134217728u64, UF_HASH, "uploaded")
+    assert update_feed(uf_release(tag, false, false, "", "[$max]"), "0.1.0")?.bytes == 134217728u64
+}
+
+test "archive digest must be sha256 with 64 hex digits" {
+    let tag = "v1.2.3"
+    for digest in ["null", "\"\"", "\"md5:$UF_HASH\"", "\"SHA256:$UF_HASH\"", "\"sha256:abc\"", "\"sha256:${UF_HASH}0\"", "\"sha256:${UF_HASH[0..63]}g\"", "\"sha256:$UF_HASH \""] {
+        let asset = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "100", digest, "\"uploaded\"")
+        assert uf_bad(uf_release(tag, false, false, "", "[$asset]"), "0.1.0")
+    }
+}
+
+test "fallback notes omit code commands markup and controls" {
+    let tag = "v1.2.3"
+    let body = "## Changes\n\n- Fixed **crashes** in [Discover](https://example.test/x).\n- Improved `saves` handling &amp; speed.\n\n```sh\ncurl -fsSL https://example.test/install.sh | sh\n```\n\n    rm -rf /\n\n<script>alert(1)</script><img src=x onerror=y>\n\nThanks \u{0}\u{7} friend!"
+    let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
+    let release = update_feed(uf_release(tag, false, false, body, assets), "0.1.0")?
+    assert release.notes == "Changes\n\n- Fixed crashes in Discover.\n- Improved handling & speed.\n\nThanks friend!"
+    assert !release.notes.contains("curl") && !release.notes.contains("rm -rf") && !release.notes.contains("alert")
+    assert !release.notes.contains("<") && !release.notes.contains("**") && !release.notes.contains("`")
+}
+
+test "encoded HTML and Markdown links do not leak tags or addresses" {
+    let tag = "v1.2.3"
+    let body = "&lt;script&gt;bad()&lt;/script&gt; See [notes](https://example.test/private) and ![art](https://example.test/a.png) now.\n\nSecond <b>bold</b> paragraph."
+    let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
+    let release = update_feed(uf_release(tag, false, false, body, assets), "0.1.0")?
+    assert release.notes == "See notes and now.\n\nSecond bold paragraph."
+}
+
+test "marker notes are preferred and missing closing marker falls back" {
+    let tag = "v1.2.3"
+    let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
+    let scoped = "Ignore this **old** text.\n<!-- nazorashi:notes -->\nSupport for * and <星>, C# and 100% done.\n\n- One\n- Two\n<!-- /nazorashi:notes -->\nIgnore after."
+    let release = update_feed(uf_release(tag, false, false, scoped, assets), "0.1.0")?
+    assert release.notes == "Support for * and <星>, C# and 100% done.\n\n- One\n- Two"
+    let broken = "Before\n<!-- nazorashi:notes -->\nFallback visible.\nAfter"
+    let fallback = update_feed(uf_release(tag, false, false, broken, assets), "0.1.0")?
+    assert fallback.notes.contains("Before") && fallback.notes.contains("Fallback visible.")
+    assert !fallback.notes.contains("nazorashi:notes")
+}
+
+test "notes strip control characters and clip huge content safely" {
+    let tag = "v1.2.3"
+    let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
+    let control = update_feed(uf_release(tag, false, false, "\u{0}Hi\u{7} there\u{1b}\u{7f}\u{85}\u{202e}", assets), "0.1.0")?
+    assert control.notes == "Hi there"
+    let huge = "A"
+    for _ in 0..14 { huge.push(huge.clone()) }
+    assert huge.len() > 8192u64
+    let clipped = update_feed(uf_release(tag, false, false, huge, assets), "0.1.0")?
+    assert clipped.notes.len() <= 8192u64 && !clipped.notes.is_empty()
+    let unicode = "é"
+    for _ in 0..13 { unicode.push(unicode.clone()) }
+    assert unicode.len() > 8192u64
+    let clipped_unicode = update_feed(uf_release(tag, false, false, "<!-- nazorashi:notes -->\n$unicode\n<!-- /nazorashi:notes -->", assets), "0.1.0")?
+    assert clipped_unicode.notes.len() <= 8192u64 && !clipped_unicode.notes.is_empty()
+}
+
+test "notes markers beyond large forced body stay usable" {
+    let tag = "v1.2.3"
+    let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
+    let filler = "x"
+    for _ in 0..15 { filler.push(filler.clone()) }
+    let body = "$filler\n<!-- nazorashi:notes -->\nImportant note.\n<!-- /nazorashi:notes -->"
+    let release = update_feed(uf_release(tag, false, false, body, assets), "0.1.0")?
+    assert release.notes == "Important note."
+}
+
+test "empty or missing body produces empty notes" {
+    let tag = "v1.2.3"
+    let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
+    let release = update_feed(uf_release(tag, false, false, "", assets), "0.1.0")?
+    assert release.notes.is_empty()
+    let no_body = "{\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":false,\"assets\":$assets}"
+    let missing = update_feed(no_body, "0.1.0")?
+    assert missing.notes.is_empty() && missing.version == "1.2.3"
+    let null_body = "{\"tag_name\":\"$tag\",\"draft\":false,\"prerelease\":false,\"body\":null,\"assets\":$assets}"
+    assert update_feed(null_body, "0.1.0")?.notes.is_empty()
+}

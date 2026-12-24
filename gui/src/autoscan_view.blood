@@ -1,0 +1,103 @@
+namespace naz
+
+pub fn auto_offer() -> (u64, u64) needs { Gtk } {
+    let b = Gtk.button()
+    let l = text(c"", c"auto-count")
+    Gtk.label_ellipsize(l, 3)
+    Gtk.label_width(l, 5)
+    Gtk.button_child(b, l)
+    Gtk.css(b, c"plain")
+    Gtk.act(b, c"app.auto-review")
+    Gtk.valign(b, CENTER)
+    Gtk.tooltip(b, c"Review games found on this computer")
+    Gtk.visible(b, 0)
+    (b, l)
+}
+
+pub fn auto_stage(stage: u64) -> (u64, u64) needs { Gtk } {
+    let (b, l) = auto_offer()
+    Gtk.halign(b, END)
+    Gtk.valign(b, END)
+    Gtk.m_end(b, 16)
+    Gtk.m_bottom(b, 4)
+    Gtk.overlay_add(stage, b)
+    (b, l)
+}
+
+pub fn auto_empty(mut u: Ui) -> u64 needs { Gtk } {
+    let slot = Gtk.stack()
+    Gtk.halign(slot, CENTER)
+    Gtk.m_top(slot, 10)
+    Gtk.size_req(slot, -1, 36)
+    Gtk.stack_add(slot, hbox(0, c"auto-none"), c"none")
+    let wait = hbox(8, c"auto-wait")
+    Gtk.halign(wait, CENTER)
+    let spin = Gtk.spinner()
+    Gtk.size_req(spin, 16, 16)
+    Gtk.append(wait, spin)
+    Gtk.append(wait, text(c"Looking for games", c"small"))
+    Gtk.stack_add(slot, wait, c"wait")
+    let go = button(c"", c"line", c"app.auto-review")
+    Gtk.stack_add(slot, go, c"found")
+    u.auto.slot = slot
+    u.auto.slot_go = go
+    slot
+}
+
+pub fn auto_where(mut a: AutoDlg) -> u64 needs { Gtk, Cb } {
+    let page = vbox(0, c"library-dialog")
+    let head = hbox(6, c"auto-head")
+    pad(head, 20, 28, 0, 18)
+    let back = icon_button(c"go-previous-symbolic", c"Back (Esc)", c"app.auto-back")
+    Gtk.append(head, back)
+    Gtk.append(head, text(c"Where to look", c"head"))
+    Gtk.append(page, head)
+    let col = vbox(0, c"fields")
+    pad(col, 18, 28, 24, 28)
+    let words = prose(c"Look for new games when Nazorashi opens", c"check-name")
+    a.check = Gtk.lib_check()
+    Gtk.lib_check_child(a.check, words)
+    let checks = vbox(0, c"prefix")
+    Gtk.append(checks, a.check)
+    Gtk.append(col, checks)
+    on(a.check, c"toggled", Cb.event(), E_AUTO_TOGGLE)
+    let name = text(c"Your folders", c"field-name")
+    Gtk.m_top(name, 18)
+    Gtk.append(col, name)
+    let about = prose(c"Steam, other launchers, Wine prefixes and common game folders are always included.", c"small")
+    Gtk.m_top(about, 4)
+    Gtk.append(col, about)
+    a.rows = vbox(0, c"auto-folders")
+    Gtk.m_top(a.rows, 8)
+    Gtk.append(col, a.rows)
+    a.where_add = button(c"Add folder…", c"line", c"app.lib-folder")
+    Gtk.halign(a.where_add, START)
+    Gtk.m_top(a.where_add, 8)
+    Gtk.append(col, a.where_add)
+    a.where_note = prose(c"", c"small")
+    Gtk.css(a.where_note, c"bad")
+    Gtk.m_top(a.where_note, 10)
+    Gtk.visible(a.where_note, 0)
+    Gtk.append(col, a.where_note)
+    let sc = Gtk.scroll()
+    Gtk.scroll_policy(sc, 2, 1)
+    Gtk.scroll_child(sc, col)
+    Gtk.vexpand(sc, 1)
+    Gtk.append(page, sc)
+    page
+}
+
+pub fn auto_folder_row(path: str, at: u64) -> (u64, u64) needs { Gtk } {
+    let row = hbox(8, c"auto-folder")
+    let l = line(c"check-name", 2)
+    put(l, one_line(short(path)))
+    hint(l, path)
+    Gtk.append(row, grow(l))
+    let drop = Gtk.button()
+    Gtk.button_child(drop, glyph_icon(c"window-close-symbolic", 16))
+    Gtk.css(drop, c"tool")
+    hint(drop, "Stop looking in ${one_line(short(path))}")
+    provide { std.mem.Arena } { Gtk.dl_act(drop, cs("app.auto-drop(uint64 $at)")) }
+    Gtk.append(row, drop)
+    (row, drop)
+}

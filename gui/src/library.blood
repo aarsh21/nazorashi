@@ -36,7 +36,8 @@ pub enum LibTask {
     Save { meta: Meta, next: u64 }
     Copy { id: str, title: str, push: bool }
     Shortcut { title: str }
-    Sources { turn: u64 }
+    Discover { turn: u64, revision: u64, manual: bool }
+    Discovery { args: Vec<str> }
     Import
     MovePlanned { id: str, title: str }
     Move { id: str, title: str, to: str }
@@ -77,6 +78,7 @@ pub struct LibDlg {
 
 pub struct Lib {
     pub ui: LibUi = LibUi {}
+    pub auto: Auto = Auto {}
     pub dlg: LibDlg = LibDlg {}
     pub id: str = ""
     pub metas: Map<str, Meta> = Map.new()
@@ -88,7 +90,6 @@ pub struct Lib {
     pub options: Vec<str> = []
     pub ticking: bool = false
     pub sources: Vec<Source> = []
-    pub sources_turn: u64 = 0
     pub folder: str = ""
     pub queue: Vec<Source> = []
     pub at: u64 = 0
@@ -104,7 +105,6 @@ pub struct Lib {
 }
 
 pub fn parse_metas(s: str) -> Vec<Meta> fails { std.json.Bad } { std.json.decode<Vec<Meta>>(s)? }
-pub fn parse_sources(s: str) -> Vec<Source> fails { std.json.Bad } { std.json.decode<Vec<Source>>(s)? }
 pub fn parse_move(s: str) -> MovePlan fails { std.json.Bad } { std.json.decode<MovePlan>(s)? }
 pub fn parse_cache(s: str) -> CacheSize fails { std.json.Bad } { std.json.decode<CacheSize>(s)? }
 

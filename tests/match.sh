@@ -2,7 +2,7 @@
 set -eu
 profile=$(mktemp -d)
 export HOME="$profile" XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache"
-export GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
+export NAZORASHI_OFFLINE=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
 export PATH="$profile/bin:$PATH" TEST_ART="$PWD/assets/cartridge.png"
 launcher=${LAUNCHER:-build/nazorashi}
 engine=${ENGINE:-build/nazorashi-engine}

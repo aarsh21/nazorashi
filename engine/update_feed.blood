@@ -1,0 +1,273 @@
+namespace engine
+
+const UPDATE_FEED_ASSET: str = "nazorashi-linux-x86_64.tar.gz"
+const UPDATE_FEED_MAX_JSON: u64 = 8388608
+const UPDATE_FEED_MAX_BYTES: u64 = 134217728
+const UPDATE_FEED_MAX_NOTES: u64 = 8192
+const UPDATE_FEED_MAX_BODY: u64 = 32768
+const UPDATE_FEED_NOTES_OPEN: str = "<!-- nazorashi:notes -->"
+const UPDATE_FEED_NOTES_CLOSE: str = "<!-- /nazorashi:notes -->"
+
+@derive(std.Json, Eq, Default)
+pub struct UpdateRelease {
+    pub version: str
+    pub notes: str
+    pub digest: str
+    pub bytes: u64
+}
+
+@derive(std.Json)
+struct UpdateFeedAsset {
+    name: str
+    browser_download_url: str
+    size: Option<u64>
+    digest: Option<str>
+    state: Option<str>
+}
+
+@derive(std.Json)
+struct UpdateFeedRelease {
+    tag_name: str
+    draft: bool = false
+    prerelease: bool = false
+    body: Option<str>
+    assets: Vec<UpdateFeedAsset>
+}
+
+priv fn update_feed_component(raw: str) -> Option<u64> {
+    if raw.is_empty() || raw.len() > 20u64 || (raw.len() > 1u64 && raw.byte(0u64) == '0') { return .None }
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b < '0' || b > '9' { return .None }
+    }
+    let value = std.num.parse_u64(raw) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => return .None,
+    }
+    .Some(value)
+}
+
+priv fn update_feed_parse_version(raw: str, tag_only: bool) -> Option<(u64, u64, u64)> {
+    if raw.is_empty() || raw.len() > 64u64 { return .None }
+    let text = if raw.starts_with("v") { raw[1..raw.len()].clone() } else if tag_only { return .None } else { raw.clone() }
+    let parts = text.split(".")
+    if parts.len() != 3u64 { return .None }
+    let .Some(a) = update_feed_component(parts[0].clone()) else { return .None }
+    let .Some(b) = update_feed_component(parts[1].clone()) else { return .None }
+    let .Some(c) = update_feed_component(parts[2].clone()) else { return .None }
+    .Some((a, b, c))
+}
+
+priv fn update_feed_newer(a: (u64, u64, u64), b: (u64, u64, u64)) -> bool {
+    if a.0 != b.0 { return a.0 > b.0 }
+    if a.1 != b.1 { return a.1 > b.1 }
+    a.2 > b.2
+}
+
+pub fn newer_version(candidate: str, current: str) -> bool {
+    let .Some(a) = update_feed_parse_version(candidate, false) else { return false }
+    let .Some(b) = update_feed_parse_version(current, false) else { return false }
+    update_feed_newer(a, b)
+}
+
+priv fn update_feed_digest(raw: str) -> Option<str> {
+    if raw.len() != 71u64 || !raw.starts_with("sha256:") { return .None }
+    let hex = raw[7..raw.len()].clone()
+    for i in 0..hex.len() {
+        let b = hex.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { return .None }
+    }
+    .Some(std.text.ascii_lower_str(hex))
+}
+
+priv fn update_feed_scope(body: str) -> str {
+    let start = std.text.find_from(body, UPDATE_FEED_NOTES_OPEN, 0u64) catch { NotFound => return body.clone() }
+    let inner = start + UPDATE_FEED_NOTES_OPEN.len()
+    let finish = std.text.find_from(body, UPDATE_FEED_NOTES_CLOSE, inner) catch { NotFound => return body.clone() }
+    body[inner..finish].clone()
+}
+
+priv fn update_feed_controls(raw: str) -> str {
+    let out = ""
+    for c in raw.replace("\r\n", "\n").replace("\r", "\n").chars() {
+        if c == 9u32 { out.push(" ") }
+        else if c == 10u32 { out.push("\n") }
+        else if c < 32u32 || c == 127u32 || (c >= 128u32 && c <= 159u32) || (c >= 8234u32 && c <= 8238u32) || (c >= 8294u32 && c <= 8297u32) || c == 8206u32 || c == 8207u32 { continue }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+priv fn update_feed_html(raw: str) -> str {
+    let s = raw
+    for tag in ["script", "style", "iframe", "code", "pre", "svg", "template"] {
+        loop {
+            let at = std.text.find_fold_from(s, "<$tag", 0u64) catch { NotFound => break }
+            let close = std.text.find_fold_from(s, "</$tag", at + tag.len() + 1u64) catch { NotFound => s.len() }
+            let stop = if close < s.len() { std.text.find_from(s, ">", close) catch { NotFound => s.len() } } else { s.len() }
+            let old_len = s.len()
+            let end = if stop < old_len { stop + 1u64 } else { old_len }
+            s = "${s[0..at]}${s[end..old_len]}"
+            if stop >= old_len { break }
+        }
+    }
+    let out = ""
+    let i = 0u64
+    while i < s.len() {
+        let open = std.text.find_from(s, "<", i) catch { NotFound => { out.push(s[i..s.len()]); break } }
+        if s[open..s.len()].starts_with("<!--") {
+            let stop = std.text.find_from(s, "-->", open + 4u64) catch { NotFound => s.len() }
+            out.push(s[i..open])
+            i = if stop < s.len() { stop + 3u64 } else { s.len() }
+            continue
+        }
+        let next_b = if open + 1u64 < s.len() { s.byte(open + 1u64) } else { 0u8 }
+        if !(std.text.is_ascii_alpha(next_b) || next_b == '/') { out.push(s[i..open + 1u64]); i = open + 1u64; continue }
+        let close = std.text.find_from(s, ">", open + 1u64) catch { NotFound => { out.push(s[i..open]); i = s.len(); continue } }
+        out.push(s[i..open])
+        let inner = std.text.ascii_lower_str(s[open + 1u64..close].trim_start().clone())
+        if inner == "br" || inner == "p" || inner == "/p" || inner == "div" || inner == "/div" || inner == "li" || inner == "/li" || inner == "h1" || inner == "/h1" || inner == "h2" || inner == "/h2" || inner == "h3" || inner == "/h3" { out.push("\n") }
+        i = close + 1u64
+    }
+    out
+}
+
+priv fn update_feed_inline(raw: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '`' {
+            let close = std.text.find_from(raw, "`", i + 1u64) catch { NotFound => raw.len() }
+            i = if close < raw.len() { close + 1u64 } else { i + 1u64 }
+        } else if b == '!' && i + 1u64 < raw.len() && raw.byte(i + 1u64) == '[' {
+            let close = std.text.find_from(raw, "](", i + 2u64) catch { NotFound => raw.len() }
+            let finish = if close < raw.len() { std.text.find_from(raw, ")", close + 2u64) catch { NotFound => raw.len() } } else { raw.len() }
+            i = if finish < raw.len() { finish + 1u64 } else { i + 2u64 }
+        } else if b == '[' {
+            let close = std.text.find_from(raw, "]", i + 1u64) catch { NotFound => raw.len() }
+            if close + 1u64 < raw.len() && raw.byte(close + 1u64) == '(' {
+                let finish = std.text.find_from(raw, ")", close + 2u64) catch { NotFound => raw.len() }
+                if finish < raw.len() {
+                    out.push(raw[i + 1u64..close])
+                    i = finish + 1u64
+                    continue
+                }
+            }
+            out.push("[")
+            i += 1u64
+        } else {
+            let step = if b < 128u8 { 1u64 } else { std.text.decode_char(raw, i).len }
+            out.push(raw[i..i + step])
+            i += step
+        }
+    }
+    let marked = out.replace("**", "").replace("__", "").replace("~~", "").replace("*", "")
+    let clean = ""
+    let j = 0u64
+    while j < marked.len() {
+        let b = marked.byte(j)
+        let step = if b < 128u8 { 1u64 } else { std.text.decode_char(marked, j).len }
+        let prev = if j == 0u64 { 0u8 } else { marked.byte(j - 1u64) }
+        let next = if j + step < marked.len() { marked.byte(j + step) } else { 0u8 }
+        if b != '_' || (std.text.is_ascii_alnum(prev) && std.text.is_ascii_alnum(next)) {
+            if b != ' ' || (!clean.is_empty() && clean.byte(clean.len() - 1u64) != ' ') { clean.push(marked[j..j + step]) }
+        }
+        j += step
+    }
+    clean.trim().clone()
+}
+
+priv fn update_feed_line(line: str) -> str {
+    let s = line.trim_start().clone()
+    if s.starts_with("#") {
+        let count = 0u64
+        while count < s.len() && s.byte(count) == '#' { count += 1u64 }
+        if count <= 6u64 && (count == s.len() || s.byte(count) == ' ' || s.byte(count) == '\t') { s = s[count..s.len()].trim().clone() }
+    }
+    while s.starts_with(">") { s = s[1..s.len()].trim_start().clone() }
+    let flat = s.trim().clone()
+    if flat.starts_with("- ") || flat.starts_with("* ") || flat.starts_with("+ ") { return update_feed_inline("- ${flat[2..flat.len()].trim()}") }
+    update_feed_inline(flat)
+}
+
+priv fn update_feed_plain(raw: str) -> str {
+    let out = ""
+    let fence = 0u8
+    let blank = false
+    for line in raw.split("\n") {
+        let start = line.trim_start()
+        let mark = if start.len() >= 3u64 && start.byte(0u64) == '`' && start.byte(1u64) == '`' && start.byte(2u64) == '`' { '`' }
+        else if start.len() >= 3u64 && start.byte(0u64) == '~' && start.byte(1u64) == '~' && start.byte(2u64) == '~' { '~' }
+        else { 0u8 }
+        if fence != 0u8 {
+            if mark == fence { fence = 0u8 }
+            continue
+        }
+        if mark != 0u8 { fence = mark; continue }
+        let trimmed = line.trim()
+        if trimmed.is_empty() {
+            if !out.is_empty() { blank = true }
+            continue
+        }
+        if line.len() - start.len() >= 4u64 { continue }
+        if trimmed.starts_with("$ ") || trimmed.starts_with("curl ") || trimmed.starts_with("wget ") || trimmed.starts_with("sudo ") || trimmed.starts_with("apt ") || trimmed.starts_with("pacman -") || trimmed.starts_with("git clone ") || trimmed.starts_with("make install") || trimmed.starts_with("sh ") || trimmed.starts_with("bash ") { continue }
+        if trimmed.len() >= 3u64 && (trimmed.replace("-", "").trim().is_empty() || trimmed.replace("*", "").trim().is_empty() || trimmed.replace("_", "").trim().is_empty()) { continue }
+        let clean = update_feed_line(trimmed)
+        if clean.is_empty() { continue }
+        if !out.is_empty() { if blank { out.push("\n\n") } else { out.push("\n") } }
+        out.push(clean)
+        blank = false
+    }
+    out.trim_end().clone()
+}
+
+priv fn update_feed_notes(body: Option<str>) -> str {
+    let .Some(raw) = body else { return "" }
+    let scoped = update_feed_scope(raw)
+    let bounded = if scoped.len() > UPDATE_FEED_MAX_BODY { scoped[0..scoped.floor_char_boundary(UPDATE_FEED_MAX_BODY)].clone() } else { scoped }
+    if scoped.len() < raw.len() {
+        let text = update_feed_controls(bounded).trim()
+        if text.len() <= UPDATE_FEED_MAX_NOTES { return text.clone() }
+        return text[0..text.floor_char_boundary(UPDATE_FEED_MAX_NOTES)].trim_end().clone()
+    }
+    let decoded = update_feed_controls(bounded).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+    let plain = update_feed_plain(update_feed_html(decoded))
+    if plain.len() <= UPDATE_FEED_MAX_NOTES { return plain }
+    plain[0..plain.floor_char_boundary(UPDATE_FEED_MAX_NOTES)].trim_end().clone()
+}
+
+pub fn update_feed(json: str, current: str) -> UpdateRelease fails { EngineError } {
+    if json.is_empty() || json.len() > UPDATE_FEED_MAX_JSON { fail EngineError { text: "The release information is empty or too large." } }
+    let release = std.json.decode<UpdateFeedRelease>(json) catch { std.json.Bad { .. } => fail EngineError { text: "The release information could not be read." } }
+    if release.draft || release.prerelease { fail EngineError { text: "The latest release is not stable." } }
+    let .Some(candidate) = update_feed_parse_version(release.tag_name, true) else { fail EngineError { text: "The latest release tag is not a stable version." } }
+    let .Some(installed) = update_feed_parse_version(current, false) else { fail EngineError { text: "The current version is not valid." } }
+    if !update_feed_newer(candidate, installed) { return UpdateRelease.default() }
+    let count = 0u64
+    let found: Option<UpdateFeedAsset> = .None
+    for i in 0..release.assets.len() {
+        let asset = release.assets[i]
+        let uploaded = match asset.state {
+            .Some(value) => value == "uploaded",
+            .None => false,
+        }
+        if asset.name != UPDATE_FEED_ASSET || !uploaded { continue }
+        count += 1u64
+        if count == 1u64 { found = .Some(release.assets[i].clone()) }
+    }
+    if count != 1u64 { fail EngineError { text: "The latest release does not have exactly one uploaded Linux archive." } }
+    let .Some(asset) = found else { fail EngineError { text: "The latest release does not have a Linux archive." } }
+    let expected = "https://github.com/aarsh21/nazorashi/releases/download/${release.tag_name}/${UPDATE_FEED_ASSET}"
+    if asset.browser_download_url != expected { fail EngineError { text: "The latest release archive address is not the GitHub download." } }
+    let .Some(bytes) = asset.size else { fail EngineError { text: "The latest release archive has no size." } }
+    if bytes == 0u64 || bytes > UPDATE_FEED_MAX_BYTES { fail EngineError { text: "The latest release archive size is not acceptable." } }
+    let .Some(raw_digest) = asset.digest else { fail EngineError { text: "The latest release archive has no digest." } }
+    let .Some(digest) = update_feed_digest(raw_digest) else { fail EngineError { text: "The latest release archive digest is not a valid SHA-256." } }
+    UpdateRelease {
+        version: release.tag_name[1..release.tag_name.len()].clone(),
+        notes: update_feed_notes(release.body),
+        digest: digest,
+        bytes: bytes,
+    }
+}

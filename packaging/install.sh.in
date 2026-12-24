@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    printf 'Nazorashi: %s\n' "$*" >&2
+    exit 1
+}
+
+install_nazorashi() {
+    version=v@VERSION@
+    archive=nazorashi-linux-x86_64.tar.gz
+    digest=@SHA256@
+    url="https://github.com/aarsh21/nazorashi/releases/download/$version/$archive"
+    [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || fail "This build requires x86-64 Linux."
+    [ "$(id -u)" -ne 0 ] || fail "Run the installer as your desktop user without sudo."
+    case "$HOME" in
+        /*) ;;
+        *) fail "HOME must be an absolute path." ;;
+    esac
+    case "$HOME" in
+        *[!a-zA-Z0-9_./\ -]*) fail "Use the distribution package for this home directory." ;;
+    esac
+    for tool in curl tar sha256sum make install ldd mktemp; do
+        command -v "$tool" >/dev/null 2>&1 || fail "Install $tool and try again."
+    done
+    work=$(mktemp -d "$HOME/.nazorashi-install.XXXXXXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    printf 'Downloading Nazorashi %s for Linux x86-64…\n' "$version"
+    curl -qfsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 300 -o "$work/$archive" "$url"
+    printf '%s  %s\n' "$digest" "$work/$archive" | sha256sum -c - || fail "Download verification failed. Nothing was installed."
+    tar --no-same-owner -xzf "$work/$archive" -C "$work"
+    src="$work/nazorashi-linux-x86_64"
+    for binary in "$src"/build/nazorashi*; do
+        if ! LC_ALL=C ldd -r "$binary" >"$work/libraries" 2>&1 || grep -Eq 'not found|undefined symbol' "$work/libraries"; then
+            cat "$work/libraries" >&2
+            fail "Check GTK 4.16+, libadwaita 1.6+ and glibc 2.36+, then try again."
+        fi
+    done
+    unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES DESTDIR
+    make -s -C "$src" install-files PREFIX="$HOME/.local" DESTDIR=
+    printf 'Installed Nazorashi %s. Open Nazorashi from your app menu or run "%s/.local/bin/nazorashi".\n' "$version" "$HOME"
+}
+
+install_nazorashi

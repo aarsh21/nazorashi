@@ -62,10 +62,12 @@ smoke: all
 	sh tests/launch.sh
 	sh tests/uninstall.sh
 	sh tests/library.sh
+	sh tests/discovery.sh
 	sh tests/runtime.sh
 	sh tests/runner-install.sh
 	sh tests/maintenance.sh
 	sh tests/direct.sh
+	BLOOD="$(BLOOD)" sh tests/updates.sh
 
 .PHONY: transfer-test
 transfer-test: build/nazorashi-transfer build/loopback
@@ -112,6 +114,12 @@ package: all
 	mkdir -p dist
 	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(PROGRAMS) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) $(ART_FILES) docs/light-library.png docs/dark-library.png README.md Makefile
 	cd dist && sha256sum "$(ARCHIVE).tar.gz" > "$(ARCHIVE).tar.gz.sha256"
+	version=$$(build/nazorashi-engine update-version) && \
+		test "$$version" = "$$(sed -n 's/^pkgver=//p' packaging/PKGBUILD.in)" && \
+		test "$$version-1" = "$$(sed -n 's/^Version: //p' packaging/debian.control)" && \
+		sed -e "s/@VERSION@/$$version/g" -e "s/@SHA256@/$$(cut -d ' ' -f 1 dist/$(ARCHIVE).tar.gz.sha256)/g" packaging/install.sh.in > dist/install.sh
+	chmod +x dist/install.sh
+	cd dist && sha256sum install.sh > install.sh.sha256
 
 clean:
 	rm -rf build dist
@@ -125,6 +133,8 @@ window-test: all
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discover.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/steam.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/desktop-features.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discovery-window.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/updates-window.sh
 
 .PHONY: download-test
 download-test: all wine-fixture build/loopback

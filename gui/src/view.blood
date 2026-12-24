@@ -93,6 +93,7 @@ priv fn action(app: u64, name: std.ffi.CStr, code: u64, detailed: std.ffi.CStr, 
 pub fn actions(app: u64) needs { Gtk, Cb } {
     lib_actions(app)
     dl_actions(app)
+    up_actions(app)
     action(app, c"play", A_PLAY, c"app.play", c"<Control>Return")
     action(app, c"fav", A_FAV, c"app.fav", c"<Control>d")
     action(app, c"edit", A_EDIT, c"app.edit", c"<Control>e")
@@ -209,14 +210,7 @@ pub fn cover(what: u64, w: i32, h: i32) -> (u64, u64, u64) needs { Gtk, Cb } {
 
 priv fn header(mut u: Ui) -> u64 needs { Gtk, Cb } {
     let bar = Gtk.bar()
-    let brand = hbox(9, c"brand")
-    let m = canvas(DRAW_MARK, 24, 24)
-    Gtk.valign(m, CENTER)
-    Gtk.append(brand, m)
-    u.wordmark = text(c"Nazorashi", c"wordmark")
-    Gtk.append(brand, u.wordmark)
-    Gtk.m_start(brand, 8)
-    Gtk.bar_start(bar, brand)
+    Gtk.bar_start(bar, up_brand(mut u))
 
     let tabs = hbox(2, c"tabs")
     Gtk.valign(tabs, CENTER)
@@ -338,6 +332,9 @@ priv fn stage_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.append(row, grow(col))
     Gtk.overlay_add(o, row)
     Gtk.overlay_measure(o, row, 1)
+    let (offer, offer_label) = auto_stage(o)
+    u.auto.narrow = offer
+    u.auto.narrow_label = offer_label
     u.stage = o
     o
 }
@@ -359,6 +356,10 @@ priv fn tools(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.m_start(u.shown, 6)
     Gtk.label_ellipsize(u.shown, 3)
     Gtk.append(bar, grow(u.shown))
+    let (offer, offer_label) = auto_offer()
+    u.auto.offer = offer
+    u.auto.offer_label = offer_label
+    Gtk.append(bar, offer)
     let names: [u64; 4] = [c"Recent".as_ptr(), c"Title".as_ptr(), c"Most played".as_ptr(), 0]
     u.sort = Gtk.dropdown(names)
     Gtk.css(u.sort, c"sort")
@@ -452,6 +453,7 @@ priv fn empty_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
     Gtk.halign(add, CENTER)
     Gtk.m_top(add, 22)
     Gtk.append(col, add)
+    Gtk.append(col, auto_empty(mut u))
     sc
 }
 

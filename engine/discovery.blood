@@ -1,0 +1,752 @@
+namespace engine
+
+const DISCOVERY_MAX_RESULTS: u64 = 512
+const DISCOVERY_MAX_FOLDERS: u64 = 128
+const DISCOVERY_MAX_SETTINGS_BYTES: u64 = 1048576
+const DISCOVERY_GLOBAL_DIRS: u64 = 4096
+const DISCOVERY_GLOBAL_ENTRIES: u64 = 65536
+const DISCOVERY_MAX_PREFIXES: u64 = 64
+const DISCOVERY_MAX_MOUNTS: u64 = 32
+const DISCOVERY_MAX_CHILDREN: u64 = 64
+
+@derive(std.Json, Eq)
+struct DiscoverySettings {
+    automatic: bool = true
+    folders: Vec<str> = []
+}
+
+@derive(std.Json, Eq)
+struct DiscoveryReport {
+    automatic: bool
+    folders: Vec<str>
+    games: Vec<SourceEntry>
+}
+
+struct DiscoveryScan {
+    out: Vec<SourceEntry>
+    seen_paths: Vec<str>
+    seen_roots: Vec<str>
+    owned_paths: Vec<str>
+    owned_roots: Vec<str>
+    dirs_seen: u64
+    entries_seen: u64
+    max_dirs: u64
+    max_entries: u64
+}
+
+struct DiscoveryDir {
+    path: str
+    depth: u64
+}
+
+struct DiscoveryExe {
+    path: str
+    rank: u64
+}
+
+priv fn discovery_expand_home(raw: str) -> str needs { std.sys.Env } {
+    let home = source_home()
+    if home.is_empty() { return raw.clone() }
+    if raw == "~" { return home.clone() }
+    if raw.starts_with("~/") {
+        let rest = raw[2..raw.len()].clone()
+        return std.path.join(home, rest)
+    }
+    raw.clone()
+}
+
+priv fn discovery_abs_folder(raw: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    if raw.is_empty() { fail EngineError { text: "Choose a folder." } }
+    if raw.len() > 4096u64 { fail EngineError { text: "That folder path is too long." } }
+    if has_nul(raw) || source_has_control(raw) { fail EngineError { text: "That folder path is not valid." } }
+    let expanded = discovery_expand_home(raw)
+    if std.path.is_abs(expanded) { return std.path.normalize(expanded) }
+    let cwd = std.sys.Fs.resolve(".") catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot find the current folder: ${kind.message()}" },
+    }
+    std.path.normalize(std.path.join(cwd, expanded))
+}
+
+priv fn discovery_forbidden_folder(path: str) -> bool needs { std.sys.Env } {
+    if path.is_empty() || !std.path.is_abs(path) || path == "/" || path != std.path.normalize(path) || has_nul(path) || source_has_control(path) { return true }
+    let home = source_home()
+    if !home.is_empty() && path == home { return true }
+    for exact in ["/home", "/tmp", "/var", "/usr", "/etc", "/opt", "/mnt", "/media", "/run", "/srv", "/proc", "/sys", "/dev"] {
+        if path == exact { return true }
+    }
+    if parent_dir(path) == "/" { return true }
+    if !home.is_empty() && source_within(path, home) { return false }
+    for root in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/root", "/sbin", "/sys", "/usr", "/var"] {
+        if source_within(path, root) { return true }
+    }
+    source_protected(path)
+}
+
+priv fn discovery_folder_check(raw: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let abs = discovery_abs_folder(raw)?
+    if discovery_forbidden_folder(abs) { fail EngineError { text: "Choose a folder inside your home or a drive." } }
+    let st = std.sys.Fs.stat(abs) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That folder doesn't exist or can't be read: ${kind.message()}" },
+    }
+    if st.kind is std.sys.FileKind.Symlink { fail EngineError { text: "Choose a folder, not a link." } }
+    if !(st.kind is std.sys.FileKind.Dir) { fail EngineError { text: "That isn't a folder." } }
+    let resolved = std.sys.Fs.resolve(abs) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That folder can't be read: ${kind.message()}" },
+    }
+    let rst = std.sys.Fs.stat(resolved) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "That folder can't be read: ${kind.message()}" },
+    }
+    if !(rst.kind is std.sys.FileKind.Dir) { fail EngineError { text: "That isn't a folder." } }
+    abs
+}
+
+priv fn discovery_settings_path(storage: Storage) -> str {
+    std.path.join(storage.root, "discovery.json")
+}
+
+priv fn discovery_load(storage: Storage) -> DiscoverySettings needs { std.sys.Fs } fails { EngineError } {
+    let path = discovery_settings_path(storage)
+    let present = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the discovery settings: ${kind.message()}" },
+    }
+    if !present { return DiscoverySettings { automatic: true, folders: [] } }
+    let st = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the discovery settings: ${kind.message()}" },
+    }
+    if !(st.kind is std.sys.FileKind.File) { fail EngineError { text: "The discovery settings file is not a regular file." } }
+    if st.len > DISCOVERY_MAX_SETTINGS_BYTES { fail EngineError { text: "The discovery settings file is too large." } }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot read the discovery settings: ${kind.message()}" },
+        std.Malformed { .. } => fail EngineError { text: "The discovery settings file is damaged." },
+    }
+    let settings = std.json.decode<DiscoverySettings>(text) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The discovery settings file is damaged." },
+    }
+    if settings.folders.len() > DISCOVERY_MAX_FOLDERS { fail EngineError { text: "The discovery settings file has too many folders." } }
+    for folder in settings.folders {
+        if folder.is_empty() || folder.len() > 4096u64 || has_nul(folder) || source_has_control(folder) || !std.path.is_abs(folder) || folder != std.path.normalize(folder) {
+            fail EngineError { text: "The discovery settings file is damaged." }
+        }
+    }
+    settings
+}
+
+priv fn discovery_save(storage: Storage, settings: DiscoverySettings) needs { std.sys.Fs } fails { EngineError } {
+    ensure_private_dir(storage.root)?
+    let path = discovery_settings_path(storage)
+    let bytes = std.bytes.of_str(std.json.encode(settings))
+    let staged = std.sys.AtomicFile.create(path, 384u32) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot save the discovery settings: ${kind.message()}" },
+    }
+    let write_err: Option<std.sys.IoError> = try {
+        std.sys.AtomicFile.write_all(staged, bytes)?
+        Option.None
+    } catch {
+        e => Option.Some { value: e },
+    }
+    if write_err is Option.Some { value: e } {
+        std.sys.AtomicFile.abort(move staged)
+        fail EngineError { text: "Cannot save the discovery settings: ${e.kind.message()}" }
+    }
+    std.sys.AtomicFile.commit_durable(move staged, std.os.SyncMode.Stable) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot save the discovery settings: ${kind.message()}" },
+    }
+}
+
+priv fn discovery_real_dir(path: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() || path.len() > 4096u64 || has_nul(path) || source_has_control(path) || !std.path.is_abs(path) { return "" }
+    let norm = std.path.normalize(path)
+    let st = std.sys.Fs.stat(norm) catch { std.sys.IoError { .. } => return "" }
+    if !(st.kind is std.sys.FileKind.Dir) { return "" }
+    let real = std.sys.Fs.resolve(norm) catch { std.sys.IoError { .. } => return "" }
+    let rst = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return "" }
+    if !(rst.kind is std.sys.FileKind.Dir) { return "" }
+    std.path.normalize(real)
+}
+
+priv fn discovery_child_dirs(parent: str, max: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if !source_dir_exists(parent) { return out }
+    let entries = std.sys.Fs.list(parent) catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if out.len() >= max { break }
+        if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.Dir) { continue }
+        if e.name.starts_with(".") { continue }
+        let full = std.path.join(parent, e.name)
+        if !out.contains(full) { out.push(full) }
+    }
+    out
+}
+
+priv fn discovery_nested_dir(name: str) -> bool {
+    for word in ["bin", "bin32", "bin64", "binaries", "win32", "win64", "x32", "x64", "x86", "x86_64", "amd64", "linux", "linux64", "release", "retail", "shipping"] {
+        if ascii_equals(name, word) { return true }
+    }
+    false
+}
+
+priv fn discovery_install_dir(root: str, start: str) -> str {
+    let dir = start.clone()
+    let steps = 0u64
+    while steps < 4u64 && dir != root && dir != "/" && discovery_nested_dir(base_name(dir)) {
+        let up = parent_dir(dir)
+        if up == dir { break }
+        dir = up
+        steps += 1u64
+    }
+    dir
+}
+
+priv fn discovery_title_container(name: str) -> bool {
+    for word in ["games", "game", "roms", "rom", "emulation", "emulations", "steamapps", "common", "opt", "mnt", "media", "drive_c", "program files", "program files (x86)", "gog games", "applications", "my games"] {
+        if ascii_equals(name, word) { return true }
+    }
+    false
+}
+
+priv fn discovery_title_generic_exe(path: str) -> bool {
+    let stem = source_lower_name(stem_of(base_name(path)))
+    for word in ["run", "game", "start", "launch", "launcher", "main", "play", "app"] {
+        if ascii_equals(stem, word) { return true }
+    }
+    false
+}
+
+priv fn discovery_title_for(root: str, path: str, is_rom: bool) -> str {
+    if is_rom { return source_default_title(path) }
+    let dir = discovery_install_dir(root, parent_dir(path))
+    if dir != root && dir != "/" {
+        let t = source_dir_title(dir)
+        if t != "Game" { return t }
+    }
+    if dir == root && !root.is_empty() && root != "/" && discovery_title_generic_exe(path) && !discovery_title_container(base_name(root)) {
+        let t = source_dir_title(root)
+        if t != "Game" { return t }
+    }
+    source_default_title(path)
+}
+
+priv fn discovery_parent_many_exes(dir: str) -> bool needs { std.sys.Fs } {
+    if dir.is_empty() || !std.path.is_abs(dir) || !source_dir_exists(dir) { return false }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return false }
+    let count = 0u64
+    let seen = 0u64
+    for e in entries {
+        seen += 1u64
+        if seen > 128u64 { break }
+        if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) { continue }
+        if !source_is_plausible_exe(std.path.join(dir, e.name), e.name) { continue }
+        count += 1u64
+        if count > 1u64 { return true }
+    }
+    false
+}
+
+priv fn discovery_key_for_entry(path: str, home: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() || !std.path.is_abs(path) { return "" }
+    let name = base_name(path)
+    if source_is_rom_name(name) || ascii_ends_with(name, ".appimage") { return "" }
+    if path.starts_with("/usr/") || discovery_parent_many_exes(parent_dir(path)) { return "" }
+    let dir = parent_dir(path)
+    let steps = 0u64
+    while steps < 4u64 && dir != "/" && discovery_nested_dir(base_name(dir)) {
+        let up = parent_dir(dir)
+        if up == dir { break }
+        dir = up
+        steps += 1u64
+    }
+    if dir == "/" || dir.is_empty() { return "" }
+    if !home.is_empty() && dir == home { return "" }
+    let base = base_name(dir)
+    for broad in ["home", "root", "desktop", "downloads", "documents", "opt", "mnt", "media", "tmp", "steamapps", "common", "drive_c", "prefixes", "bottles", "bin"] {
+        if ascii_equals(base, broad) { return "" }
+    }
+    dir
+}
+
+priv fn discovery_guess_prefix(root: str, path: str) -> str needs { std.sys.Fs } {
+    let dir = discovery_install_dir(root, parent_dir(path))
+    for leaf in ["prefix", "pfx", "wineprefix"] {
+        let candidate = std.path.join(dir, leaf)
+        if source_dir_exists(candidate) { return std.path.normalize(candidate) }
+    }
+    let parent = parent_dir(dir)
+    if parent != dir && parent != "/" {
+        let heroic = std.path.join(std.path.join(parent, "Prefixes"), base_name(dir))
+        if source_dir_exists(heroic) { return std.path.normalize(heroic) }
+    }
+    if source_dir_exists(std.path.join(dir, "drive_c")) { return std.path.normalize(dir) }
+    ""
+}
+
+priv fn discovery_add(mut s: DiscoveryScan, entry: SourceEntry, key: str) {
+    if s.out.len() >= DISCOVERY_MAX_RESULTS { return }
+    if entry.path.is_empty() || entry.title.is_empty() { return }
+    if has_nul(entry.path) || source_has_control(entry.path) || entry.path.len() > 4096u64 { return }
+    if s.owned_paths.contains(entry.path) { return }
+    if !key.is_empty() && s.owned_roots.contains(key) { return }
+    if s.seen_paths.contains(entry.path) { return }
+    if !key.is_empty() && s.seen_roots.contains(key) { return }
+    s.seen_paths.push(entry.path.clone())
+    if !key.is_empty() { s.seen_roots.push(key.clone()) }
+    s.out.push(entry.clone())
+}
+
+priv fn discovery_skip_dir(name: str) -> bool {
+    if source_skip_dir(name) { return true }
+    let lower = source_lower_name(name)
+    for word in ["prefixes", "compatdata", "shadercache", "downloading", "workshop", "userdata", "common files", "programdata", "users", "recovered", "lost+found", "appdata", "application data", "local settings", "libexec", "include", "share", "doc", "docs", "documentation", "manuals", "locale", "locales", "data", "content", "assets", "textures", "audio", "sound", "music", "video", "movies", "shaders", "maps", "levels", "resources", "plugins", "mods", "screenshots"] {
+        if ascii_equals(lower, word) { return true }
+    }
+    false
+}
+
+priv fn discovery_scan_tree(mut s: DiscoveryScan, root_raw: str, prefix_hint: str, max_depth: u64, max_dirs: u64, max_entries: u64) needs { std.sys.Fs } {
+    let root = discovery_real_dir(root_raw)
+    if root.is_empty() { return }
+    let fixed_prefix = if !prefix_hint.is_empty() && source_dir_exists(prefix_hint) { std.path.normalize(prefix_hint) } else { "" }
+    let queue: Vec<DiscoveryDir> = [DiscoveryDir { path: root.clone(), depth: 0u64 }]
+    let next = 0u64
+    let local_dirs = 0u64
+    let local_entries = 0u64
+    while next < queue.len() {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS || s.dirs_seen >= s.max_dirs || s.entries_seen >= s.max_entries { break }
+        if local_dirs >= max_dirs || local_entries >= max_entries { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        local_dirs += 1u64
+        s.dirs_seen += 1u64
+        let entries = std.sys.Fs.list(current) catch { std.sys.IoError { .. } => continue }
+        let subdirs: Vec<DiscoveryDir> = []
+        let exes: Vec<DiscoveryExe> = []
+        let cover = source_dir_cover(current)
+        let install = discovery_install_dir(root, current)
+        let want = if install != root && install != "/" { base_name(install) } else { base_name(current) }
+        for e in entries {
+            local_entries += 1u64
+            s.entries_seen += 1u64
+            if s.entries_seen > s.max_entries || local_entries > max_entries || s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink || e.kind is std.sys.FileKind.Other { continue }
+            if e.name.starts_with(".") { continue }
+            let full = std.path.join(current, e.name)
+            if e.kind is std.sys.FileKind.Dir {
+                if depth < max_depth && queue.len() + subdirs.len() < max_dirs {
+                    if !discovery_skip_dir(e.name) { subdirs.push(DiscoveryDir { path: full, depth: depth + 1u64 }) }
+                }
+            } else if e.kind is std.sys.FileKind.File {
+                if source_is_rom_name(e.name) {
+                    let path = source_canonical(full)
+                    if !path.is_empty() && !source_protected(path) {
+                        let title = source_default_title(path)
+                        let entry_cover = if cover.is_empty() { source_dir_cover(parent_dir(path)) } else { cover.clone() }
+                        discovery_add(mut s, SourceEntry { source: "Folder", title, path, prefix: "", cover: entry_cover }, "")
+                    }
+                } else if source_is_plausible_exe(full, e.name) {
+                    let rank = source_rank_for(full, want, depth)
+                    exes.push(DiscoveryExe { path: full, rank })
+                }
+            }
+        }
+        if !exes.is_empty() {
+            exes.sort_by { a, b =>
+                let order = a.rank.cmp(b.rank)
+                if order is .Equal { a.path.cmp(b.path) } else { order }
+            }
+            let pick_all = depth == 0u64 && exes.len() > 1u64
+            let limit = if pick_all { exes.len() } else { 1u64 }
+            for i in 0..limit {
+                let path = source_canonical(exes[i].path)
+                if path.is_empty() || source_protected(path) { continue }
+                let name = base_name(path)
+                let standalone = source_is_rom_name(name) || ascii_ends_with(name, ".appimage")
+                let dir = discovery_install_dir(root, parent_dir(path))
+                let key = if standalone || dir == root { "" } else { dir.clone() }
+                let prefix = if !fixed_prefix.is_empty() { fixed_prefix.clone() } else { discovery_guess_prefix(root, path) }
+                let title = discovery_title_for(root, path, false)
+                let entry_cover = if cover.is_empty() { source_dir_cover(parent_dir(path)) } else { cover.clone() }
+                if title.is_empty() { continue }
+                discovery_add(mut s, SourceEntry { source: "Folder", title, path, prefix, cover: entry_cover }, key)
+            }
+            if depth == 0u64 {
+                for d in subdirs {
+                    if !discovery_nested_dir(base_name(d.path)) { queue.push(d.clone()) }
+                }
+            }
+        } else {
+            for d in subdirs { queue.push(d.clone()) }
+        }
+    }
+}
+
+priv fn discovery_scan_common(mut s: DiscoveryScan) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    if home.is_empty() { return }
+    let roots = [
+        std.path.join(home, "Games"),
+        std.path.join(home, "games"),
+        std.path.join(home, "Game"),
+        std.path.join(home, "game"),
+        std.path.join(home, "My Games"),
+        std.path.join(home, "GOG Games"),
+        std.path.join(home, "SteamLibrary/steamapps/common"),
+        std.path.join(home, "Steam/steamapps/common"),
+        std.path.join(home, ".local/share/Steam/steamapps/common"),
+        std.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common"),
+    ]
+    for root in roots {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        if source_dir_exists(root) { discovery_scan_tree(mut s, root, "", 5u64, 128u64, 4096u64) }
+    }
+    let rom_roots = [
+        std.path.join(home, "ROMs"),
+        std.path.join(home, "Roms"),
+        std.path.join(home, "roms"),
+        std.path.join(home, "Emulation"),
+        std.path.join(home, "Emulations"),
+        std.path.join(home, "Emulation/roms"),
+        std.path.join(home, "Emulation/ROMs"),
+        std.path.join(home, "RetroArch"),
+        std.path.join(home, "RetroArch/roms"),
+    ]
+    for root in rom_roots {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        if source_dir_exists(root) { discovery_scan_tree(mut s, root, "", 5u64, 128u64, 4096u64) }
+    }
+}
+
+priv fn discovery_push_prefix(mut out: Vec<str>, raw: str, max: u64) needs { std.sys.Fs } {
+    if out.len() >= max || raw.is_empty() || raw.len() > 4096u64 || has_nul(raw) || source_has_control(raw) || !std.path.is_abs(raw) { return }
+    let norm = std.path.normalize(raw)
+    if norm == "/" || out.contains(norm) || !source_dir_exists(norm) { return }
+    out.push(norm)
+}
+
+priv fn discovery_prefix_candidates(storage: Storage) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    let out: Vec<str> = []
+    match std.sys.Env.var_non_empty("WINEPREFIX") {
+        .Some(v) => discovery_push_prefix(mut out, v, DISCOVERY_MAX_PREFIXES),
+        .None => (),
+    }
+    if !home.is_empty() {
+        discovery_push_prefix(mut out, std.path.join(home, ".wine"), DISCOVERY_MAX_PREFIXES)
+    }
+    discovery_push_prefix(mut out, storage.prefix, DISCOVERY_MAX_PREFIXES)
+    if !home.is_empty() {
+        let data = source_xdg_data()
+        let parents = [
+            std.path.join(home, ".local/share/wineprefixes"),
+            std.path.join(home, "wineprefixes"),
+            std.path.join(home, ".PlayOnLinux/wineprefix"),
+            std.path.join(home, ".local/share/lutris/prefixes"),
+            std.path.join(home, ".local/share/lutris/pfx"),
+            std.path.join(home, "Games/Heroic/Prefixes"),
+            std.path.join(home, ".local/share/bottles/bottles"),
+            std.path.join(home, ".var/app/com.usebottles.bottles/data/bottles/bottles"),
+            std.path.join(home, ".var/app/net.lutris.Lutris/data/lutris/prefixes"),
+            std.path.join(data, "bottles/bottles"),
+        ]
+        for parent in parents {
+            for child in discovery_child_dirs(parent, DISCOVERY_MAX_CHILDREN) {
+                if out.len() >= DISCOVERY_MAX_PREFIXES { break }
+                discovery_push_prefix(mut out, child, DISCOVERY_MAX_PREFIXES)
+            }
+        }
+        for games_parent in [std.path.join(home, "Games"), std.path.join(home, "GOG Games"), std.path.join(home, "Lutris")] {
+            for game in discovery_child_dirs(games_parent, DISCOVERY_MAX_CHILDREN) {
+                if out.len() >= DISCOVERY_MAX_PREFIXES { break }
+                for leaf in ["prefix", "pfx", "wineprefix"] {
+                    let candidate = std.path.join(game, leaf)
+                    if source_dir_exists(std.path.join(candidate, "drive_c")) {
+                        discovery_push_prefix(mut out, candidate, DISCOVERY_MAX_PREFIXES)
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn discovery_scan_prefixes(mut s: DiscoveryScan, storage: Storage) needs { std.sys.Env, std.sys.Fs } {
+    for prefix in discovery_prefix_candidates(storage) {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        let drive = std.path.join(prefix, "drive_c")
+        if !source_dir_exists(drive) { continue }
+        for name in ["Games", "Program Files", "Program Files (x86)"] {
+            if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+            let root = std.path.join(drive, name)
+            if source_dir_exists(root) { discovery_scan_tree(mut s, root, prefix, 4u64, 128u64, 4096u64) }
+        }
+        let users = std.path.join(drive, "users")
+        if source_dir_exists(users) {
+            for user in discovery_child_dirs(users, 8u64) {
+                if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+                let root = std.path.join(user, "Games")
+                if source_dir_exists(root) { discovery_scan_tree(mut s, root, prefix, 3u64, 64u64, 1024u64) }
+            }
+        }
+    }
+}
+
+priv fn discovery_scan_custom(mut s: DiscoveryScan, folders: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    for folder in folders {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        if folder.is_empty() || discovery_forbidden_folder(folder) { continue }
+        if !source_dir_exists(folder) { continue }
+        let norm = std.path.normalize(folder)
+        if source_dir_exists(std.path.join(norm, "drive_c")) {
+            for name in ["Games", "Program Files", "Program Files (x86)"] {
+                let root = std.path.join(std.path.join(norm, "drive_c"), name)
+                if source_dir_exists(root) { discovery_scan_tree(mut s, root, norm, 4u64, 256u64, 4096u64) }
+            }
+        }
+        discovery_scan_tree(mut s, norm, "", 6u64, 512u64, 8192u64)
+    }
+}
+
+priv fn discovery_library_name(name: str) -> bool {
+    let lower = source_lower_name(name)
+    for word in ["games", "game", "gamelibrary", "game library", "mylibrary", "my library", "games library", "steamlibrary", "steam", "steamapps", "gog games", "gog", "heroic", "heroic games", "lutris", "epic games", "epic", "roms", "rom", "emulation", "emulations", "retroarch"] {
+        if ascii_equals(lower, word) { return true }
+    }
+    false
+}
+
+priv fn discovery_push_library_root(mut out: Vec<str>, path: str) needs { std.sys.Fs } {
+    if out.len() >= DISCOVERY_MAX_CHILDREN { return }
+    if !source_dir_exists(path) { return }
+    let norm = std.path.normalize(path)
+    if out.contains(norm) { return }
+    for existing in out {
+        if source_within(norm, existing) { return }
+    }
+    let kept: Vec<str> = []
+    for existing in out {
+        if !source_within(existing, norm) { kept.push(existing.clone()) }
+    }
+    out.clear()
+    for existing in kept { out.push(existing.clone()) }
+    out.push(norm)
+}
+
+priv fn discovery_library_roots(base: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if !source_dir_exists(base) { return out }
+    if discovery_library_name(base_name(base)) {
+        discovery_push_library_root(mut out, base)
+    }
+    for name in ["Games", "games", "Game", "game", "My Games", "My Library", "GameLibrary", "Game Library", "Games Library", "SteamLibrary", "Steam", "steamapps", "GOG Games", "gog games", "Heroic", "Heroic Games", "Lutris", "Epic Games", "ROMs", "Roms", "roms", "Emulation", "Emulations", "RetroArch"] {
+        if out.len() >= DISCOVERY_MAX_CHILDREN { break }
+        discovery_push_library_root(mut out, std.path.join(base, name))
+    }
+    for path in [
+        std.path.join(base, "SteamLibrary/steamapps/common"),
+        std.path.join(base, "Steam/steamapps/common"),
+        std.path.join(base, "steamapps/common"),
+        std.path.join(base, ".local/share/Steam/steamapps/common"),
+        std.path.join(base, "Games/Heroic"),
+        std.path.join(base, "Games/SteamLibrary/steamapps/common"),
+    ] {
+        if out.len() >= DISCOVERY_MAX_CHILDREN { break }
+        discovery_push_library_root(mut out, path)
+    }
+    out
+}
+
+priv fn discovery_scan_opt(mut s: DiscoveryScan) needs { std.sys.Fs } {
+    for root in ["/usr/local/games", "/usr/games"] {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        if source_dir_exists(root) { discovery_scan_tree(mut s, root, "", 4u64, 128u64, 4096u64) }
+    }
+    for root in discovery_library_roots("/opt") {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        discovery_scan_tree(mut s, root, "", 4u64, 128u64, 4096u64)
+    }
+}
+
+priv fn discovery_mount_roots() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for parent in ["/media", "/run/media", "/mnt"] {
+        if out.len() >= DISCOVERY_MAX_MOUNTS { break }
+        for child in discovery_child_dirs(parent, 16u64) {
+            if out.len() >= DISCOVERY_MAX_MOUNTS { break }
+            let norm = std.path.normalize(child)
+            if !source_protected(norm) && !out.contains(norm) { out.push(norm.clone()) }
+            for nested in discovery_child_dirs(norm, 8u64) {
+                if out.len() >= DISCOVERY_MAX_MOUNTS { break }
+                let name = std.path.normalize(nested)
+                if !source_protected(name) && !out.contains(name) { out.push(name) }
+            }
+        }
+    }
+    out
+}
+
+priv fn discovery_scan_mounts(mut s: DiscoveryScan) needs { std.sys.Fs } {
+    for mount in discovery_mount_roots() {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        for root in discovery_library_roots(mount) {
+            if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+            discovery_scan_tree(mut s, root, "", 4u64, 128u64, 4096u64)
+        }
+    }
+}
+
+priv fn discovery_system_desktop_dirs() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    for root in source_xdg_data_dirs() {
+        if out.len() >= 8u64 { break }
+        let dir = std.path.join(root, "applications")
+        if source_dir_exists(dir) && !out.contains(dir) { out.push(std.path.normalize(dir)) }
+    }
+    out
+}
+
+priv fn discovery_scan_system_desktop(mut s: DiscoveryScan) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    for dir in discovery_system_desktop_dirs() {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS || s.entries_seen >= s.max_entries { break }
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue }
+        let local = 0u64
+        for e in entries {
+            local += 1u64
+            s.entries_seen += 1u64
+            if local > 2048u64 || s.entries_seen > s.max_entries || s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+            if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) { continue }
+            if !ascii_ends_with(e.name, ".desktop") || source_own_desktop_file(e.name) { continue }
+            let text = source_read_text(std.path.join(dir, e.name))
+            if text.is_empty() { continue }
+            let info = source_desktop_parse(text)
+            if source_own_title(info.name) { continue }
+            if !info.app_type.is_empty() && !ascii_equals(info.app_type, "Application") { continue }
+            if info.nodisplay || info.hidden || info.terminal { continue }
+            if !source_desktop_game(info.categories) || source_desktop_non_game(info.categories) { continue }
+            let path = source_system_game(info, dir)
+            if path.is_empty() || source_desktop_utility_name(path) { continue }
+            let cover = source_desktop_cover(info.icon)
+            let title = source_safe_title(info.name, source_default_title(path))
+            let key = discovery_key_for_entry(path, home)
+            discovery_add(mut s, SourceEntry { source: "Desktop", title, path, prefix: "", cover }, key)
+        }
+    }
+}
+
+priv fn discovery_load_owned(storage: Storage) -> (Vec<str>, Vec<str>) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let games = load_games(storage)?
+    let home = source_home()
+    let paths: Vec<str> = []
+    let roots: Vec<str> = []
+    for g in games {
+        if g.path.is_empty() || has_nul(g.path) { continue }
+        let p = if std.path.is_abs(g.path) { std.path.normalize(g.path) } else { g.path.clone() }
+        if !paths.contains(p) { paths.push(p.clone()) }
+        let key = discovery_key_for_entry(p, home)
+        if !key.is_empty() && !roots.contains(key) { roots.push(key) }
+    }
+    (paths, roots)
+}
+
+priv fn discovery_scan(storage: Storage, settings: DiscoverySettings) -> Vec<SourceEntry> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let (owned_paths, owned_roots) = discovery_load_owned(storage)?
+    let home = source_home()
+    let s = DiscoveryScan {
+        out: []
+        seen_paths: []
+        seen_roots: []
+        owned_paths: owned_paths
+        owned_roots: owned_roots
+        dirs_seen: 0u64
+        entries_seen: 0u64
+        max_dirs: DISCOVERY_GLOBAL_DIRS
+        max_entries: DISCOVERY_GLOBAL_ENTRIES
+    }
+    discovery_scan_custom(mut s, settings.folders)
+    let initial = sources_imports("")?
+    for e in initial {
+        if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
+        let key = discovery_key_for_entry(e.path, home)
+        discovery_add(mut s, e, key)
+    }
+    discovery_scan_system_desktop(mut s)
+    discovery_scan_common(mut s)
+    discovery_scan_prefixes(mut s, storage)
+    discovery_scan_opt(mut s)
+    discovery_scan_mounts(mut s)
+    s.out.sort_by { a, b =>
+        let source_order = a.source.cmp(b.source)
+        if source_order is .Equal {
+            let title_order = a.title.cmp(b.title)
+            if title_order is .Equal { a.path.cmp(b.path) } else { title_order }
+        } else { source_order }
+    }
+    s.out
+}
+
+pub fn discovery_cli(args: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { EngineError } {
+    if args.len() == 0u64 || args[0] != "discovery" { return false }
+    if args.len() < 2u64 { fail EngineError { text: "Usage: discovery auto|scan|on|off|add FOLDER|remove FOLDER" } }
+    let action = args[1].clone()
+    if action != "auto" && action != "scan" && action != "on" && action != "off" && action != "add" && action != "remove" {
+        fail EngineError { text: "Usage: discovery auto|scan|on|off|add FOLDER|remove FOLDER" }
+    }
+    let storage = storage_paths()?
+    if action == "auto" || action == "scan" {
+        if args.len() != 2u64 { fail EngineError { text: "Usage: discovery $action" } }
+        let settings = discovery_load(storage)?
+        let games: Vec<SourceEntry> = if action == "scan" || settings.automatic { discovery_scan(storage, settings)? } else { [] }
+        write_json(DiscoveryReport { automatic: settings.automatic, folders: settings.folders.clone(), games: games })?
+        return true
+    }
+    if action == "on" || action == "off" {
+        if args.len() != 2u64 { fail EngineError { text: "Usage: discovery $action" } }
+        let lock = acquire(storage, "discovery", .ExclusiveNonBlocking)?
+        defer std.sys.Fs.close_quiet(move lock)
+        let settings = discovery_load(storage)?
+        let updated = DiscoverySettings { automatic: action == "on", folders: settings.folders.clone() }
+        discovery_save(storage, updated)?
+        write_json(DiscoveryReport { automatic: updated.automatic, folders: updated.folders.clone(), games: [] })?
+        return true
+    }
+    if action == "add" {
+        if args.len() != 3u64 { fail EngineError { text: "Usage: discovery add FOLDER" } }
+        let folder = discovery_folder_check(args[2].clone())?
+        let lock = acquire(storage, "discovery", .ExclusiveNonBlocking)?
+        defer std.sys.Fs.close_quiet(move lock)
+        let settings = discovery_load(storage)?
+        if settings.folders.contains(folder) {
+            write_json(DiscoveryReport { automatic: settings.automatic, folders: settings.folders.clone(), games: [] })?
+            return true
+        }
+        if settings.folders.len() >= DISCOVERY_MAX_FOLDERS { fail EngineError { text: "Too many discovery folders. Remove one first." } }
+        let folders = settings.folders.clone()
+        folders.push(folder.clone())
+        let updated = DiscoverySettings { automatic: settings.automatic, folders: folders }
+        discovery_save(storage, updated)?
+        write_json(DiscoveryReport { automatic: updated.automatic, folders: updated.folders.clone(), games: [] })?
+        return true
+    }
+    if args.len() != 3u64 { fail EngineError { text: "Usage: discovery remove FOLDER" } }
+    let abs = discovery_abs_folder(args[2].clone())?
+    let real = if source_dir_exists(abs) {
+        std.sys.Fs.resolve(abs) catch { std.sys.IoError { .. } => abs.clone() }
+    } else { abs.clone() }
+    let lock = acquire(storage, "discovery", .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let settings = discovery_load(storage)?
+    let updated_folders: Vec<str> = []
+    let removed = false
+    for folder in settings.folders {
+        let matches = folder == abs || (!real.is_empty() && folder == real) || folder == args[2]
+        if !removed && matches {
+            removed = true
+            continue
+        }
+        updated_folders.push(folder.clone())
+    }
+    if !removed { fail EngineError { text: "That folder is not in the discovery list." } }
+    let updated = DiscoverySettings { automatic: settings.automatic, folders: updated_folders }
+    discovery_save(storage, updated)?
+    write_json(DiscoveryReport { automatic: updated.automatic, folders: updated.folders.clone(), games: [] })?
+    true
+}

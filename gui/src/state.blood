@@ -64,6 +64,8 @@ pub struct Ui {
     pub look: Look = Look {}
     pub setup: Setup = Setup {}
     pub lib: LibUi = LibUi {}
+    pub up: UpUi = UpUi {}
+    pub auto: AutoUi = AutoUi {}
 }
 
 @derive(Copy, Default)
@@ -169,6 +171,7 @@ pub enum Job {
     Library { task: LibTask }
     Rt { what: u64, id: str, title: str, arg: str, turn: u64 }
     Rc { what: u64, item: RcItem, turn: u64 }
+    Up { step: UpStep }
 }
 
 pub struct S {
@@ -248,6 +251,7 @@ pub struct S {
     pub lib: Lib = Lib {}
     pub rt: Rt = Rt {}
     pub rc: Rc = Rc {}
+    pub up: Up = Up {}
 }
 
 pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }

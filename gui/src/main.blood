@@ -7,7 +7,13 @@ pub fn main() -> u8 {
         let app = Gtk.adw_app(c"io.github.nazorashi.Nazorashi", 0)
         on(app, c"activate", Cb.activate(), 0)
         let code = Gtk.g_app_run(app, 0, 0)
+        let next = up_restart_path()
+        if !next.is_empty() { up_release_name() }
         Gtk.g_unref(app)
+        if !next.is_empty() {
+            up_replace(next)
+            return 1
+        }
         if code == 0 { 0 } else { 1 }
     }
 }

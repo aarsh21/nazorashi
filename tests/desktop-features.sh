@@ -2,7 +2,7 @@
 set -eu
 root=$(mktemp -d)
 export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache" XDG_STATE_HOME="$root/state"
-export GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
+export NAZORASHI_OFFLINE=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
 export PATH="$root/bin:$PATH"
 mkdir -p "$root/bin" "$root/config" "$root/Downloads"
 printf '%s\n' 'XDG_DOWNLOAD_DIR="$HOME/Downloads"' > "$root/config/user-dirs.dirs"

@@ -2,7 +2,7 @@
 set -eu
 root=$(mktemp -d)
 export HOME="$root" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
-export GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
+export NAZORASHI_OFFLINE=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
 export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
 prefix="$root/data/nazorashi/wineprefix"
 pack="$root/Fixture [FitGirl Repack]"

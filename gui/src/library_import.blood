@@ -1,62 +1,81 @@
 namespace naz
 
-pub fn open_import() needs { Gtk, Cb } {
+pub fn open_import(review: bool) needs { Gtk, Cb } {
     if !lib_quiet() { return }
     if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.importing }) {
         toast("The last import is still finishing")
         return
     }
-    lib_present(import_dialog())
-    find_sources("")
-}
-
-priv fn find_sources(dir: str) needs { Gtk, Cb } {
-    let d = lib_dlg()
-    let turn = std.hot.with_box_mut<S, u64>(st()) { mut s =>
-        s.lib.sources_turn += 1
-        s.lib.folder = dir.clone()
-        s.lib.sources = []
+    let (d, a) = import_dialog()
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.lib.dlg = d
+        s.lib.auto.dlg = a
+        s.lib.auto.shown = []
+        s.lib.auto.dropped = .None
         s.lib.checks = []
-        s.lib.sources_turn
     }
-    Gtk.stack_show(d.pages, c"wait")
-    show(d.go, false)
-    show(d.all, false)
-    put(d.count, if dir.is_empty() { "" } else { one_line(short(dir)) })
-    let args: Vec<str> = ["sources"]
-    if !dir.is_empty() { args.push(dir.clone()) }
-    if !lib_task(args, LibTask.Sources { turn }) { no_sources("Games couldn't be found", MISSING) }
+    auto_sync_where()
+    auto_open(review)
+    let checks = std.hot.with_box_mut<S, Vec<u64>>(st()) { mut s => s.lib.checks.clone() }
+    Gtk.dlg_focus(d.win, if checks.is_empty() { d.cancel } else { checks[0] })
+    Gtk.dlg_present(d.win, ui().win)
 }
 
-priv fn no_sources(head: str, body: str) needs { Gtk } {
+priv fn show_page(name: std.ffi.CStr, listed: bool) needs { Gtk } {
     let d = lib_dlg()
+    Gtk.stack_show(d.pages, name)
+    show(d.go, listed)
+    show(d.all, listed)
+    show(auto_dlg().again, true)
+    keep_focus()
+}
+
+priv fn keep_focus() needs { Gtk } {
+    let w = ui().win
+    let d = lib_dlg()
+    if Gtk.lib_dialog(w) != d.win { return }
+    let at = Gtk.focused(w)
+    if at == 0 || Gtk.mapped(at) == 0 { let _ = Gtk.focus(d.cancel) }
+}
+
+pub fn show_waiting() needs { Gtk } {
+    put(lib_dlg().count, "")
+    show_page(c"wait", false)
+}
+
+pub fn show_failure(why: str) needs { Gtk } {
+    if (std.hot.with_box_mut<S, bool>(st()) { mut s => !s.lib.checks.is_empty() }) {
+        show_page(c"list", true)
+        sync_ticks()
+        auto_note(why)
+        return
+    }
+    no_sources("Games couldn't be found", why, true)
+}
+
+priv fn no_sources(head: str, body: str, failed: bool) needs { Gtk } {
+    let d = lib_dlg()
+    let a = auto_dlg()
+    put(d.count, "")
     put(d.why_title, head)
     put(d.why, body)
-    Gtk.stack_show(d.pages, c"none")
+    show(a.retry, failed)
+    show(a.add, !failed)
+    show_page(c"none", false)
+    show(a.again, !failed)
+    keep_focus()
 }
 
-pub fn sources_ready(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+pub fn show_sources() needs { Gtk, Cb } {
     let d = lib_dlg()
-    let (current, dir, owned) = std.hot.with_box_mut<S, (bool, str, Vec<str>)>(st()) { mut s =>
-        let paths: Vec<str> = []
-        for g in s.games { paths.push(g.path.clone()) }
-        (s.lib.sources_turn == turn, s.lib.folder.clone(), paths)
-    }
-    if !current || d.pages == 0 { return }
-    let parsed = if ok { (try parse_sources(said)).ok() } else { Option<Vec<Source>>.None }
-    let .Some(all) = move parsed else {
-        no_sources("Games couldn't be found", if ok { LIB_UNREADABLE } else { last_lines(wrong, 400) })
-        return
-    }
-    let found = new_sources(all, owned)
-    if found.is_empty() {
-        no_sources("No new games found", if dir.is_empty() { "Choose a folder to look for games and ROMs there." } else { "Every game in this folder is already in your library, or it holds none." })
-        return
-    }
+    let found = auto_fresh()
+    let left_out: Set<str> = Set.new()
+    let unticked = std.hot.with_box_mut<S, Vec<str>>(st()) { mut s => s.lib.auto.left_out.clone() }
+    for p in unticked { let _ = left_out.insert(p.clone()) }
     let list = vbox(0, c"sources")
     let checks: Vec<u64> = []
     for f in found {
-        let row = source_row(f)
+        let row = source_row(f, !left_out.contains(f.path))
         checks.push(row)
         Gtk.append(list, row)
     }
@@ -66,9 +85,11 @@ pub fn sources_ready(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb
         s.lib.dlg.list = list
     }
     Gtk.scroll_child(d.scroll, list)
-    Gtk.stack_show(d.pages, c"list")
-    show(d.all, true)
-    show(d.go, true)
+    if found.is_empty() {
+        no_sources("No new games found", "Add a folder if you keep games somewhere else.", false)
+        return
+    }
+    show_page(c"list", true)
     sync_ticks()
 }
 
@@ -79,13 +100,19 @@ priv fn ticked() -> (u64, u64) needs { Gtk } {
     (n, checks.len())
 }
 
+priv fn keep_ticks() needs { Gtk } {
+    let checks = std.hot.with_box_mut<S, Vec<u64>>(st()) { mut s => s.lib.checks.clone() }
+    let ticks: Vec<bool> = []
+    for c in checks { ticks.push(Gtk.lib_check_get(c) != 0) }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.lib.auto.left_out = still_left_out(s.lib.auto.left_out, s.lib.sources, ticks) }
+}
+
 pub fn sync_ticks() needs { Gtk } {
     let d = lib_dlg()
     if d.pages == 0 { return }
     let (n, total) = ticked()
-    let dir = std.hot.with_box_mut<S, str>(st()) { mut s => s.lib.folder.clone() }
-    let found = "${count(total, "game", "games")} found"
-    put(d.count, if dir.is_empty() { found } else { "$found in ${one_line(short(dir))}" })
+    keep_ticks()
+    put(d.count, count(total, "new game", "new games"))
     provide { std.mem.Arena } {
         Gtk.button_label(d.go, cs(import_label(n)))
         Gtk.button_label(d.all, if n == 0 { c"Select all" } else { c"Clear selection" })
@@ -122,6 +149,7 @@ pub fn start_import() needs { Gtk, Cb } {
     Gtk.button_label(d.cancel, c"Stop")
     enable(d.go, false)
     enable(d.folder, false)
+    enable(auto_dlg().again, false)
     enable(d.all, false)
     enable(d.list, false)
     import_next()

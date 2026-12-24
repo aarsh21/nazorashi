@@ -991,6 +991,8 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if args.len() == 0u64 {
         fail EngineError { text: "Usage: list | add PATH TITLE PREFIX COVER [LAUNCH CWD] | edit ID PATH TITLE PREFIX COVER [LAUNCH CWD] | favorite ID | remove ID | uninstall-plan ID | uninstall ID TOKEN | play ID | install SETUP PREFIX | scan DIRECTORY | inspect SETUP_PATH | candidates PREFIX | doctor" }
     }
+    if update_cli(args)? { return }
+    if discovery_cli(args)? { return }
     if location_cli(args)? { return }
     if runtime_cli(args)? { return }
     if library_cli(args)? { return }

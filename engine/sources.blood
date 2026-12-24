@@ -98,9 +98,10 @@ priv fn source_within(path: str, dir: str) -> bool {
 
 priv fn source_protected(path: str) -> bool {
     if !std.path.is_abs(path) || path == "/" || path != std.path.normalize(path) || has_nul(path) || source_has_control(path) { return true }
-    for root in ["/bin", "/dev", "/etc", "/proc", "/root", "/sbin", "/sys", "/usr/bin", "/usr/sbin", "/usr/lib", "/lib", "/lib64", "/boot", "/run"] {
+    for root in ["/bin", "/dev", "/etc", "/proc", "/root", "/sbin", "/sys", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/share", "/usr/local/bin", "/usr/local/sbin", "/usr/local/lib", "/lib", "/lib32", "/lib64", "/boot"] {
         if source_within(path, root) { return true }
     }
+    if source_within(path, "/run") && !source_within(path, "/run/media") { return true }
     false
 }
 
@@ -112,7 +113,7 @@ priv fn source_is_rom_name(name: str) -> bool {
 }
 
 priv fn source_bad_exe_extension(name: str) -> bool {
-    for ext in [".so", ".dll", ".dylib", ".pak", ".dat", ".bin", ".json", ".txt", ".cfg", ".ini", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".icns", ".desktop", ".msi", ".py", ".js", ".jar", ".db", ".log", ".md", ".pdf", ".ttf", ".otf"] {
+    for ext in [".so", ".dll", ".dylib", ".pak", ".dat", ".bin", ".json", ".txt", ".cfg", ".ini", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".icns", ".desktop", ".msi", ".py", ".pyc", ".pyo", ".js", ".jar", ".class", ".wasm", ".db", ".log", ".md", ".pdf", ".ttf", ".otf", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".url", ".lnk", ".pdb", ".reg", ".a", ".o", ".h", ".hpp", ".c", ".cpp", ".cs"] {
         if ascii_ends_with(name, ext) { return true }
     }
     let lower = source_lower_name(name)
@@ -183,7 +184,12 @@ priv fn source_skip_dir(name: str) -> bool {
 priv fn source_skip_exe_name(name: str) -> bool {
     if skip_candidate_exe(name) { return true }
     let lower = source_lower_name(name)
-    if lower == "crashhandler.exe" || lower == "crashreportclient.exe" || lower == "unins000.exe" || lower == "launcher.exe" && false { return true }
+    let stem = source_lower_name(stem_of(name))
+    if lower == "crashhandler.exe" || lower == "crashreportclient.exe" || lower == "crashsender.exe" || lower == "crashpad_handler.exe" || lower == "unins000.exe" || lower == "epicwebhelper.exe" || lower == "galaxyclient.exe" || lower == "steamwebhelper.exe" || lower == "steamservice.exe" || lower == "steam.exe" { return true }
+    if lower.contains("crashhandler") || lower.contains("crashreport") || lower.contains("crashsender") || lower.contains("crashclient") || ascii_starts_with(lower, "crashpad") || ascii_ends_with(lower, "helper.exe") || ascii_ends_with(lower, "helper32.exe") || ascii_ends_with(lower, "helper64.exe") { return true }
+    for word in ["configure", "config", "readme", "license", "licence", "credits", "changelog", "repair", "updater", "patcher", "nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "chromedriver", "geckodriver", "msedgedriver", "operadriver"] {
+        if ascii_equals(stem, word) { return true }
+    }
     false
 }
 
@@ -796,6 +802,151 @@ priv fn source_exec_program(exec: str) -> str {
     out
 }
 
+struct SourceDesktopInfo {
+    name: str
+    exec: str
+    icon: str
+    categories: str
+    app_type: str
+    nodisplay: bool
+    hidden: bool
+    terminal: bool
+}
+
+priv fn source_desktop_parse(text: str) -> SourceDesktopInfo {
+    let name = ""
+    let exec = ""
+    let icon = ""
+    let categories = ""
+    let app_type = ""
+    let nodisplay = false
+    let hidden = false
+    let terminal = false
+    let in_entry = false
+    for line in text.lines() {
+        let t = line.trim()
+        if t.is_empty() || t.starts_with("#") { continue }
+        if t.starts_with("[") {
+            in_entry = t == "[Desktop Entry]"
+            continue
+        }
+        if !in_entry { continue }
+        let equals = t.find("=") catch { NotFound => continue }
+        let key = t[0..equals].trim().clone()
+        let value = t[equals + 1u64..t.len()].trim().clone()
+        if key == "Name" && name.is_empty() { name = source_desktop_unescape(value) }
+        else if key == "Exec" && exec.is_empty() { exec = value }
+        else if key == "Icon" && icon.is_empty() { icon = source_desktop_unescape(value) }
+        else if key == "Categories" && categories.is_empty() { categories = value }
+        else if key == "Type" && app_type.is_empty() { app_type = value }
+        else if key == "NoDisplay" { nodisplay = ascii_equals(value, "true") }
+        else if key == "Hidden" { hidden = ascii_equals(value, "true") }
+        else if key == "Terminal" { terminal = ascii_equals(value, "true") }
+    }
+    SourceDesktopInfo { name: name, exec: exec, icon: icon, categories: categories, app_type: app_type, nodisplay: nodisplay, hidden: hidden, terminal: terminal }
+}
+
+priv fn source_desktop_game(categories: str) -> bool {
+    for part in categories.split(";") {
+        if ascii_equals(part.trim(), "Game") { return true }
+    }
+    false
+}
+
+priv fn source_desktop_non_game(categories: str) -> bool {
+    for part in categories.split(";") {
+        let t = part.trim()
+        for word in ["Utility", "System", "Settings", "Development", "Office", "Network", "Graphics", "Education", "Science", "Engineering", "Accessibility", "Archive", "FileTools", "Monitor", "Security"] {
+            if ascii_equals(t, word) { return true }
+        }
+    }
+    false
+}
+
+priv fn source_desktop_utility_name(path: str) -> bool {
+    let stem = source_lower_name(stem_of(base_name(path)))
+    for word in ["sh", "bash", "dash", "zsh", "python", "python3", "perl", "ruby", "node", "env", "wine", "wine64", "flatpak", "snap", "steam", "lutris", "heroic", "bottles", "xdg-open", "gio", "true", "false"] {
+        if ascii_equals(stem, word) { return true }
+    }
+    false
+}
+
+priv fn source_desktop_user_utility(path: str) -> bool {
+    if source_desktop_utility_name(path) { return true }
+    let parent = source_lower_name(base_name(parent_dir(path)))
+    ascii_equals(parent, "bin") || ascii_equals(parent, ".local")
+}
+
+priv fn source_desktop_exec_path(info: SourceDesktopInfo) -> str needs { std.sys.Fs } {
+    let program = source_exec_program(info.exec)
+    if program.is_empty() { return "" }
+    let path = source_canonical(program)
+    if path.is_empty() || source_protected(path) { return "" }
+    if !source_is_plausible_exe(path, base_name(path)) { return "" }
+    path
+}
+
+priv fn source_system_game(info: SourceDesktopInfo, applications: str) -> str needs { std.sys.Fs } {
+    let path = source_desktop_exec_path(info)
+    if !path.is_empty() { return path }
+    if applications != "/usr/share/applications" && applications != "/usr/local/share/applications" { return "" }
+    let command = info.exec.trim()
+    if command.is_empty() || source_has_control(command) { return "" }
+    let token = command.split(" ")[0].clone()
+    let name = base_name(token)
+    if name.is_empty() || name.starts_with(".") || source_desktop_utility_name(name) || source_skip_exe_name(name) { return "" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' && c != '+' { return "" }
+    }
+    for dir in ["/usr/games", "/usr/bin", "/usr/local/games", "/usr/local/bin"] {
+        let candidate = std.path.join(dir, name)
+        if token != name && candidate != token { continue }
+        if !source_is_exec_file(candidate) { continue }
+        let resolved = source_canonical(candidate)
+        if resolved == candidate { return resolved }
+    }
+    ""
+}
+
+priv fn source_desktop_cover(icon: str) -> str needs { std.sys.Fs } {
+    if icon.is_empty() || !std.path.is_abs(icon) { return "" }
+    let path = source_canonical(icon)
+    if path.is_empty() { return "" }
+    path
+}
+
+priv fn source_own_desktop_file(name: str) -> bool {
+    let lower = source_lower_name(name)
+    lower.contains("nazorashi")
+}
+
+priv fn source_own_title(name: str) -> bool {
+    let lower = source_lower_name(name.trim())
+    lower == "nazorashi" || ascii_starts_with(lower, "nazorashi ")
+}
+
+priv fn source_xdg_data_dirs() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let configured = match std.sys.Env.var_non_empty("XDG_DATA_DIRS") {
+        .Some(v) => v,
+        .None => "",
+    }
+    if !configured.is_empty() {
+        for part in configured.split(":") {
+            if out.len() >= 8u64 { break }
+            if part.is_empty() || has_nul(part) || source_has_control(part) || !std.path.is_abs(part) { continue }
+            let norm = std.path.normalize(part)
+            if !out.contains(norm) { out.push(norm) }
+        }
+    }
+    if out.is_empty() {
+        out.push("/usr/local/share")
+        out.push("/usr/share")
+    }
+    out
+}
+
 priv fn source_scan_desktop(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
     let home = source_home()
     let data = source_xdg_data()
@@ -814,47 +965,25 @@ priv fn source_scan_desktop(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs
         for e in entries {
             if out.len() >= SOURCE_MAX_RESULTS { break }
             if e.kind is std.sys.FileKind.Symlink || !(e.kind is std.sys.FileKind.File) || !ascii_ends_with(e.name, ".desktop") { continue }
-            if e.name.starts_with("nazorashi-") { continue }
+            if source_own_desktop_file(e.name) { continue }
             let text = source_read_text(std.path.join(dir, e.name))
             if text.is_empty() { continue }
-            let name = ""
-            let exec = ""
-            let icon = ""
-            let categories = ""
-            let app_type = ""
-            let nodisplay = false
-            let in_entry = false
-            for line in text.lines() {
-                let t = line.trim()
-                if t.is_empty() || t.starts_with("#") { continue }
-                if t.starts_with("[") {
-                    in_entry = t == "[Desktop Entry]"
-                    continue
-                }
-                if !in_entry { continue }
-                let equals = t.find("=") catch { NotFound => continue }
-                let key = t[0..equals].trim().clone()
-                let value = t[equals + 1u64..t.len()].trim().clone()
-                if key == "Name" && name.is_empty() { name = source_desktop_unescape(value) }
-                else if key == "Exec" && exec.is_empty() { exec = value }
-                else if key == "Icon" && icon.is_empty() { icon = source_desktop_unescape(value) }
-                else if key == "Categories" && categories.is_empty() { categories = value }
-                else if key == "Type" && app_type.is_empty() { app_type = value }
-                else if key == "NoDisplay" { nodisplay = ascii_equals(value, "true") }
+            let info = source_desktop_parse(text)
+            if source_own_title(info.name) { continue }
+            if !info.app_type.is_empty() && !ascii_equals(info.app_type, "Application") { continue }
+            if info.nodisplay || info.hidden || info.terminal { continue }
+            let path = source_desktop_exec_path(info)
+            if path.is_empty() { continue }
+            let game_category = source_desktop_game(info.categories)
+            if !game_category {
+                if !info.categories.trim().is_empty() { continue }
+                if !source_within(path, home) { continue }
+                if source_desktop_user_utility(path) { continue }
+            } else if source_desktop_non_game(info.categories) {
+                continue
             }
-            if !app_type.is_empty() && !ascii_equals(app_type, "Application") { continue }
-            if nodisplay { continue }
-            let program = source_exec_program(exec)
-            if program.is_empty() { continue }
-            let path = source_canonical(program)
-            if path.is_empty() || source_protected(path) { continue }
-            if !source_is_plausible_exe(path, base_name(path)) { continue }
-            let game_category = for part in categories.split(";") {
-                if ascii_equals(part, "Game") { break true }
-            } else { false }
-            if !game_category && !source_within(path, home) { continue }
-            let cover = if !icon.is_empty() && std.path.is_abs(icon) && source_file_exists(icon) { std.path.normalize(icon) } else { "" }
-            let safe_title = source_safe_title(name, source_default_title(path))
+            let cover = source_desktop_cover(info.icon)
+            let safe_title = source_safe_title(info.name, source_default_title(path))
             source_add(mut out, mut seen, SourceEntry { source: "Desktop", title: safe_title, path, prefix: "", cover })
         }
     }

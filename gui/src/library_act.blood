@@ -2,7 +2,7 @@ namespace naz
 
 const LIB_UNREADABLE: str = "The engine's answer couldn't be read."
 
-pub fn lib_code(code: u64) -> bool { code >= 200 && code < 300 }
+pub fn lib_code(code: u64) -> bool { (code >= 200 && code < 300) || auto_code(code) }
 
 pub fn lib_task(args: Vec<str>, move task: LibTask) -> bool needs { Gtk, Cb } { engine(args, Job.Library { task: move task }) }
 
@@ -106,7 +106,7 @@ priv fn lib_chosen(verb: str) -> Option<Game> needs { Gtk } {
 pub fn lib_takes(code: u64, param: u64) -> bool needs { Gtk, Cb } {
     if !lib_code(code) { return lib_open() && code != A_QUIT }
     match code {
-        A_LIB_IMPORT => {
+        A_LIB_IMPORT | A_AUTO_REVIEW => {
             let adding = std.hot.with_box_mut<S, bool>(st()) { mut s => s.dlg.win != 0 && s.dlg_id.is_empty() }
             if adding { close_dialog() }
             if adding || lib_quiet() { after_menu(code) }
@@ -114,6 +114,7 @@ pub fn lib_takes(code: u64, param: u64) -> bool needs { Gtk, Cb } {
         A_LIB_COLLECTIONS | A_LIB_SAVES | A_LIB_MOVE | A_LIB_CACHE => after_menu(code),
         A_LIB_SHORTCUT => add_shortcut(),
         A_LIB_SHOW => if param != 0 { if Gtk.lib_variant_text(param, 0) is .Some(c) { show_collection(c.to_str() ?? "") } },
+        x if auto_code(x) => auto_pressed(code, param),
         _ => if lib_open() { lib_pressed(code) },
     }
     true
@@ -127,7 +128,7 @@ priv fn lib_pressed(code: u64) needs { Gtk, Cb } {
         A_LIB_CLOSE => { let _ = Gtk.dlg_close(d.win) },
         A_LIB_FOLDER => {
             let (at, held) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.lib.folder.clone(), s.lib.importing) }
-            if d.folder != 0 && !held { pick(P_LIB_FOLDER, c"Choose a folder of games", start_at(at)) }
+            if d.pages != 0 && !held { pick(P_LIB_FOLDER, c"Choose a folder of games", start_at(at)) }
         },
         A_LIB_ALL => if d.pages != 0 { tick_all() },
         A_LIB_SAVES_AT => if d.saves != 0 { pick(P_LIB_SAVES, c"Choose the save folder", start_at(long(typed(d.saves)))) },
@@ -145,14 +146,18 @@ pub fn lib_timer(code: u64) -> i32 needs { Gtk, Cb } {
         lib_settled()
         return 0
     }
-    if code == A_LIB_IMPORT && dlg().win != 0 { return 1 }
+    if code == T_AUTO_LEFT {
+        auto_left()
+        return 0
+    }
+    if (code == A_LIB_IMPORT || code == A_AUTO_REVIEW) && dlg().win != 0 { return 1 }
     lib_start(code)
     0
 }
 
 priv fn lib_start(code: u64) needs { Gtk, Cb } {
     match code {
-        A_LIB_IMPORT => open_import(),
+        A_LIB_IMPORT | A_AUTO_REVIEW => open_import(code == A_AUTO_REVIEW),
         A_LIB_COLLECTIONS | A_LIB_SAVES => {
             let .Some(g) = lib_chosen(if code == A_LIB_SAVES { "copying its saves" } else { "" }) else { return }
             if !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.known }) {
@@ -177,11 +182,9 @@ priv fn lib_start(code: u64) needs { Gtk, Cb } {
 priv fn lib_forget(o: u64) needs { Gtk } {
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         if s.lib.dlg.win != o { return }
-        if s.lib.dlg.pages != 0 {
-            s.lib.stop = true
-            s.lib.sources_turn += 1
-        }
+        if s.lib.dlg.pages != 0 { s.lib.stop = true }
         s.lib.dlg = LibDlg {}
+        s.lib.auto.dlg = AutoDlg {}
         s.lib.checks = []
     }
 }
@@ -192,6 +195,7 @@ pub fn lib_event(o: u64, code: u64) needs { Gtk, Cb } {
             if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.settling == o }) { let _ = Gtk.g_timeout(60, Cb.timer(), T_LIB_SETTLED) }
             lib_forget(o)
         },
+        x if auto_code(x) => auto_event(code),
         E_LIB_TICK => if !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.ticking }) { sync_ticks() },
         E_LIB_SAVES => {
             lib_note(lib_dlg().saves_note, "")
@@ -208,7 +212,7 @@ pub fn lib_event(o: u64, code: u64) needs { Gtk, Cb } {
 pub fn lib_picked(what: u64, path: str) needs { Gtk, Cb } {
     let d = lib_dlg()
     match what {
-        P_LIB_FOLDER => if d.pages != 0 { find_sources(path) },
+        P_LIB_FOLDER => if d.pages != 0 { auto_add(path) },
         P_LIB_SAVES => if d.saves != 0 { type_in(d.saves, short(path)) },
         P_LIB_REMOTE => if d.remote != 0 { type_in(d.remote, short(path)) },
         P_LIB_MOVE => plan_move(path),
@@ -222,7 +226,8 @@ pub fn lib_finished(task: LibTask, ok: bool, said: str, wrong: str) needs { Gtk,
         .Save { meta, next } => lib_saved(meta, next, ok, wrong),
         .Copy { id, title, push } => saves_copied(id, title, push, ok, wrong),
         .Shortcut { title } => if ok { toast("Added $title to your app menu") } else { complain("$title wasn't added to your app menu", "Your library is as it was.", wrong) },
-        .Sources { turn } => sources_ready(turn, ok, said, wrong),
+        .Discover { turn, revision, manual } => auto_landed(turn, revision, manual, ok, said, wrong),
+        .Discovery { args } => auto_saved(args, ok, said, wrong),
         .Import => imported(ok, wrong),
         .MovePlanned { id, title } => move_planned(id, title, ok, said, wrong),
         .Move { id, title, to } => game_moved(id, title, to, ok, wrong),
@@ -258,6 +263,7 @@ priv fn lib_close() needs { Gtk } {
     if d.win == 0 { return }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.lib.dlg = LibDlg {}
+        s.lib.auto.dlg = AutoDlg {}
         s.lib.checks = []
     }
     let _ = Gtk.dlg_close(d.win)

@@ -88,6 +88,7 @@ pub fn on_proc(p: u64, res: u64, id: u64) needs { Gtk, Cb } {
     if is_closed() { return }
     finished(j, ok, said, if wrong.trim().is_empty() { "The engine stopped without saying why." } else { wrong })
     lib_report()
+    up_sync()
     leave_if_done()
 }
 
@@ -123,7 +124,8 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
             sync_page()
             sync_shelf()
             sync_found_cards()
-            if first && dlg().win == 0 && !lib_open() { let _ = Gtk.focus(ui().grid) }
+            auto_library_ready()
+            if first && dlg().win == 0 && !lib_open() && !up_open() { let _ = Gtk.focus(ui().grid) }
         },
         .Doctor => {
             let d = if ok { (try parse_doctor(said)).ok() } else { Option<Doctor>.None }
@@ -235,6 +237,7 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
         .DcShot { turn, at, large, path, part } => dc_shot_landed(turn, at, large, path, part, ok),
         .Library { task } => lib_finished(task, ok, said, wrong),
         .Rt { what, id, title, arg, turn } => rt_finished(what, id, title, arg, turn, ok, said, wrong),
+        .Up { step } => up_finished(step, ok, said, wrong),
         .Rc { what, item, turn } => rc_finished(what, item, turn, ok, said, wrong),
     }
 }
@@ -256,7 +259,7 @@ pub fn play() needs { Gtk, Cb } {
     let .Some(g) = selected() else { return }
     let away = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab != 0 }
     if !away && rt_warn(g.id) { return }
-    if away || is_running(g.id) || is_held(g.id) { return }
+    if up_applying() || away || is_running(g.id) || is_held(g.id) { return }
     let no_wine = std.hot.with_box_mut<S, bool>(st()) { mut s => s.wine_known && s.wine.is_empty() }
     if no_wine && is_windows(g.path) {
         complain("${g.title} needs Wine", "Install Wine from your package manager, then check again from the Wine menu.", "")
@@ -463,7 +466,7 @@ priv fn run_setup() needs { Gtk, Cb } {
 
 
 pub fn open_dialog(old: Option<Game>, path: str, prefix: str) needs { Gtk, Cb } {
-    if dlg().win != 0 || lib_open() { return }
+    if dlg().win != 0 || lib_open() || up_open() { return }
     if old is .Some(g) { if is_held(g.id) { return } }
     let editing = old.is_some()
     let d = game_dialog(editing)
@@ -640,7 +643,7 @@ priv fn save_dialog() needs { Gtk, Cb } {
 pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
     if is_closed() { return }
     let u = ui()
-    if dl_blocks(code) { return }
+    if up_takes(code) || dl_blocks(code) { return }
     if code >= A_DL_OPEN && code <= A_DL_LAST {
         if code == A_DL_LINK_DIR { pick(P_DL_DIR, c"Choose a download folder", dl_link_from()) } else if dlg().win == 0 { dl_action(code, _p) }
         return
@@ -685,6 +688,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
                 for g in s.games { if (s.covers.lookup(g.cover) ?? 1) == 0 { gone.push(g.cover.clone()) } }
                 for c in gone { let _ = s.covers.remove(c) }
             }
+            auto_refresh()
             refresh()
             lib_load(0)
             check_wine()
@@ -770,6 +774,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
         A_DOCTOR => check_wine(),
         A_QUIT => {
             dl_leave()
+            up_leave()
             Gtk.win_close(u.win)
         },
         A_D_PATH => pick(P_D_PATH, c"Choose the game's file", folder(long(typed(dlg().path)))),
@@ -791,6 +796,10 @@ pub fn on_event(o: u64, code: u64) needs { Gtk, Cb } {
     if is_closed() { return }
     if code >= E_DL_CLOSED && code <= E_DL_TYPED {
         dl_event(code)
+        return
+    }
+    if code == E_UP_CLOSED || code == E_UP_AUTO {
+        up_event(code)
         return
     }
     if lib_code(code) {
@@ -862,6 +871,7 @@ priv fn fold_window(narrow: bool, low: bool, tight: bool) needs { Gtk, Cb } {
     show(u.stage_cover, !low)
     fold_install(low)
     fold_look(narrow)
+    auto_fold(narrow)
     Gtk.size_req(u.stage_art, -1, if low { 172 } else { 306 })
     let px = if low { 168 } else if narrow { 240 } else { SCENE_PX }
     for art in u.scenes { Gtk.size_req(art, px, px) }
@@ -918,6 +928,7 @@ pub fn on_notify(o: u64, _p: u64, code: u64) needs { Gtk, Cb } {
 
 @c_fn("naz_close")
 pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
+    if up_applying() { return 1 }
     pause_download()
     if !busy() {
         mark_closed()
@@ -931,6 +942,7 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
+    if what == T_UP_TICK || what == T_UP_OPEN || what == T_UP_NEWS { return up_timer(what) }
     if what == T_DC_CENTER {
         dc_center()
         return 0
@@ -946,7 +958,7 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     } else if what == 2 {
         let u = ui()
         Gtk.draw_again(u.win)
-        if lib_open() || dl_open() { return 0 }
+        if lib_open() || dl_open() || up_open() { return 0 }
         let (home_tab, asking) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.tab == 0 && s.loaded && !s.games.is_empty() && s.dlg.win == 0 && s.rt.w.win == 0, !s.query.is_empty()) }
         if home_tab && asking {
             let _ = Gtk.focus(u.search)
@@ -1144,7 +1156,7 @@ pub fn on_drop(_t: u64, value: u64, _x: f64, _y: f64, _d: u64) -> i32 needs { Gt
     let f = Gtk.g_value_get_object(value)
     if f == 0 { return 0 }
     let path = take_str(Gtk.g_file_path(f))
-    if path.is_empty() || dlg().win != 0 || lib_open() || rt_is_open() || dl_open() { return 0 }
+    if path.is_empty() || dlg().win != 0 || lib_open() || rt_is_open() || dl_open() || up_open() { return 0 }
     let (tab, busy_now) = std.hot.with_box_mut<S, (u32, bool)>(st()) { mut s => (s.tab, s.installing) }
     let setup = fold(base_name(path)).starts_with("setup") && is_windows(path)
     if is_dir(path) {
@@ -1262,4 +1274,5 @@ pub fn on_activate(app: u64, _d: u64) needs { Gtk, Cb } {
     check_wine()
     recall_folder()
     recall_download()
+    up_start()
 }

@@ -376,11 +376,20 @@ extern service Gtk {
     fn dl_check_set(b: u64, on: i32) = "gtk_check_button_set_active";
     fn dl_check_get(b: u64) -> i32 = "gtk_check_button_get_active";
     fn dl_visible_dialog(w: u64) -> u64 = "adw_application_window_get_visible_dialog";
+    fn up_reachable(w: u64, on: i32) = "gtk_widget_set_can_focus";
+    fn up_can_close(d: u64, on: i32) = "adw_dialog_set_can_close";
+    fn up_toast_dismiss(t: u64) = "adw_toast_dismiss";
+    fn up_bus(app: u64) -> u64 = "g_application_get_dbus_connection";
+    fn up_tuple(@ptr items: [u64], n: u64) -> u64 = "g_variant_new_tuple";
+    fn up_variant_free(v: u64) = "g_variant_unref";
+    fn up_bus_call(c: u64, name: std.ffi.CStr, path: std.ffi.CStr, iface: std.ffi.CStr, method: std.ffi.CStr, args: u64, reply: u64, flags: u32, ms: i32, cancel: u64, err: u64) -> u64 = "g_dbus_connection_call_sync";
+    fn up_exec(path: std.ffi.CStr, @ptr argv: [u64]) -> i32 = "execv";
     fn translate(cr: u64, x: f64, y: f64) = "cairo_translate";
     fn scale(cr: u64, x: f64, y: f64) = "cairo_scale";
 }
 
 extern service Cb {
+    @c_symbol("naz_up_key") fn up_key() -> std.ffi.CFn<u64>;
     @c_symbol("naz_dl_key") fn dl_key() -> std.ffi.CFn<u64>;
     @c_symbol("naz_activate") fn activate() -> std.ffi.CFn<u64>;
     @c_symbol("naz_action") fn action() -> std.ffi.CFn<u64>;

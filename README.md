@@ -11,6 +11,32 @@ A Linux desktop launcher for native games and Windows repacks. The GTK 4 interfa
 
 [Build on Linux](#build-on-linux) · [Install a package](#installing-a-packaged-build) · [Launch options](#per-game-launch-options) · [Uninstall a game](#removing-and-uninstalling-games)
 
+## Install for your user
+
+On x86-64 Linux with GTK 4.16+, libadwaita 1.6+, glibc 2.36+, curl, GNU Make, tar and coreutils, run the following command as your desktop user.
+
+```sh
+curl -fsSL https://github.com/aarsh21/nazorashi/releases/latest/download/install.sh | sh
+```
+
+The [installer](packaging/install.sh.in) verifies the archive against its embedded SHA-256 checksum and installs under `~/.local`. Open **Nazorashi** from the app menu or run `~/.local/bin/nazorashi`. If you installed version 0.1.0 this way, run the command once more to get automatic updates. For Arch and Debian, see [packaged builds](#installing-a-packaged-build).
+
+## Find games already installed
+
+Open the library to see how many games Nazorashi found on this computer. Press **Ctrl+I** to review matches and choose which ones to import. Scans run locally and never launch a game. Already imported games are filtered out.
+
+Nazorashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game shortcuts, Wine and Bottles prefixes, common game and ROM folders, and known game libraries on mounted drives. It limits scan depth and returns up to 512 matches at a time.
+
+Use **Where to look** to include a folder on another drive or turn off startup scans. Press **F5** to refresh the library after connecting a drive. A game with an unusual location or executable name can be missed. Use **Add game** to select its executable directly.
+
+## Updates and release notes
+
+Press **Ctrl+U** to see what changed, check now or turn off automatic updates. The default is to check GitHub for stable releases every 12 hours while the app is in use. Set `NAZORASHI_OFFLINE=1` to skip background checks. Manual checks still work.
+
+Personal installs in `~/.local` download updates in the background. Choose **Restart to update** when you’re ready. Finish playing or installing and pause active downloads first. Nazorashi verifies the archive against GitHub’s SHA-256 digest, checks system libraries and tests the new engine before switching the program directory atomically. The previous build stays in `~/.local/lib/.nazorashi-previous-VERSION`. Games and settings live separately.
+
+System packages and custom locations get release notifications. Update them with the same method you used to install them.
+
 ## Download and install a game
 
 1. Open **Discover** and search FitGirl or choose **Latest repacks**. Use the arrows to browse more results. Switch to Steam for cover art, genres, descriptions and screenshots.
@@ -56,15 +82,15 @@ Run `make install` for a per-user installation under `~/.local`, including a des
 On Debian 13 for x86-64, verify the local build and install it with APT.
 
 ```sh
-(cd dist && sha256sum -c nazorashi_0.1.0-1_amd64.deb.sha256) &&
-  sudo apt install ./dist/nazorashi_0.1.0-1_amd64.deb
+(cd dist && sha256sum -c nazorashi_0.2.0-1_amd64.deb.sha256) &&
+  sudo apt install ./dist/nazorashi_0.2.0-1_amd64.deb
 ```
 
 On Arch Linux, verify and install the local package from the project root.
 
 ```sh
-(cd dist && sha256sum -c nazorashi-0.1.0-1-x86_64.pkg.tar.zst.sha256) &&
-  sudo pacman -U dist/nazorashi-0.1.0-1-x86_64.pkg.tar.zst
+(cd dist && sha256sum -c nazorashi-0.2.0-1-x86_64.pkg.tar.zst.sha256) &&
+  sudo pacman -U dist/nazorashi-0.2.0-1-x86_64.pkg.tar.zst
 ```
 
 For a per-user install from the Linux archive, check the archive before extracting it.
@@ -89,6 +115,7 @@ The archive includes the four compiled executables, original illustrations, lice
 | Toggle favorite | Ctrl+D |
 | Open game menu | Shift+F10 |
 | Import games | Ctrl+I |
+| Updates and release notes | Ctrl+U |
 | Edit collections | Ctrl+L |
 | Back up or restore saves | Ctrl+B |
 | Choose an installer | Ctrl+O |
@@ -175,14 +202,14 @@ The catalog accepts an empty query for recent results. The optional page number 
 | --- | --- |
 | `make check` | Blood checks, lint and desktop file validation |
 | `make test` | Blood unit tests |
-| `make smoke` | Offline imports, backups, runners, shortcuts, moves, HTTPS and catalog tests |
+| `make smoke` | Offline discovery, updates, imports, backups, runners, shortcuts, moves, HTTPS and catalog tests |
 | `make window-test` | X11 keyboard, catalog browsing, installer matching, cover persistence and launch with Xvfb and xdotool |
 | `make wayland-test` | Headless Wayland desktop actions with Cage |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |
 | `make installer-test` | Desktop file picker, Wine setup, game registration and launch under Xvfb |
 | `make transfer-test` | Isolated metadata, file selection, rate limits, pause, resume and shutdown |
 | `make download-test` | Discover, a local torrent, restart, Wine setup, confirmed cleanup and explicit launch |
-| `make package` | Linux archive and SHA-256 checksum under `dist/` |
+| `make package` | Linux archive, installer and SHA-256 checksums under `dist/` |
 | `make arch-package` | Local pacman package on Arch Linux |
 | `make deb-package` | Debian package using dpkg-deb |
 | `sh tests/package.sh` | Extract, verify, install and remove the archive |

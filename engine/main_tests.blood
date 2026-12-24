@@ -500,3 +500,16 @@ test "candidate scan skips system folders, plumbing and symlinks and sorts by si
         assert run_cli(["candidates"]) != 0u8
     }
 }
+
+test "system game launchers resolve bare executables only from packaged desktop files" {
+    provide { std.sys.SystemFs } {
+        let dir = "/usr/share/applications"
+        let info = source_desktop_parse("[Desktop Entry]\nType=Application\nCategories=Game;\nName=Sample\nExec=printf %f\n")
+        assert source_system_game(info, dir) == "/usr/bin/printf"
+        assert source_system_game(info, "/home/example/applications").is_empty()
+        for invalid in ["sh -c example", "env OTHER=1 game", "../bin/printf", "nazorashi"] {
+            let other = source_desktop_parse("[Desktop Entry]\nExec=$invalid\n")
+            assert source_system_game(other, dir).is_empty()
+        }
+    }
+}

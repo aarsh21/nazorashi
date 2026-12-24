@@ -43,6 +43,7 @@ pub fn lib_actions(app: u64) needs { Gtk, Cb } {
     action(app, c"lib-saves-at", A_LIB_SAVES_AT, c"app.lib-saves-at", c"")
     action(app, c"lib-remote-at", A_LIB_REMOTE_AT, c"app.lib-remote-at", c"")
     action(app, c"lib-restore", A_LIB_RESTORE, c"app.lib-restore", c"")
+    auto_actions(app)
     let a = Gtk.lib_action(c"lib-show", c"s", Gtk.lib_variant(c""))
     on(a, c"activate", Cb.action(), A_LIB_SHOW)
     Gtk.g_action_add(app, a)
@@ -89,12 +90,22 @@ pub fn lib_more() -> u64 needs { Gtk } {
     let m = Gtk.g_menu()
     Gtk.g_menu_append(m, c"Import games…", c"app.lib-import")
     Gtk.g_menu_append(m, c"Clear downloaded artwork…", c"app.lib-cache")
+    let app = Gtk.g_menu()
+    Gtk.g_menu_append(app, c"Updates…", c"app.updates")
+    Gtk.g_menu_section(m, 0, app)
+    Gtk.g_unref(app)
     Gtk.menu_model(b, m)
     Gtk.g_unref(m)
     b
 }
 
 priv fn lib_frame(name: std.ffi.CStr, go: std.ffi.CStr, inside: u64, scrolls: bool) -> LibDlg needs { Gtk, Cb } {
+    let d = lib_parts(name, go, inside, scrolls)
+    Gtk.dlg_child(d.win, d.body)
+    d
+}
+
+priv fn lib_parts(name: std.ffi.CStr, go: std.ffi.CStr, inside: u64, scrolls: bool) -> LibDlg needs { Gtk, Cb } {
     let d = LibDlg {}
     d.win = Gtk.dlg()
     Gtk.dlg_title(d.win, name)
@@ -130,7 +141,6 @@ priv fn lib_frame(name: std.ffi.CStr, go: std.ffi.CStr, inside: u64, scrolls: bo
         Gtk.append(d.body, page)
     }
     Gtk.append(d.body, d.foot)
-    Gtk.dlg_child(d.win, d.body)
     Gtk.dlg_default(d.win, d.go)
     on(d.win, c"closed", Cb.event(), E_LIB_CLOSED)
     d
@@ -209,15 +219,18 @@ pub fn saves_dialog(title: str, m: Meta) -> LibDlg needs { Gtk, Cb } {
     d
 }
 
-pub fn import_dialog() -> LibDlg needs { Gtk, Cb } {
+pub fn import_dialog() -> (LibDlg, AutoDlg) needs { Gtk, Cb } {
+    let a = AutoDlg {}
     let col = vbox(8, c"import")
     Gtk.vexpand(col, 1)
-    let top = hbox(8, c"import-top")
+    let top = hbox(2, c"import-top")
     Gtk.size_req(top, -1, 34)
-    let number = line(c"small", 2)
+    let number = line(c"small", 3)
     Gtk.append(top, grow(number))
     let all = button(c"Clear selection", c"plain", c"app.lib-all")
     Gtk.append(top, all)
+    a.again = icon_button(c"view-refresh-symbolic", c"Look again", c"app.auto-again")
+    Gtk.append(top, a.again)
     Gtk.append(col, top)
     let sc = Gtk.scroll()
     Gtk.scroll_policy(sc, 2, 1)
@@ -236,13 +249,29 @@ pub fn import_dialog() -> LibDlg needs { Gtk, Cb } {
     Gtk.label_max(why, 48)
     Gtk.append(none, why_title)
     Gtk.append(none, why)
+    a.add = button(c"Add folder…", c"line", c"app.lib-folder")
+    a.retry = button(c"Try again", c"line", c"app.auto-again")
+    for b in [a.add, a.retry] {
+        Gtk.halign(b, CENTER)
+        Gtk.m_top(b, 12)
+        Gtk.append(none, b)
+    }
+    let said = Gtk.scroll()
+    Gtk.scroll_policy(said, 2, 1)
+    Gtk.scroll_child(said, none)
     let pages = Gtk.stack()
     Gtk.vexpand(pages, 1)
     Gtk.stack_add(pages, wait, c"wait")
     Gtk.stack_add(pages, sc, c"list")
-    Gtk.stack_add(pages, none, c"none")
+    Gtk.stack_add(pages, said, c"none")
     Gtk.append(col, pages)
-    let d = lib_frame(c"Import games", c"Import", col, false)
+    a.note = prose(c"", c"small")
+    Gtk.css(a.note, c"bad")
+    Gtk.label_lines(a.note, 3)
+    Gtk.label_ellipsize(a.note, 3)
+    Gtk.visible(a.note, 0)
+    Gtk.append(col, a.note)
+    let d = lib_parts(c"Import games", c"Import", col, false)
     Gtk.dlg_height(d.win, 600)
     d.pages = pages
     d.scroll = sc
@@ -251,14 +280,20 @@ pub fn import_dialog() -> LibDlg needs { Gtk, Cb } {
     d.all = all
     d.why_title = why_title
     d.why = why
-    d.folder = button(c"Choose folder…", c"line", c"app.lib-folder")
+    d.folder = button(c"Where to look", c"line", c"app.auto-where")
     Gtk.valign(d.folder, CENTER)
     Gtk.lib_box_after(d.foot, d.folder, 0)
-    Gtk.dlg_focus(d.win, d.folder)
-    d
+    a.nav = Gtk.rt_nav()
+    Gtk.rt_nav_animate(a.nav, 0)
+    Gtk.rt_nav_add(a.nav, Gtk.rt_nav_page(d.body, c"Import games", c"list"))
+    let place = Gtk.rt_nav_page(auto_where(mut a), c"Where to look", c"where")
+    on(place, c"hiding", Cb.event(), E_AUTO_LEFT)
+    Gtk.rt_nav_add(a.nav, place)
+    Gtk.dlg_child(d.win, a.nav)
+    (d, a)
 }
 
-pub fn source_row(f: Source) -> u64 needs { Gtk, Cb } {
+pub fn source_row(f: Source, chosen: bool) -> u64 needs { Gtk, Cb } {
     let words = vbox(1, c"source")
     let t = line(c"strong", 3)
     put(t, if f.title.trim().is_empty() { guess_title(f.path) } else { one_line(f.title) })
@@ -269,7 +304,7 @@ pub fn source_row(f: Source) -> u64 needs { Gtk, Cb } {
     Gtk.append(words, m)
     let b = Gtk.lib_check()
     Gtk.lib_check_child(b, words)
-    Gtk.lib_check_set(b, 1)
+    Gtk.lib_check_set(b, if chosen { 1 } else { 0 })
     hint(b, f.path)
     on(b, c"toggled", Cb.event(), E_LIB_TICK)
     b

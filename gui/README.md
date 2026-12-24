@@ -43,7 +43,11 @@ Discover also needs `curl`, found on `PATH`.
 | `src/recipe*.blood` | saved installer settings, argument validation and recipe editing |
 | `src/runtime*.blood` | Compatibility, runner selection, component installation and launch logs |
 | `src/sync.blood` | makes it show the state |
+| `src/autoscan*.blood` | looking for installed games, the count in the library and where to look, with tests |
 | `src/library*.blood` | import, collections, save backup, move, shortcuts and artwork storage, with tests |
+| `src/update.blood` | update reports, wording, release notes and what blocks a restart, with tests |
+| `src/update_view.blood` | the mark in the header and the Updates dialog |
+| `src/update_act.blood` | update checks, toasts, installing and restarting |
 | `src/act.blood` | actions, callbacks and engine runs |
 
 ## Look
@@ -98,10 +102,24 @@ Import games asks the engine for installed games, or looks through a chosen fold
 
 Collections come from the engine's library metadata. The filter appears once a game in the library belongs to one, and an empty collection disappears. Back up saves stores the save folder and the backup location, then copies. Restore names both places and defaults to Cancel. Move game shows the engine's plan before anything moves. While a game moves or its saves are copied, changes to that game are disabled and closing the window hides it until the work ends.
 
+## Updates
+
+The engine checks, downloads, verifies and swaps versions. The window runs one update command at a time and shows the result.
+
+- At launch it reads `update-check local`, then asks `update-check auto`. It asks again every 30 minutes, except while a game runs. The engine decides when a check is due.
+- A ready version gets one toast and a dot on the mark. The first launch of a version offers What’s new. Both wait until no game is running and no dialog is open.
+- Ctrl+U, the mark in the header or Updates… in the library menu opens the dialog. The mark is left out of the Tab order so the tabs keep their place.
+- Release notes are shown as plain text. A short first line in a paragraph becomes its title, and lines that start with `-` become a list.
+- Restart to update waits for games, installers, downloads and library changes. While `update-apply` runs, launches and closing are held.
+- On success the window quits, gives up its D-Bus name and waits for the reply, then replaces itself with the path the engine returned. No shell is involved.
+- If installing or downloading fails, the reason stays and the local report is read again. If the downloaded copy is gone, Download update returns.
+
+`tests/updates-window.sh` runs these flows against a stand-in engine. Set `PARTS`, `SIZE`, `TEXT_DPI` or `SHOTS` to narrow a run or keep screenshots.
+
 ## Keys
 
 Arrows and Enter on the shelf, type to search, Ctrl+F find, Ctrl+N add, Ctrl+O choose an installer,
-Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
+Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+U updates, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
 In Discover, Enter searches, Down moves to the results and Enter uses the chosen one.
 Alt+Enter opens Steam details. There, Up, Down, Page Up, Page Down, Home and End scroll, and Esc returns to the results.
 In a screenshot, Left and Right step, + and - zoom, arrow keys pan while zoomed, and Esc returns to its preview.

@@ -26,7 +26,17 @@ Omit actions that cannot work. If a missing prerequisite blocks the main task, n
 
 Keep active transfers visible across tabs in one quiet row. Show the game title, measured progress, speed and peer count. Offer Pause during a transfer, Resume while paused and Review installer on completion. Confirm the destination before connecting to peers. Never start an installer from a completed download without an explicit action. Keep the queue, links, file choice and limits in one Downloads dialog, where Escape steps back before it closes. Offer to clean up installer files only after the game is in the library, and name the exact folder.
 
+## Updates
+
+Never open an update or its notes without being asked. Announce a ready version once, in one toast, and leave a small dot on the mark until it is installed. Hold the toast while a game runs. After a version changes, offer its notes in one toast.
+
+Keep everything about versions in one dialog. Lead with the version, then what changed, then one action: check, download, restart or open the release page. Name whatever blocks a restart and enable the action when it clears. Download in the background, but restart only when the player asks. Once an update is being installed, hold launches and closing until it succeeds or fails.
+
+After a failure, keep the current version working, keep the reason visible and offer the step that recovers. Copies managed by the system name the package manager instead of offering a download.
+
 ## Library and installation
+
+Keep games found on the computer to one quiet count that opens the review list. Never raise a notice or import anything unasked. Reserve the count's place so its arrival moves nothing, and keep Add game first in an empty library. Keep what the player left unticked when looking again. Keep automatic looking and saved folders one step inside Import games.
 
 Keep advanced controls close to the action they affect. Show the selected runner and the options that apply to that game. Keep the last launch log available without putting technical output in the main view.
 
