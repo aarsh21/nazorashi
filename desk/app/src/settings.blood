@@ -405,7 +405,7 @@ priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn about(s: S, mut v: ui.View<Msg>, c: Ink) {
+priv fn about_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
     plain_row(mut v, "version", "Version", "", REGULAR, c) { mut v => label(mut v, "value", s.prefs.report.current, words(12.5, MONO, c.soft)) }
     if s.doctor.library.is_empty() { return }
     group_line(mut v, "line", c)
@@ -439,7 +439,7 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
             runners(s, mut v, c)
         },
         .Updates => updates(s, mut v, c),
-        .About => about(s, mut v, c),
+        .About => about_rows(s, mut v, c),
     }
 }
 
