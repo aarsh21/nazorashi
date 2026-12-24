@@ -39,6 +39,8 @@ pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
     Save { settings: Settings }
+    Details { appid: str, online: bool }
+    Shot { name: str, large: bool, online: bool }
 }
 
 pub enum Rep {

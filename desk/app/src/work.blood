@@ -6,6 +6,12 @@ pub fn data_dir() -> str needs { std.sys.Env } {
     "${std.sys.Env.var("HOME") ?? ""}/.local/share/nazorashi"
 }
 
+pub fn cache_dir() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+    if !base.is_empty() { return "$base/nazorashi/steam" }
+    "${std.sys.Env.var("HOME") ?? ""}/.cache/nazorashi/steam"
+}
+
 pub fn read_note(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
 
 pub fn system_is_dark() -> bool needs { std.sys.Process } {
@@ -59,12 +65,53 @@ priv fn tool(dir: str, move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Pro
     .Said { tag: move tag, ok, out: said.stdout.clone(), wrong: said.stderr.clone() }
 }
 
-pub fn work(dir: str, home: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>) -> () needs { std.sys.Process, std.sys.Fs } {
+priv fn details(dir: str, cache: str, appid: str, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let path = "$cache/details-$appid.json"
+    let kept = read_note(path)
+    let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+    let (when, info) = dc_kept(kept, appid)
+    if info.is_some() && (!online || !dc_stale(when, now)) { return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: true, out: kept, wrong: "" } }
+    if !online { return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: false, out: "", wrong: "" } }
+    let rep = tool(dir, .Page { tag: .Details { appid: appid.clone() } }, ["catalog", "details", appid.clone()])
+    if rep is .Said { ok, out, .. } && ok {
+        let fresh = dc_keep_text(now, out)
+        let (_, known) = dc_kept(fresh, appid)
+        if known.is_some() {
+            let _ = try std.sys.Fs.make_dir_all(cache)
+            let _ = try std.sys.write_text(path, fresh)
+            return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: true, out: fresh, wrong: "" }
+        }
+    }
+    .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: info.is_some(), out: kept, wrong: "" }
+}
+
+priv fn shot(cache: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs } {
+    let key = dc_shot_file(name, large)
+    let path = "$cache/$key"
+    let w: u32 = if large { 1280 } else { 320 }
+    let h: u32 = if large { 720 } else { 180 }
+    let had = picture(key, path, w, h)
+    if !online || (had is .Picture { w: got, .. } && got > 0) { return had }
+    let _ = try std.sys.Fs.make_dir_all(cache)
+    let part = "$path.part"
+    let cmd = std.sys.command("curl")
+    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--connect-timeout", "8", "--max-time", "30", "--max-filesize", "4194304", "--remove-on-error", "--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Null
+    cmd.stderr = std.sys.Stream.Null
+    let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return had }
+    if !(said.status is std.sys.Exit.Code { code } && code == 0) { return had }
+    if (try std.sys.Fs.rename(part, path)).is_err() { return had }
+    picture(key, path, w, h)
+}
+
+pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     loop {
         let req = inbox.recv() catch { std.sync.ChannelClosed {} => return }
         let rep = match move req {
             .Picture { key, path, w, h } => picture(key, path, w, h),
             .Tool { tag, args } => tool(dir, move tag, args),
+            .Details { appid, online } => details(dir, cache, appid, online),
+            .Shot { name, large, online } => shot(cache, name, large, online),
             .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
         }
         let _ = outbox.try_send(move rep)

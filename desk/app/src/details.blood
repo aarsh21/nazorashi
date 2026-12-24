@@ -1,0 +1,312 @@
+namespace desk
+
+pub struct DcInfo {
+    pub id: str
+    pub shots: Vec<str>
+    pub genres: str
+    pub reviews: str
+    pub about: str = ""
+    pub developer: str = ""
+    pub publisher: str = ""
+    pub released: u64 = 0
+    pub coming: bool = false
+    pub players: str = ""
+    pub controller: str = ""
+}
+
+pub const DC_SHOTS: u64 = 16
+const DC_NAME: u64 = 160
+
+pub fn dc_genre_name(at: u64) -> str {
+    match at {
+        1 => "Action",
+        2 => "Adventure",
+        3 => "Casual",
+        4 => "Horror",
+        5 => "Indie",
+        6 => "Puzzle",
+        7 => "Racing",
+        8 => "RPG",
+        9 => "Simulation",
+        10 => "Sports",
+        11 => "Strategy",
+        _ => "",
+    }
+}
+
+pub fn dc_genre_tag(at: u64) -> u64 {
+    match at {
+        1 => 19,
+        2 => 21,
+        3 => 597,
+        4 => 1667,
+        5 => 492,
+        6 => 1664,
+        7 => 699,
+        8 => 122,
+        9 => 599,
+        10 => 701,
+        11 => 9,
+        _ => 0,
+    }
+}
+
+pub fn dc_shot_url(name: str, large: bool) -> str {
+    "https://shared.steamstatic.com/store_item_assets/steam/apps/$name${dc_shot_size(large)}"
+}
+
+pub fn dc_shot_file(name: str, large: bool) -> str { "shot-${name.replace("/", "-")}${dc_shot_size(large)}" }
+
+priv fn dc_shot_size(large: bool) -> str { if large { ".1920x1080.jpg" } else { ".600x338.jpg" } }
+
+pub fn dc_shot_name(raw: str) -> str {
+    let root = "steam/apps/"
+    if !raw.starts_with(root) { return "" }
+    let s: str = raw[root.len()..].clone()
+    for i in 0..s.len() { if s.byte(i) == '?' { s = s[0..i].clone(); break } }
+    if s.len() > DC_NAME || !s.ends_with(".jpg") || s.contains("..") || s.contains("//") { return "" }
+    s = s[0..s.len() - 4].clone()
+    if s.is_empty() || !std.text.is_ascii_digit(s.byte(0)) || s.ends_with("/") { return "" }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' && c != '/' { return "" }
+    }
+    s
+}
+
+pub fn dc_parse(said: str, id: str) -> Option<DcInfo> fails { std.json.Bad } {
+    let .Some(items) = std.json.Cursor.new(said).field("response")?.opt_field("store_items")? else { return .None }
+    let .Some(item) = items.next_elem()? else { return .None }
+    if "${item.u64_or("appid", 0)?}" != id || item.u64_or("success", 0)? != 1 { return .None }
+    let info = DcInfo {
+        id: id.clone(),
+        shots: dc_shots(item)?,
+        genres: dc_genres(item)?,
+        reviews: dc_reviews(item)?,
+    }
+    if item.opt_field("basic_info")? is .Some(basic) {
+        info.about = plain(basic.str_or("short_description", "")?)
+        info.developer = dc_people(basic, "developers")?
+        info.publisher = dc_people(basic, "publishers")?
+    }
+    if item.opt_field("release")? is .Some(when) {
+        info.released = when.u64_or("steam_release_date", 0)?
+        info.coming = when.bool_or("is_coming_soon", false)?
+    }
+    if item.opt_field("categories")? is .Some(kinds) {
+        info.players = dc_players(dc_numbers(kinds, "supported_player_categoryids")?)
+        info.controller = dc_controller(dc_numbers(kinds, "controller_categoryids")?)
+    }
+    .Some(info)
+}
+
+priv fn dc_people(basic: std.json.Cursor, field: str) -> str fails { std.json.Bad } {
+    let names: Vec<str> = []
+    let .Some(list) = basic.opt_field(field)? else { return "" }
+    while list.next_elem()? is .Some(one) {
+        let name = plain(one.str_or("name", "")?)
+        if !name.is_empty() && !names.contains(name) { names.push(name) }
+    }
+    std.text.join(names, ", ")
+}
+
+priv fn dc_numbers(kinds: std.json.Cursor, field: str) -> Vec<u64> fails { std.json.Bad } {
+    let out: Vec<u64> = []
+    let .Some(list) = kinds.opt_field(field)? else { return out }
+    while list.next_elem()? is .Some(one) { out.push(one.as_u64()?) }
+    out
+}
+
+priv fn dc_modes(have: Vec<u64>, online: u64, shared: u64, lan: u64, any: u64, name: str) -> str {
+    let how: Vec<str> = []
+    if have.contains(online) { how.push("online") }
+    if have.contains(shared) { how.push("shared screen") }
+    if have.contains(lan) { how.push("LAN") }
+    if !how.is_empty() { return "${if how.len() == 3 { "online, shared screen and LAN" } else { std.text.join(how, " and ") }} $name" }
+    if have.contains(any) { name.clone() } else { "" }
+}
+
+pub fn dc_players(have: Vec<u64>) -> str {
+    let parts: Vec<str> = []
+    if have.contains(2) { parts.push("single-player") }
+    for mode in [dc_modes(have, 38, 39, 48, 9, "co-op"), dc_modes(have, 36, 37, 47, 49, "PvP")] {
+        if !mode.is_empty() { parts.push(mode.clone()) }
+    }
+    if have.contains(20) { parts.push("MMO") }
+    let several = parts.len() > if have.contains(2) { 1 } else { 0 }
+    if have.contains(1) && !several { parts.push("multiplayer") }
+    capital(std.text.join(parts, ", "))
+}
+
+pub fn dc_controller(have: Vec<u64>) -> str {
+    if have.contains(28) { "Full support" } else if have.contains(18) { "Partial support" } else if have.contains(60) { "Recommended" } else { "" }
+}
+
+pub fn capital(s: str) -> str {
+    if s.is_empty() || s.byte(0) < 'a' || s.byte(0) > 'z' { return s.clone() }
+    "${std.text.from_scalar(s.byte(0).to_u32() - 32)}${s[1..]}"
+}
+
+const DETAILS_AGE: u64 = 604_800
+
+pub fn dc_keep_text(now: u64, said: str) -> str { "$now\n$said" }
+
+pub fn dc_kept(text: str, id: str) -> (u64, Option<DcInfo>) {
+    let at = text.find("\n") ?? 0
+    if at == 0 { return (0, .None) }
+    let when = std.num.parse_u64(text[0..at]) ?? 0
+    let body: str = text[at + 1..].clone()
+    let info = (try dc_parse(body, id)).ok() ?? Option<DcInfo>.None
+    (when, move info)
+}
+
+pub fn dc_stale(when: u64, now: u64) -> bool { when > now || now - when > DETAILS_AGE }
+
+priv fn dc_shots(item: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(sets) = item.opt_field("screenshots")? else { return out }
+    let .Some(list) = sets.opt_field("all_ages_screenshots")? else { return out }
+    while list.next_elem()? is .Some(one) {
+        let name = dc_shot_name(one.str_or("filename", "")?)
+        if !name.is_empty() && !out.contains(name) && out.len() < DC_SHOTS { out.push(name) }
+    }
+    out
+}
+
+priv fn dc_genres(item: std.json.Cursor) -> str fails { std.json.Bad } {
+    let names: Vec<str> = []
+    let .Some(list) = item.opt_field("tagids")? else { return "" }
+    while list.next_elem()? is .Some(one) {
+        let tag = one.as_u64()?
+        for at in 1..12 { if dc_genre_tag(at) == tag && names.len() < 4 { names.push(dc_genre_name(at)) } }
+    }
+    std.text.join(names, ", ")
+}
+
+priv fn dc_reviews(item: std.json.Cursor) -> str fails { std.json.Bad } {
+    let .Some(all) = item.opt_field("reviews")? else { return "" }
+    let .Some(sum) = all.opt_field("summary_filtered")? else { return "" }
+    let n = sum.u64_or("review_count", 0)?
+    let good = sum.u64_or("percent_positive", 0)?
+    if n == 0 || good > 100 { "" } else { "$good% positive from ${if n == 1 { "1 review" } else { "${grouped(n)} reviews" }}" }
+}
+
+pub fn plain(s: str) -> str {
+    let t = s.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&")
+    let out = ""
+    for w in t.replace("\n", " ").replace("\r", " ").replace("\t", " ").split(" ") {
+        if w.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+pub fn grouped(n: u64) -> str {
+    let raw = "$n"
+    let out = ""
+    for i in 0..raw.len() {
+        if i > 0 && (raw.len() - i) % 3 == 0 { out.push(",") }
+        out.push(raw[i..i + 1])
+    }
+    out
+}
+
+pub fn day_of(secs: u64) -> str {
+    let z = secs / 86_400 + 719_468
+    let era = z / 146_097
+    let doe = z % 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 2 } else { mp - 10 }
+    let year = yoe + era * 400 + if month < 2 { 1 } else { 0 }
+    let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    "$day ${names[month]} $year"
+}
+
+pub fn install_root(path: str) -> str {
+    let mark = "/steamapps/common/"
+    let at = path.find(mark) ?? 0
+    if at > 0 {
+        let from = at + mark.len()
+        let end = path.find_from("/", from) ?? 0
+        if end > from { return path[0..end].clone() }
+    }
+    let parts = path.split("/")
+    let keep = parts.len() - 1
+    while keep > 1 {
+        let name = fold(parts[keep - 1])
+        let nested = false
+        for sub in ["bin", "bin32", "bin64", "binaries", "win32", "win64", "x64", "x86", "x86_64"] { if name == sub { nested = true } }
+        if !nested { break }
+        keep -= 1
+    }
+    let out: Vec<str> = []
+    for i in 0..keep { out.push(parts[i].clone()) }
+    std.text.join(out, "/")
+}
+
+priv fn dc_sample(fields: str) -> str { "{\"response\":{\"store_items\":[{\"appid\":7,\"success\":1,\"name\":\"Summit\"$fields}]}}" }
+
+test "screenshots stay on Steam's image server and in one cache folder" {
+    let hash = "steam/apps/7/ss_12ab.jpg?t=9"
+    let name = dc_shot_name(hash)
+    assert name == "7/ss_12ab"
+    assert dc_shot_url(name, false) == "https://shared.steamstatic.com/store_item_assets/steam/apps/7/ss_12ab.600x338.jpg"
+    assert dc_shot_file(dc_shot_name("steam/apps/7/ff00/ss_1.jpg"), true) == "shot-7-ff00-ss_1.1920x1080.jpg"
+    for bad in ["https://e.example/a.jpg", "steam/apps/../a.jpg", "steam/apps/7/a.png", "steam/apps/7/a b.jpg", "steam/apps//a.jpg", "steam/apps/7/%2e.jpg", "steam/apps/.jpg", "steam/apps/7/a.jpg.exe", ""] {
+        assert dc_shot_name(bad).is_empty()
+    }
+}
+
+test "details keep safe screenshots, genres, systems and reviews" {
+    let shots = "{\"filename\":\"steam/apps/7/a.jpg\"},{\"filename\":\"/etc/x.jpg\"},{\"filename\":\"steam/apps/7/a.jpg\"}"
+    let d = dc_parse(dc_sample(",\"tagids\":[1628,492,19],\"reviews\":{\"summary_filtered\":{\"review_count\":1284,\"percent_positive\":96}},\"screenshots\":{\"all_ages_screenshots\":[$shots],\"mature_content_screenshots\":[{\"filename\":\"steam/apps/7/m.jpg\"}]},\"full_description_bbcode\":\"[p]Up[/p]\""), "7")?
+    let .Some(v) = d else { assert false; return }
+    assert v.shots.len() == 1 && v.shots[0] == "7/a"
+    assert v.genres == "Indie, Action" && v.reviews == "96% positive from 1,284 reviews"
+}
+
+test "missing details stay empty and wrong answers are refused" {
+    let d = dc_parse(dc_sample(",\"full_description\":null,\"basic_info\":{\"short_description\":\"Short\"}"), "7")?
+    let .Some(v) = d else { assert false; return }
+    assert v.shots.is_empty() && v.genres.is_empty() && v.reviews.is_empty() && v.about == "Short"
+    assert dc_parse(dc_sample(""), "8")?.is_none() && dc_parse("{\"response\":{}}", "7")?.is_none()
+    assert (try dc_parse("<html>", "7")).is_err()
+    let many = ""
+    for i in 0..30 { many.push("${if i == 0 { "" } else { "," }}{\"filename\":\"steam/apps/7/$i.jpg\"}") }
+    let .Some(full) = dc_parse(dc_sample(",\"screenshots\":{\"all_ages_screenshots\":[$many]}"), "7")? else { assert false; return }
+    assert full.shots.len() == 16
+}
+
+test "facts name the makers, players and controller, and leave out what Steam doesn't say" {
+    let facts = ",\"basic_info\":{\"short_description\":\"Climb &amp; rest.\",\"developers\":[{\"name\":\"Ridge Works\"},{\"name\":\"Ridge Works\"}],\"publishers\":[{\"name\":\"Peak\"}]},\"release\":{\"steam_release_date\":1456509578},\"categories\":{\"supported_player_categoryids\":[2,1,9,38,39,24],\"controller_categoryids\":[55,18]}"
+    let .Some(v) = dc_parse(dc_sample(facts), "7")? else { assert false; return }
+    assert v.about == "Climb & rest." && v.developer == "Ridge Works" && v.publisher == "Peak" && v.released == 1456509578
+    assert v.players == "Single-player, online and shared screen co-op" && v.controller == "Partial support"
+    let .Some(bare) = dc_parse(dc_sample(""), "7")? else { assert false; return }
+    assert bare.players.is_empty() && bare.controller.is_empty() && bare.developer.is_empty() && bare.released == 0
+    assert dc_players([2, 1, 9, 38, 48, 39, 24]) == "Single-player, online, shared screen and LAN co-op"
+    assert dc_players([1]) == "Multiplayer" && dc_players([1, 49]) == "PvP" && dc_players([2]) == "Single-player"
+}
+
+test "kept details open again and go stale after a week" {
+    let (when, info) = dc_kept(dc_keep_text(1000, dc_sample(",\"full_description\":\"Up\"")), "7")
+    assert when == 1000 && info.is_some()
+    let (_, other) = dc_kept(dc_keep_text(1000, dc_sample("")), "8")
+    let (_, broken) = dc_kept("nonsense", "7")
+    assert other.is_none() && broken.is_none()
+    assert !dc_stale(1000, 1000 + 604_800) && dc_stale(1000, 1001 + 604_800) && dc_stale(2000, 1000)
+}
+
+test "a game's folder is found from its program" {
+    assert install_root("/home/a/.local/share/Steam/steamapps/common/Hades/x64/Hades.exe") == "/home/a/.local/share/Steam/steamapps/common/Hades"
+    assert install_root("/home/a/Games/Factorio/bin/x64/factorio") == "/home/a/Games/Factorio"
+    assert install_root("/home/a/Games/Balatro.AppImage") == "/home/a/Games"
+}
+
+test "release days read as dates" {
+    assert day_of(0) == "1 January 1970" && day_of(951_782_400) == "29 February 2000" && day_of(1_600_300_800) == "17 September 2020"
+}
