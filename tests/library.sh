@@ -110,7 +110,7 @@ ln -s "$root" "$custom/loop"
 sources=$("$engine" sources "$custom")
 printf '%s' "$sources" | jq -e --arg steam_prefix "$XDG_DATA_HOME/nazorashi/prefixes/steam-123" '
     length >= 9 and
-    all(.[]; (keys | sort) == ["cover","path","prefix","source","title"] and (.source|type)=="string" and (.title|type)=="string" and (.path|type)=="string" and (.prefix|type)=="string" and (.cover|type)=="string") and
+    all(.[]; (keys | sort) == ["appid","cover","hero","path","prefix","source","title"] and (.source|type)=="string" and (.title|type)=="string" and (.path|type)=="string" and (.prefix|type)=="string" and (.cover|type)=="string") and
     any(.[]; .source == "Steam" and .title == "Steam Game" and .prefix == $steam_prefix) and
     any(.[]; .source == "Steam" and .title == "Extra Quest") and
     any(.[]; .source == "GOG" and .title == "Dusk GOG") and

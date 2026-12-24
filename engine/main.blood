@@ -893,6 +893,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
     if installer_stop_requested(storage.root, session_token) {
         fail EngineError { text: STOPPED }
     }
+    prepare_prefix(storage.root, session_token, cmd.program, cmd.env, prefix, installer_log(storage))?
     if !options.is_empty() { configure_setup(mut cmd, prefix, config, storage.root, session_token)? }
     if installer_stop_requested(storage.root, session_token) {
         fail EngineError { text: STOPPED }
@@ -952,15 +953,22 @@ priv fn play_game(id: str) -> ()
         fail EngineError { text: "The game has no Wine prefix." }
     }
     let dir = if games[idx].cwd.is_empty() { parent_dir(path) } else { working_folder(games[idx].cwd)? }
-    let cmd = runtime_command(games[idx], dir, prefix)?
+    let launch = game_launch(games[idx], dir, prefix)?
+    let cmd = move launch.command
     if windows { ensure_private_dir(prefix)? }
     let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() {
-        cmd.stdout = .File { path: log.clone() }
+        let _ = try std.sys.Fs.write(log, [])
+        cmd.stdout = .File { path: log.clone(), append: true }
         cmd.stderr = .MergeStdout
     }
+    let token = session_register(storage.root, "game", id) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "The game session couldn't be started: ${kind.message()}" },
+    }
+    defer session_unregister(storage.root, token)
+    if windows { prepare_prefix(storage.root, token, launch.runner, cmd.env, prefix, log)? }
     let started = std.sys.Clock.now()
-    let result: Result<RunOutcome, std.sys.IoError> = try { run_game(storage.root, id, move cmd)? }
+    let result: Result<RunOutcome, std.sys.IoError> = try { session_run_existing(storage.root, token, move cmd)? }
     match result {
         .Err(e) => {
             if e.kind is std.sys.IoKind.NotFound {
