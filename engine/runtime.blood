@@ -81,6 +81,15 @@ priv fn default_runtime_config() -> RuntimeConfig {
     }
 }
 
+priv fn shared_runtime_config() -> RuntimeConfig needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let settings = load_settings(storage_paths()?)
+    let config = default_runtime_config()
+    config.gamemode = settings.gamemode && find_tool("gamemoderun").is_some()
+    config.mangohud = settings.mangohud && find_tool("mangohud").is_some()
+    config.gamescope = settings.gamescope && find_tool("gamescope").is_some()
+    config
+}
+
 priv fn home_dir() -> str needs { std.sys.Env } {
     match std.sys.Env.var_non_empty("HOME") {
         .Some(home) => if std.path.is_abs(home) && !has_nul(home) { std.path.normalize(home) } else { "" },
@@ -492,7 +501,7 @@ priv fn load_runtime_config(id: str) -> RuntimeConfig needs { std.sys.Env, std.s
     let present = std.sys.Fs.exists(path) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the runner settings: ${kind.message()}" },
     }
-    if !present { return default_runtime_config() }
+    if !present { return shared_runtime_config()? }
     let st = std.sys.Fs.stat(path) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the runner settings: ${kind.message()}" },
     }
@@ -834,12 +843,9 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
     if prefix.is_empty() { fail EngineError { text: "The game has no Wine prefix." } }
     protect_steam_prefix(prefix)?
     if config.runner.is_empty() {
-        if find_wine() is .Some(program) { return direct_wine_command(program, prefix, target, dir)? }
-        let choices = setup_runners()
-        if choices.is_empty() { fail EngineError { text: "Wine is not installed. Install Wine or choose a compatible runner." } }
-        let first = choices[0]
-        if first.kind == "proton" { return umu_command(first.path, target, prefix, dir)? }
-        return direct_wine_command(first.path, prefix, target, dir)?
+        let info = default_windows_runner(prefix)?
+        if info.kind == "proton" { return umu_command(info.path, target, prefix, dir)? }
+        return direct_wine_command(info.path, prefix, target, dir)?
     }
     let runners = discover_runners()
     if std.path.is_abs(config.runner) {

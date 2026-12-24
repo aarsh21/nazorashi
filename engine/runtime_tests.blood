@@ -366,11 +366,14 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
         }
         let plain = runtime_command(game, dir, prefix)?
         assert plain.program == gamemoderun
-        assert plain.args == [wine.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
+        assert plain.args == [umu.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
         assert plain.cwd == dir && plain.stdout is .Null && plain.stderr is .Null
         let plain_env = plain.env ?? []
         assert plain_env.contains("WINEPREFIX=$prefix") && plain_env.contains("MODE=dx") && plain_env.contains("KEEP=yes")
         assert rt_count_prefix(plain_env, "WINEPREFIX=") == 1u64
+        std.sys.Fs.make_dir_all(prefix)?
+        std.sys.Fs.write(std.path.join(prefix, "system.reg"), [1u8])?
+        assert runtime_command(game, dir, prefix)?.args[0] == wine
 
         let full_runner = rt_config_text(custom_wine, true, true, true, true, true, true, true, "1", 4u64)
         assert runtime_cli(["runtime-save", "rt-win", full_runner])?

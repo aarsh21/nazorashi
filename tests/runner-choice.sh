@@ -82,3 +82,54 @@ wait "$setup" || code=$?
 test "$code" = 3
 test ! -e "$HOME/wine-run"
 echo 'Stopping while Winetricks prepares the prefix skips setup.'
+
+cat > "$root/tools/winetricks" <<'RUN'
+#!/bin/sh
+exit 0
+RUN
+cp "$wine" "$root/tools/wine"
+newer="$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton10-25"
+mkdir -p "$newer" "$(dirname "$newer")/GE-Proton9-27"
+cp "$proton/proton" "$newer/proton"
+cp "$proton/proton" "$newer/../GE-Proton9-27/proton"
+run edit "$id" "$root/Games/Example/Game.exe" Example "$root/New" ''
+rm "$XDG_DATA_HOME/nazorashi/runtime/$id.json"
+used() {
+    rm -f "$HOME/umu-run" "$HOME/wine-run"
+    run play "$id"
+    if test -e "$HOME/umu-run"; then head -1 "$HOME/umu-run"; else echo wine; fi
+}
+set_default() { jq -nc --arg runner "$1" '{runner:$runner}' > "$XDG_DATA_HOME/nazorashi/settings.json"; }
+test "$(used)" = "$newer"
+set_default "$proton/proton"
+test "$(used)" = "$proton"
+set_default /missing/wine
+test "$(used)" = "$newer"
+set_default "$wine"
+test "$(used)" = wine
+test -e "$root/New/system.reg"
+set_default ''
+test "$(used)" = wine
+set_default "$proton/proton"
+test "$(used)" = wine
+touch "$root/New/tracked_files"
+test "$(used)" = "$proton"
+rm "$root/New/tracked_files"
+cfg=$(run runtime-list "$id" | jq -c --arg runner "$newer/proton" '.config | .runner = $runner')
+run runtime-save "$id" "$cfg"
+test "$(used)" = "$newer"
+rm "$XDG_DATA_HOME/nazorashi/runtime/$id.json" "$root/tools/umu-run" "$root/New/system.reg"
+set_default ''
+test "$(used)" = wine
+echo 'Default runner order and prefixes made by plain Wine passed.'
+
+printf '%s\n' '#!/bin/sh' ': > "$HOME/hud"' 'exec "$@"' > "$root/tools/mangohud"
+chmod +x "$root/tools/mangohud"
+echo '{"mangohud":true,"gamemode":true}' > "$XDG_DATA_HOME/nazorashi/settings.json"
+run play "$id"
+test -e "$HOME/hud"
+rm "$HOME/hud"
+run runtime-save "$id" "$(run runtime-list "$id" | jq -c '.config | .mangohud = false')"
+run play "$id"
+test ! -e "$HOME/hud"
+echo 'Shared performance settings apply until a game has its own, and only when installed.'

@@ -34,7 +34,8 @@ done
 chmod +x "$root/bin/"*
 lutris="$HOME/.local/share/lutris/runners/wine/Wine-GE 8/bin/wine"
 proton="$HOME/.local/share/Steam/compatibilitytools.d/GE-Proton10/proton"
-mkdir -p "$(dirname "$lutris")" "$(dirname "$proton")"
+mkdir -p "$(dirname "$lutris")" "$(dirname "$proton")/files/bin"
+cp "$root/bin/wine" "$(dirname "$proton")/files/bin/wine"
 cp "$root/bin/wine" "$lutris"
 cp "$root/bin/wine" "$proton"
 chmod +x "$lutris" "$proton"
