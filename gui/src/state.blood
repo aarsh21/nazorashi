@@ -272,6 +272,8 @@ pub struct S {
     pub up: Up = Up {}
     pub hero: Heroes = Heroes {}
     pub hunt: Hunts = Hunts {}
+    pub failed_play: str = ""
+    pub tucked: bool = false
 }
 
 pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }

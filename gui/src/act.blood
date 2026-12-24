@@ -11,6 +11,7 @@ const P_DESTINATION: u64 = 8
 const P_D_CWD: u64 = 9
 const T_EDIT: u64 = 4
 const T_OPTIONS: u64 = 5
+const A_PLAY_FAILED: u64 = 930
 
 priv fn wants_folder(what: u64) -> bool {
     what == P_DESTINATION || what == P_SCAN || what == P_PREFIX || what == P_D_PREFIX || what == P_D_CWD || what == P_DL_DIR || lib_code(what)
@@ -213,11 +214,12 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
                 for r in s.running { if r != id { left.push(r.clone()) } }
                 s.running = move left
             }
+            come_back()
             let ended = stop_over(id)
             let on_purpose = !ok && (halted || ended)
             if on_purpose { toast("Stopped $title") } else if !ok {
                 Gtk.present(ui().win)
-                play_failed(title, wrong)
+                play_failed(id, title, wrong)
             }
             sync_cards()
             sync_stage()
@@ -302,12 +304,57 @@ pub fn play() needs { Gtk, Cb } {
     sync_stage()
 }
 
-priv fn play_failed(title: str, wrong: str) needs { Gtk } {
-    if wrong.contains("Wine is not installed") {
-        complain("$title needs a runner", "Wine isn't installed. Choose another runner in this game's Compatibility settings, or install Wine.", "")
-        return
+priv fn tuck_away() needs { Gtk } {
+    if settings().after_launch != "hide" { return }
+    let live = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.tucked = !s.running.is_empty()
+        s.tucked
     }
-    complain("$title stopped with an error", "This is the last thing it said.", wrong)
+    if live { Gtk.visible(ui().win, 0) }
+}
+
+priv fn come_back() needs { Gtk } {
+    let due = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if !s.tucked || !s.running.is_empty() { return false }
+        s.tucked = false
+        true
+    }
+    if due { Gtk.present(ui().win) }
+}
+
+priv fn play_failed(id: str, title: str, wrong: str) needs { Gtk, Cb } {
+    let f = play_fault(title, wrong, is_windows(if game(id) is .Some(g) { g.path } else { "" }))
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.failed_play = id.clone() }
+    provide { std.mem.Arena } {
+        let d = Gtk.alert(cs(f.head), cs(f.why))
+        if !f.log.is_empty() { Gtk.alert_extra(d, log_box(last_lines(f.log, 1600))) }
+        Gtk.alert_response(d, c"close", c"Close")
+        if f.way == .Emulator { Gtk.alert_response(d, c"fix", c"Choose emulator…") }
+        if f.way == .Compatibility { Gtk.alert_response(d, c"fix", c"Compatibility…") }
+        if f.way == .Log { Gtk.alert_response(d, c"log", c"Open log") }
+        Gtk.alert_close(d, c"close")
+        let lead = if f.way == .None { c"close" } else if f.way == .Log { c"log" } else { c"fix" }
+        if !(f.way == .None) { Gtk.alert_look(d, lead, 1) }
+        Gtk.alert_default(d, lead)
+        on(d, c"response", Cb.response(), A_PLAY_FAILED)
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+priv fn mend_play(log: bool) needs { Gtk, Cb } {
+    let id = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        s.rt.want_log = log
+        if s.failed_play != s.selected { s.query = "" }
+        s.selected = std.mem.take(mut s.failed_play)
+        s.selected.clone()
+    }
+    if game(id).is_none() { return }
+    let hidden = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.order.contains(id) }
+    if hidden { reset_filters() }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.selected = id.clone() }
+    go_to(0)
+    sync_shelf()
+    let _ = rt_takes(A_RT_OPEN)
 }
 
 priv fn home_free() -> bool needs { Gtk } {
@@ -988,6 +1035,7 @@ pub fn on_notify(o: u64, _p: u64, code: u64) needs { Gtk, Cb } {
 @c_fn("naz_close")
 pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
     if up_applying() { return 1 }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.tucked = false }
     pause_download()
     if !busy() {
         mark_closed()
@@ -1007,6 +1055,7 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     }
     if what == T_STARTED {
         started()
+        tuck_away()
         return 0
     }
     if stop_is_timer(what) {
@@ -1056,6 +1105,11 @@ pub fn on_response(_d: u64, said: u64, _x: u64) needs { Gtk, Cb } {
     if _x == A_LOOK_TORRENT {
         let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
         confirm_torrent(answer == "open")
+        return
+    }
+    if _x == A_PLAY_FAILED {
+        let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
+        if answer == "fix" || answer == "log" { mend_play(answer == "log") }
         return
     }
     if _x == A_STOP || _x == A_SETUP_LOG {
