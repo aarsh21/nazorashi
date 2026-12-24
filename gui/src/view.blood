@@ -72,6 +72,7 @@ pub const E_D_CWD: u64 = 18
 
 pub const DLG_PX: i32 = 640
 pub const SCENE_PX: i32 = 288
+pub const STAGE_PX: i32 = 400
 
 pub const N_SELECTED: u64 = 1
 pub const N_DARK: u64 = 2
@@ -273,14 +274,14 @@ priv fn header(mut u: Ui) -> u64 needs { Gtk, Cb } {
 }
 
 priv fn stage_view(mut u: Ui) -> u64 needs { Gtk, Cb } {
-    let o = Gtk.overlay()
+    u.hero = hero_new(STAGE_PX)
+    let o = u.hero.root
     Gtk.css(o, c"stage")
-    u.stage_art = canvas(DRAW_STAGE, -1, 306)
-    Gtk.overlay_child(o, u.stage_art)
+    u.stage_art = u.hero.art
     let row = hbox(28, c"stage-row")
     u.stage_row = row
-    Gtk.valign(row, START)
-    pad(row, 22, 32, 28, 28)
+    Gtk.valign(row, END)
+    pad(row, 86, 32, 34, 28)
     let (c, cell, pic) = cover(DRAW_CELL, 186, 248)
     u.stage_cover = c
     u.stage_cell = cell
@@ -487,7 +488,12 @@ pub fn build(app: u64) -> Ui needs { Gtk, Cb } {
     on(u.win, c"close-request", Cb.close_request(), 0)
 
     let root = vbox(0, c"root")
-    Gtk.append(root, header(mut u))
+    let whole = Gtk.overlay()
+    let bar = header(mut u)
+    Gtk.valign(bar, START)
+    Gtk.overlay_child(whole, root)
+    Gtk.overlay_add(whole, bar)
+    u.bar = bar
     u.pages = Gtk.stack()
     Gtk.vexpand(u.pages, 1)
     let wait = Gtk.spinner()
@@ -511,7 +517,7 @@ pub fn build(app: u64) -> Ui needs { Gtk, Cb } {
     Gtk.search_capture(u.search, u.library)
 
     u.toasts = Gtk.toasts()
-    Gtk.toasts_child(u.toasts, root)
+    Gtk.toasts_child(u.toasts, whole)
     let d = Gtk.drop_ctl(Gtk.g_file_type(), 1)
     on(d, c"drop", Cb.dropped(), 0)
     Gtk.controller(u.toasts, d)

@@ -1,7 +1,8 @@
 namespace naz
 
-pub const DRAW_HERO: u64 = 11
+pub const DRAW_HERO: u64 = 3
 
+const BAR_PX: i32 = 54
 const HERO_KEEP: u64 = 8
 const HERO_SHAPE: f64 = 3.6
 const HERO_ABOVE: f64 = 0.25
@@ -101,6 +102,26 @@ priv fn hero_show(h: Hero, path: str) needs { Gtk } {
     swap_class(h.root, c"on", !path.is_empty() && (known.is_none() || t != 0))
     swap_class(h.pic, c"in", t != 0)
     Gtk.picture_set(h.pic, t)
+    hero_bar()
+}
+
+pub fn hero_bar() needs { Gtk } {
+    let u = ui()
+    let views = std.hot.with_box_mut<S, Vec<HeroView>>(st()) { mut s => s.hero.views.clone() }
+    let shown = Gtk.mapped(u.stage) != 0
+    let lit = false
+    for v in views {
+        if Gtk.mapped(v.hero.root) == 0 { continue }
+        shown = true
+        if hero_lit(v.path) { lit = true }
+    }
+    Gtk.m_top(u.pages, if shown { 0 } else { BAR_PX })
+    swap_class(u.bar, c"clear", shown)
+    swap_class(u.bar, c"over", lit)
+}
+
+priv fn hero_lit(path: str) -> bool needs { Gtk } {
+    !path.is_empty() && std.hot.with_box_mut<S, bool>(st()) { mut s => (s.hero.textures.lookup(path) ?? 1) != 0 }
 }
 
 priv fn hero_load() needs { Gtk, Cb } {

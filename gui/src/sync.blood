@@ -16,6 +16,7 @@ pub fn sync_page() needs { Gtk } {
     else if !loaded { Gtk.stack_show(u.pages, c"blank") }
     else if empty { Gtk.stack_show(u.pages, c"empty") }
     else { Gtk.stack_show(u.pages, c"library") }
+    hero_bar()
 }
 
 pub fn cover_for(path: str) -> u64 needs { Gtk, Cb } {
@@ -108,7 +109,7 @@ pub fn sync_stage() needs { Gtk, Cb } {
     wear(u.stage_pic, g.cover)
     let low = std.hot.with_box_mut<S, bool>(st()) { mut s => s.low }
     show(u.stage_cover, !low)
-    Gtk.draw_again(u.stage_art)
+    hero_wear(u.hero, g)
     Gtk.draw_again(u.stage_cell)
 }
 

@@ -20,6 +20,8 @@ pub struct Ui {
     pub library: u64 = 0
     pub fail_text: u64 = 0
     pub stage: u64 = 0
+    pub hero: Hero = Hero {}
+    pub bar: u64 = 0
     pub stage_art: u64 = 0
     pub stage_row: u64 = 0
     pub stage_cover: u64 = 0
