@@ -21,12 +21,14 @@ pub enum Msg {
     Search { text: str }
     Hush { turn: u64 }
     Theme { name: str }
+    Sort { name: str }
     CoverSize { name: str }
     AfterLaunch { name: str }
     UseRunner { path: str }
     Flag { name: str }
     Page { msg: PageMsg }
     Install { msg: InstallMsg }
+    Command { msg: CommandMsg }
 }
 
 pub enum Tag {
@@ -90,6 +92,7 @@ pub struct S {
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
+    pub command: CommandState = CommandState {}
 }
 
 pub fn S.dark(s: S) -> bool { if s.settings.theme == "system" { s.system_dark } else { s.settings.theme == "dark" } }
@@ -124,7 +127,7 @@ pub fn S.say(mut s: S, text: str, bad: bool) {
 }
 
 pub fn S.sort(mut s: S) {
-    s.order = shelf(s.games, s.query, s.only_favorites)
+    s.order = shelf(s.games, s.query, s.only_favorites, s.settings.sort)
     let kept = false
     for i in s.order { if s.games[i].id == s.selected { kept = true } }
     if !kept && !s.order.is_empty() { s.selected = s.games[s.order[0]].id.clone() }
@@ -140,7 +143,7 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
     s.games = move games
     s.loaded = true
     s.fail = ""
-    s.recent = shelf(s.games, "", false)
+    s.recent = shelf(s.games, "", false, "recent")
     s.sort()
     let small = s.games.len() > 100
     for i in s.order.clone() {

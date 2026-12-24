@@ -49,7 +49,15 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
             mark(mut v, s.dark())
             label(mut v, "name", "Nazorashi", words(14.0, SEMIBOLD, c.ink))
         }
-        link(mut v, "library", "Library", s.tab == .Library || s.tab == .Page, .Library, c)
+        let seek = v.style(ui.Style { bg: .Some(c.hover), hover_bg: .Some(c.press), pressed_bg: .Some(c.press), radius: 6.0 })
+        v.row("seek", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: seek }) { mut v =>
+            v.on_click(.Command { msg: .Toggle })
+            label(mut v, "text", "Search", words(13.5, REGULAR, c.soft))
+            v.space()
+            label(mut v, "keys", "Ctrl K", words(12.0, MONO, c.soft))
+        }
+        v.spacer("air", .Fill, .Fixed(8.0))
+        link(mut v, "library", "Library", s.tab == .Library, .Library, c)
         link(mut v, "install", "Add games", s.tab == .Install, .Install, c)
         link(mut v, "settings", "Settings", s.tab == .Settings, .Settings, c)
         if !s.games.is_empty() {
@@ -112,6 +120,8 @@ pub fn top_row(s: S, mut v: ui.View<Msg>, c: Ink) {
         tab(mut v, "install", "Add games", 94.0, s.tab == .Install, .Install, c)
         tab(mut v, "settings", "Settings", 80.0, s.tab == .Settings, .Settings, c)
         v.space()
+        press(mut v, "seek", "Search", 74.0, 30.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .Command { msg: .Toggle })
+        label(mut v, "keys", "Ctrl K", words(12.0, MONO, c.soft))
     }
 }
 

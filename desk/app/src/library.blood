@@ -46,7 +46,7 @@ pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32,
             let sun = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.from_rgb(0xE5452F, 0.88)) })
             v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: h * 0.16, right: w * 0.18, bottom: 0.0 } }) { mut v => v.rect("sun", ui.Box { w: .Fixed(w * 0.26), h: .Fixed(w * 0.26), style: sun }) }
             v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
-                label(mut v, "on", title, words(15.0, SEMIBOLD, ui.Color.from_rgb(0xFFFFFF, 0.94)))
+                label(mut v, "on", title, words(19.0, SERIF, ui.Color.from_rgb(0xFFFFFF, 0.94)))
             }
         } else {
             let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(ui.motion.SETTLE.enter) })
@@ -79,9 +79,9 @@ pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
 
 pub fn play_button(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     if s.is_running(g.id) {
-        press(mut v, "play", "Stop", 148.0, 48.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.soft), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..go_style(c) }, .Stop)
+        press(mut v, "play", "Stop", 128.0, 44.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.soft), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..go_style(c) }, .Stop)
     } else {
-        press(mut v, "play", "Play", 148.0, 48.0, go_style(c), .Play)
+        press(mut v, "play", "Play", 128.0, 44.0, go_style(c), .Play)
     }
 }
 
@@ -97,13 +97,14 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
         hero(s, g, mut v, c, tall)
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
-            label(mut v, "title", g.title, words(52.0, SERIF, c.ink))
-            label(mut v, "meta", meta_of(s, g), words(14.5, MEDIUM, c.ink))
+            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..words(if s.wide < 900.0 { 46.0 } else { 60.0 }, SERIF, c.ink) })
+            v.text_box("title-${g.id}", g.title, .Fill, .Hug, settle)
+            label(mut v, "meta", meta_of(s, g), words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(6.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                press(mut v, "details", "Details", 104.0, 48.0, float_style(c), .Open { id: g.id.clone() })
-                press(mut v, "fav", if g.favorite { "★" } else { "☆" }, 48.0, 48.0, ui.Style { font: ui.Font.aligned(20.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
+                press(mut v, "details", "Details", 84.0, 36.0, float_style(c), .Open { id: g.id.clone() })
+                press(mut v, "fav", if g.favorite { "★" } else { "☆" }, 36.0, 36.0, ui.Style { font: ui.Font.aligned(17.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
             }
         }
     }
@@ -146,19 +147,28 @@ priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("head", ui.Box { h: .Fixed(SHELF_HEAD), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
         let on = ui.Style { bg: .Some(c.press), ..quiet_style(c) }
         let off = ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }
-        press(mut v, "all", "All games", 98.0, 32.0, if s.only_favorites { off } else { on }, .Favorites { only: false })
-        press(mut v, "favorites", "Favorites", 96.0, 32.0, if s.only_favorites { on } else { off }, .Favorites { only: true })
+        press(mut v, "all", "All games", 88.0, 32.0, if s.only_favorites { off } else { on }, .Favorites { only: false })
+        press(mut v, "favorites", "Favorites", 84.0, 32.0, if s.only_favorites { on } else { off }, .Favorites { only: true })
         v.space()
-        label(mut v, "count", count(s.order.len(), "game", "games"), words(13.5, REGULAR, c.soft))
+        for (name, text, w) in [("recent", "Recent", 68.0f32), ("title", "Title", 52.0), ("played", "Most played", 96.0)] {
+            let chosen = s.settings.sort == name
+            press(mut v, "by-$name", text, w, 32.0, ui.Style { color: .Some(if chosen { c.ink } else { c.soft }), hover_color: .Some(c.ink), ..quiet_style(c) }, .Sort { name: name.clone() })
+        }
+        let field = v.style(ui.Style { bg: .Some(c.hover), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0), font: ui.Font.sized(13.0, REGULAR) })
+        v.field("filter", "Filter", s.query, ui.FieldSpec { w: .Fixed(if s.wide < 900.0 { 130.0 } else { 180.0 }), h: .Fixed(32.0), style: field }) { move text => .Search { text: move text } }
+        if s.wide >= 900.0 {
+            let many = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
+            v.text_box("count", "${s.order.len()}", .Fixed(36.0), .Fixed(16.0), many)
+        }
     }
 }
 
 priv fn empty(mut v: ui.View<Msg>, c: Ink, title: str, text: str, act: str, move msg: Msg) {
     v.col("empty", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 12.0, pad: ui.Insets.all(48.0) }) { mut v =>
-        label(mut v, "title", title, words(30.0, BOLD, c.ink))
-        label(mut v, "text", text, words(15.0, REGULAR, c.soft))
+        label(mut v, "title", title, words(44.0, SERIF, c.ink))
+        if !text.is_empty() { label(mut v, "text", text, words(14.0, REGULAR, c.soft)) }
         v.spacer("air", .Fixed(1.0), .Fixed(8.0))
-        press(mut v, "act", act, 164.0, 48.0, go_style(c), move msg)
+        press(mut v, "act", act, 140.0, 44.0, go_style(c), move msg)
     }
 }
 

@@ -103,6 +103,11 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings.theme = move name
             s.keep_settings()
         },
+        .Sort { name } => {
+            s.settings.sort = move name
+            s.keep_settings()
+            s.sort()
+        },
         .CoverSize { name } => {
             s.settings.cover_size = move name
             s.keep_settings()
@@ -118,6 +123,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Flag { name } => flag(mut s, name),
         .Page { msg } => page_update(mut s, move msg),
         .Install { msg } => install_update(mut s, move msg),
+        .Command { msg } => command_update(mut s, move msg, mut cmds),
     }
     if s.page.manage.focus is .Some(id) {
         s.page.manage.focus = .None
