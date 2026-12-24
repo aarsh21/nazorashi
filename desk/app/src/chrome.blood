@@ -75,8 +75,8 @@ priv fn shaped(t: f32, dark: bool) -> f32 {
 }
 
 pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, dark: bool, c: Ink, flip: bool) {
-    let each = size / STEPS.to_f32()
-    let box = if vertical { ui.Box { h: .Fixed(size) } } else { ui.Box { w: .Fixed(size), h: .Fill } }
+    let each = std.f32.ceil(size / STEPS.to_f32())
+    let box = if vertical { ui.Box { h: .Fixed(each * STEPS.to_f32()) } } else { ui.Box { w: .Fixed(each * STEPS.to_f32()), h: .Fill } }
     if vertical { v.col(key, box) { mut v => veil_steps(mut v, each, most, vertical, dark, c, flip) } } else { v.row(key, box) { mut v => veil_steps(mut v, each, most, vertical, dark, c, flip) } }
 }
 
