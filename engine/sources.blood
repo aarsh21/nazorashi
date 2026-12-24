@@ -449,7 +449,68 @@ priv fn source_dir_cover(dir: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-priv fn source_steam_cover(appid: str) -> str needs { std.sys.Env, std.sys.Fs } {
+priv fn source_steam_homes(home: str) -> Vec<str> {
+    [
+        std.path.join(home, ".local/share/Steam"),
+        std.path.join(home, ".steam/steam"),
+        std.path.join(home, ".steam/root"),
+        std.path.join(home, ".steam/debian-installation"),
+        std.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+        std.path.join(home, ".var/app/com.valvesoftware.Steam/data/Steam"),
+        std.path.join(home, "snap/steam/common/.local/share/Steam"),
+        std.path.join(home, "snap/steam/common/.steam/steam"),
+    ]
+}
+
+priv fn source_steam_art_dirs() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let home = source_home()
+    if home.is_empty() { return out }
+    let roots = source_steam_homes(home)
+    let data = source_xdg_data()
+    if !data.is_empty() { roots.push(std.path.join(data, "Steam")) }
+    for root in roots {
+        let dir = std.path.join(root, "appcache/librarycache")
+        let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => continue }
+        if source_dir_exists(real) && !out.contains(real) { out.push(real) }
+    }
+    out
+}
+
+priv fn source_steam_hashed_art(app: str, name: str) -> str needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(app) catch { std.sys.IoError { .. } => return "" }
+    let best = ""
+    let newest = std.i64.MIN
+    for e in entries {
+        if !(e.kind is std.sys.FileKind.Dir) { continue }
+        let path = std.path.join(std.path.join(app, e.name), name)
+        let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+        if !(st.kind is std.sys.FileKind.File) || st.len == 0u64 { continue }
+        if best.is_empty() || st.modified.ns > newest {
+            best = path
+            newest = st.modified.ns
+        }
+    }
+    best
+}
+
+priv fn source_steam_art(dirs: Vec<str>, appid: str, names: Vec<str>) -> str needs { std.sys.Fs } {
+    if !source_is_digits(appid) { return "" }
+    for dir in dirs {
+        let app = std.path.join(dir, appid)
+        for name in names {
+            let flat = std.path.join(dir, "${appid}_$name")
+            if source_file_exists(flat) { return flat }
+            let own = std.path.join(app, name)
+            if source_file_exists(own) { return own }
+            let hashed = source_steam_hashed_art(app, name)
+            if !hashed.is_empty() { return hashed }
+        }
+    }
+    ""
+}
+
+priv fn source_steam_cached_cover(appid: str) -> str needs { std.sys.Env, std.sys.Fs } {
     if appid.is_empty() { return "" }
     let cache = source_xdg_cache()
     if cache.is_empty() { return "" }
@@ -568,16 +629,7 @@ priv fn source_scan_steam(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs {
     if home.is_empty() { return }
     let data = source_xdg_data()
     let apps_dirs: Vec<str> = []
-    for root in [
-        std.path.join(home, ".local/share/Steam"),
-        std.path.join(home, ".steam/steam"),
-        std.path.join(home, ".steam/root"),
-        std.path.join(home, ".steam/debian-installation"),
-        std.path.join(home, ".var/app/com.valvesoftware.Steam/.local/share/Steam"),
-        std.path.join(home, ".var/app/com.valvesoftware.Steam/data/Steam"),
-        std.path.join(home, "snap/steam/common/.local/share/Steam"),
-        std.path.join(home, "snap/steam/common/.steam/steam"),
-    ] {
+    for root in source_steam_homes(home) {
         source_push_steam_apps(mut apps_dirs, std.path.join(root, "steamapps"))
     }
     if !data.is_empty() {
@@ -594,6 +646,7 @@ priv fn source_scan_steam(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs {
             source_push_steam_apps(mut apps_dirs, std.path.join(std.path.normalize(p), "steamapps"))
         }
     }
+    let art = source_steam_art_dirs()
     for apps in apps_dirs {
         if out.len() >= SOURCE_MAX_RESULTS { break }
         let entries = std.sys.Fs.list(apps) catch { std.sys.IoError { .. } => continue }
@@ -619,8 +672,10 @@ priv fn source_scan_steam(mut out: Vec<SourceEntry>, mut seen: Vec<str>) needs {
             let title = source_safe_title(name, source_dir_title(install))
             let windows = source_is_windows_exe_name(path)
             let prefix = if windows { source_steam_prefix(appid) } else { "" }
-            let cover = source_steam_cover(appid)
-            source_add(mut out, mut seen, SourceEntry { source: "Steam", title, path, prefix, cover })
+            let cover = source_steam_art(art, appid, ["library_600x900_2x.jpg", "library_600x900.jpg", "library_600x900.png", "library_capsule.jpg", "library_capsule.png"])
+            if cover.is_empty() { cover = source_steam_cached_cover(appid) }
+            let hero = source_steam_art(art, appid, ["library_hero_2x.jpg", "library_hero.jpg", "library_hero.png"])
+            source_add(mut out, mut seen, SourceEntry { source: "Steam", title, path, prefix, cover, appid, hero })
         }
     }
 }

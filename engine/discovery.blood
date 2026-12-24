@@ -30,6 +30,7 @@ struct DiscoveryScan {
     seen_roots: Vec<str>
     owned_paths: Vec<str>
     owned_roots: Vec<str>
+    steam_ids: Vec<str>
     dirs_seen: u64
     entries_seen: u64
     max_dirs: u64
@@ -291,6 +292,10 @@ priv fn discovery_add(mut s: DiscoveryScan, entry: SourceEntry, key: str) {
     if !key.is_empty() && s.owned_roots.contains(key) { return }
     if s.seen_paths.contains(entry.path) { return }
     if !key.is_empty() && s.seen_roots.contains(key) { return }
+    if entry.source == "Steam" && !entry.appid.is_empty() {
+        if s.steam_ids.contains(entry.appid) { return }
+        s.steam_ids.push(entry.appid.clone())
+    }
     s.seen_paths.push(entry.path.clone())
     if !key.is_empty() { s.seen_roots.push(key.clone()) }
     s.out.push(entry.clone())
@@ -640,23 +645,25 @@ priv fn discovery_scan_system_desktop(mut s: DiscoveryScan) needs { std.sys.Env,
     }
 }
 
-priv fn discovery_load_owned(storage: Storage) -> (Vec<str>, Vec<str>) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+priv fn discovery_load_owned(storage: Storage) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let games = load_games(storage)?
     let home = source_home()
     let paths: Vec<str> = []
     let roots: Vec<str> = []
+    let steam_ids: Vec<str> = []
     for g in games {
+        if g.source == "Steam" && !g.appid.is_empty() { steam_ids.push(g.appid.clone()) }
         if g.path.is_empty() || has_nul(g.path) { continue }
         let p = if std.path.is_abs(g.path) { std.path.normalize(g.path) } else { g.path.clone() }
         if !paths.contains(p) { paths.push(p.clone()) }
         let key = discovery_key_for_entry(p, home)
         if !key.is_empty() && !roots.contains(key) { roots.push(key) }
     }
-    (paths, roots)
+    (paths, roots, steam_ids)
 }
 
 priv fn discovery_scan(storage: Storage, settings: DiscoverySettings) -> Vec<SourceEntry> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    let (owned_paths, owned_roots) = discovery_load_owned(storage)?
+    let (owned_paths, owned_roots, steam_ids) = discovery_load_owned(storage)?
     let home = source_home()
     let s = DiscoveryScan {
         out: []
@@ -664,18 +671,19 @@ priv fn discovery_scan(storage: Storage, settings: DiscoverySettings) -> Vec<Sou
         seen_roots: []
         owned_paths: owned_paths
         owned_roots: owned_roots
+        steam_ids: steam_ids
         dirs_seen: 0u64
         entries_seen: 0u64
         max_dirs: DISCOVERY_GLOBAL_DIRS
         max_entries: DISCOVERY_GLOBAL_ENTRIES
     }
-    discovery_scan_custom(mut s, settings.folders)
     let initial = sources_imports("")?
     for e in initial {
         if s.out.len() >= DISCOVERY_MAX_RESULTS { break }
         let key = discovery_key_for_entry(e.path, home)
         discovery_add(mut s, e, key)
     }
+    discovery_scan_custom(mut s, settings.folders)
     discovery_scan_system_desktop(mut s)
     discovery_scan_common(mut s)
     discovery_scan_prefixes(mut s, storage)

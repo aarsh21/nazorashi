@@ -717,6 +717,11 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
     match change {
         .Add { input } => {
             let game = prepare_fields(input)?
+            if game.source == "Steam" && !game.appid.is_empty() {
+                for g in games {
+                    if g.path == game.path || (g.source == "Steam" && g.appid == game.appid) { return false }
+                }
+            }
             game.id = new_id(games)?
             games.push(move game)
         },
@@ -728,7 +733,7 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
                 game.launch = games[idx].launch.clone()
                 game.cwd = games[idx].cwd.clone()
             }
-            game.source = games[idx].source.clone()
+            game.source = if games[idx].source == "Steam" && game.path != games[idx].path { "" } else { games[idx].source.clone() }
             game.appid = games[idx].appid.clone()
             game.hero = games[idx].hero.clone()
             game.favorite = games[idx].favorite
