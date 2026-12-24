@@ -122,6 +122,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if s.page.manage.focus is .Some(id) {
         s.page.manage.focus = .None
         cmds.focus(id)
+        if s.page.manage.settle.is_some() { cmds.after(std.time.millis(20), .Page { msg: .Manage { msg: .Settle } }) }
     }
     if s.toast_new {
         s.toast_new = false

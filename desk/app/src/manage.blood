@@ -12,6 +12,7 @@ pub enum Blank { Title, Program, Saves, Remote }
 pub enum ManageMsg {
     Open { chore: Chore }
     Close
+    Settle
     Type { blank: Blank, text: str }
     Remove
     Uninstall
@@ -80,6 +81,7 @@ pub struct ManageState {
     pub trouble: str = ""
     pub done: str = ""
     pub focus: Option<ui.Id> = .None
+    pub settle: Option<ui.Id> = .None
     pub plan: Option<RemovalPlan> = .None
     pub title: str = ""
     pub program: str = ""
@@ -135,20 +137,25 @@ priv fn send(msg: ManageMsg) -> Msg { .Page { msg: .Manage { msg: msg.clone() } 
 
 priv fn tagged(tag: ManageTag) -> Tag { .Page { tag: .Manage { tag: tag.clone() } } }
 
-priv fn spot(row: str, name: str) -> ui.Id {
-    ui.key("root").child("page").child("chore").child(row).child(name)
+priv fn spot(s: S, row: str, name: str) -> ui.Id {
+    ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("page").child("chore").child(row).child(name)
 }
 
-priv fn first_focus(chore: Chore) -> Option<ui.Id> {
+priv fn first_focus(s: S, chore: Chore) -> Option<ui.Id> {
     match chore {
         .None => .None,
-        .Remove => .Some(spot("acts", "keep")),
-        .Uninstall => .Some(spot("acts", "keep")),
-        .Restore => .Some(spot("acts", "keep")),
-        .Edit => .Some(spot("title", "field")),
-        .Saves => .Some(spot("saves", "field")),
-        .Options => .Some(spot("head", "back")),
+        .Remove => .Some(spot(s, "acts", "keep")),
+        .Uninstall => .Some(spot(s, "acts", "keep")),
+        .Restore => .Some(spot(s, "acts", "keep")),
+        .Edit => .Some(spot(s, "title", "field")),
+        .Saves => .Some(spot(s, "saves", "field")),
+        .Options => .Some(spot(s, "head", "back")),
     }
+}
+
+priv fn aim(mut s: S, chore: Chore) {
+    s.page.manage.focus = first_focus(s, chore)
+    s.page.manage.settle = first_focus(s, chore)
 }
 
 priv fn long_path(s: S, raw: str) -> str {
@@ -157,7 +164,7 @@ priv fn long_path(s: S, raw: str) -> str {
     if text.starts_with("~/") { "${s.install.home}${text[1..text.len()]}" } else { text }
 }
 
-priv fn short_path(s: S, path: str) -> str {
+pub fn short_path(s: S, path: str) -> str {
     let home = s.install.home
     if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
 }
@@ -165,7 +172,7 @@ priv fn short_path(s: S, path: str) -> str {
 priv fn manage_open(mut s: S, chore: Chore) {
     let .Some(g) = s.game() else { return }
     let place = if s.page.manage.chore == .None { s.place } else { s.page.manage.place }
-    s.page.manage = ManageState { chore, id: g.id.clone(), place, focus: first_focus(chore) }
+    s.page.manage = ManageState { chore, id: g.id.clone(), place, focus: first_focus(s, chore), settle: first_focus(s, chore) }
     s.scroll_to = .Some(0.0)
     match chore {
         .Uninstall => {
@@ -186,7 +193,7 @@ priv fn manage_close(mut s: S) {
     if s.page.manage.chore == .Restore {
         s.page.manage.chore = .Saves
         s.page.manage.trouble = ""
-        s.page.manage.focus = first_focus(.Saves)
+        aim(mut s, .Saves)
         return
     }
     s.page.manage.chore = .None
@@ -247,7 +254,7 @@ priv fn copy_saves(mut s: S, push: bool) {
     if !s.page.manage.trouble.is_empty() { return }
     if !push && s.page.manage.chore != .Restore {
         s.page.manage.chore = .Restore
-        s.page.manage.focus = first_focus(.Restore)
+        aim(mut s, .Restore)
         return
     }
     s.page.manage.busy = if push { "Backing up" } else { "Restoring" }
@@ -259,6 +266,10 @@ pub fn manage_update(mut s: S, move msg: ManageMsg) {
     match move msg {
         .Open { chore } => manage_open(mut s, chore),
         .Close => manage_close(mut s),
+        .Settle => {
+            s.page.manage.focus = s.page.manage.settle
+            s.page.manage.settle = .None
+        },
         .Type { blank, text } => {
             s.page.manage.trouble = ""
             s.page.manage.done = ""
@@ -301,9 +312,8 @@ pub fn manage_update(mut s: S, move msg: ManageMsg) {
 priv fn gone(mut s: S, id: str) {
     let left: Vec<Game> = []
     for g in s.games { if g.id != id { left.push(g.clone()) } }
-    s.games = move left
     if s.tab == .Page && s.page.open == id { s.tab = .Library }
-    s.sort()
+    s.take_games(move left)
     s.tool(.List, ["engine", "list"])
 }
 
@@ -336,11 +346,12 @@ pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: s
             failed(mut s, open == id, "$title wasn't uninstalled", wrong)
             if open == id && s.page.manage.chore == .Uninstall {
                 s.page.manage.plan = .None
-                s.page.manage.focus = first_focus(.Uninstall)
+                aim(mut s, .Uninstall)
             }
         },
         .Edited { id } => if ok {
             s.say("Saved", false)
+            let _ = s.hunted.remove(id)
             if open == id && s.page.manage.chore == .Edit { manage_close(mut s) }
             s.tool(.List, ["engine", "list"])
         } else { failed(mut s, open == id, "Your changes weren't saved", wrong) },
@@ -396,17 +407,21 @@ pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: s
 
 priv fn own_uninstaller(kind: str) -> bool { kind == "wine" || kind == "native" }
 
+pub fn tap(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, h: f32, style: ui.Style, move msg: Msg) {
+    press(mut v, key, text, w, h, ui.Style { border_w: 1.5, border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus), ..style }, move msg)
+}
+
 priv fn quiet_words(c: Ink) -> ui.Style { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) } }
 
 pub fn manage_row(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     let look = quiet_words(c)
     v.row("manage", ui.Box { gap: 4.0, align: .Center }) { mut v =>
-        press(mut v, "edit", "Edit", 52.0, 32.0, look, send(.Open { chore: .Edit }))
-        press(mut v, "options", "Game settings", 118.0, 32.0, look, send(.Open { chore: .Options }))
+        tap(mut v, c, "edit", "Edit", 52.0, 32.0, look, send(.Open { chore: .Edit }))
+        tap(mut v, c, "options", "Game settings", 118.0, 32.0, look, send(.Open { chore: .Options }))
         if s.is_running(g.id) { return }
-        press(mut v, "saves", "Save backups", 114.0, 32.0, look, send(.Open { chore: .Saves }))
-        press(mut v, "uninstall", "Uninstall", 84.0, 32.0, look, send(.Open { chore: .Uninstall }))
-        press(mut v, "remove", "Remove from library", 158.0, 32.0, look, send(.Open { chore: .Remove }))
+        tap(mut v, c, "saves", "Save backups", 114.0, 32.0, look, send(.Open { chore: .Saves }))
+        tap(mut v, c, "uninstall", "Uninstall", 84.0, 32.0, look, send(.Open { chore: .Uninstall }))
+        tap(mut v, c, "remove", "Remove from library", 158.0, 32.0, look, send(.Open { chore: .Remove }))
     }
 }
 
@@ -430,11 +445,11 @@ priv fn choices(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
 
 priv fn removing(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     prose(mut v, "note", "This deletes no files. The game leaves your library, along with its playtime and settings.", words(15.0, REGULAR, c.ink))
-    prose(mut v, "path", short_path(s, g.path), words(12.5, REGULAR, c.soft))
+    prose(mut v, "path", short_path(s, g.path), words(12.5, MONO, c.soft))
     said(s, mut v, c)
     choices(mut v) { mut v =>
-        press(mut v, "keep", "Keep game", 108.0, 36.0, line_style(c), send(.Close))
-        if s.page.manage.busy.is_empty() { press(mut v, "go", "Remove from library", 164.0, 36.0, risky(c), send(.Remove)) }
+        tap(mut v, c, "keep", "Keep game", 108.0, 36.0, line_style(c), send(.Close))
+        if s.page.manage.busy.is_empty() { tap(mut v, c, "go", "Remove from library", 164.0, 36.0, risky(c), send(.Remove)) }
     }
 }
 
@@ -452,25 +467,25 @@ priv fn uninstalling(s: S, mut v: ui.View<Msg>, c: Ink) {
         can = p.kind != "none"
         if can {
             prose(mut v, "note", what_happens(p.kind), words(15.0, REGULAR, c.ink))
-            prose(mut v, "path", p.path, words(13.0, MEDIUM, c.ink))
+            prose(mut v, "path", p.path, words(12.5, MONO, c.ink))
             if !p.reason.is_empty() { prose(mut v, "reason", p.reason, words(14.0, REGULAR, c.soft)) }
         } else { prose(mut v, "note", "Nazorashi can't uninstall this game. ${p.reason}", words(15.0, REGULAR, c.ink)) }
     }
     said(s, mut v, c)
     choices(mut v) { mut v =>
-        press(mut v, "keep", "Keep game", 108.0, 36.0, line_style(c), send(.Close))
+        tap(mut v, c, "keep", "Keep game", 108.0, 36.0, line_style(c), send(.Close))
         if !s.page.manage.busy.is_empty() { return }
         if s.page.manage.plan.clone() is .Some(p) {
-            if can { press(mut v, "go", if own_uninstaller(p.kind) { "Run uninstaller" } else { "Move to Trash" }, 134.0, 36.0, risky(c), send(.Uninstall)) }
-            else { press(mut v, "remove", "Remove from library", 164.0, 36.0, quiet_style(c), send(.Open { chore: .Remove })) }
-        } else { press(mut v, "retry", "Check again", 112.0, 36.0, quiet_style(c), send(.Open { chore: .Uninstall })) }
+            if can { tap(mut v, c, "go", if own_uninstaller(p.kind) { "Run uninstaller" } else { "Move to Trash" }, 134.0, 36.0, risky(c), send(.Uninstall)) }
+            else { tap(mut v, c, "remove", "Remove from library", 164.0, 36.0, quiet_style(c), send(.Open { chore: .Remove })) }
+        } else { tap(mut v, c, "retry", "Check again", 112.0, 36.0, quiet_style(c), send(.Open { chore: .Uninstall })) }
     }
 }
 
 priv fn blank(mut v: ui.View<Msg>, c: Ink, key: str, name: str, hint: str, value: str, at: Blank, move enter: ManageMsg) {
     v.col(key, ui.Box { gap: 6.0 }) { mut v =>
         label(mut v, "name", name, words(13.0, MEDIUM, c.soft))
-        let look = v.style(ui.Style { bg: .Some(c.press), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, REGULAR) })
+        let look = v.style(ui.Style { bg: .Some(c.press), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(if at == .Title { 14.0 } else { 12.5 }, if at == .Title { REGULAR } else { MONO }), border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus) })
         v.field("field", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: look }) { move text => send(.Type { blank: at, text: move text }) }
         v.on_key(.Enter, ui.Mods {}, send(enter))
     }
@@ -482,8 +497,8 @@ priv fn editing(s: S, mut v: ui.View<Msg>, c: Ink) {
     blank(mut v, c, "program", "Program that starts it", "Full path", m.program, .Program, .SaveEdit)
     said(s, mut v, c)
     choices(mut v) { mut v =>
-        press(mut v, "save", "Save", 76.0, 36.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.ink), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..quiet_style(c) }, send(.SaveEdit))
-        press(mut v, "keep", "Cancel", 80.0, 36.0, quiet_style(c), send(.Close))
+        tap(mut v, c, "save", "Save", 76.0, 36.0, ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.ink), pressed_bg: .Some(c.soft), color: .Some(c.paper), ..quiet_style(c) }, send(.SaveEdit))
+        tap(mut v, c, "keep", "Cancel", 80.0, 36.0, quiet_style(c), send(.Close))
     }
 }
 
@@ -494,7 +509,7 @@ priv fn option_words(mut v: ui.View<Msg>, c: Ink, text: str, note: str) {
     }
 }
 
-priv fn option_style(c: Ink) -> ui.Style { ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press) } }
+priv fn option_style(c: Ink) -> ui.Style { ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), border_w: 1.5, border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus) } }
 
 priv fn switch_row(mut v: ui.View<Msg>, c: Ink, name: str, text: str, note: str, on: bool) {
     let look = v.style(option_style(c))
@@ -524,7 +539,7 @@ priv fn group_name(mut v: ui.View<Msg>, key: str, text: str, c: Ink) {
 }
 
 priv fn pill(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, on: bool, move msg: ManageMsg) {
-    press(mut v, key, text, w, 32.0, if on { line_style(c) } else { quiet_words(c) }, send(msg))
+    tap(mut v, c, key, text, w, 32.0, if on { line_style(c) } else { quiet_words(c) }, send(msg))
 }
 
 priv fn cores_name(n: u64) -> str { if n == 0 { "All" } else { "$n" } }
@@ -598,20 +613,20 @@ priv fn backups(s: S, mut v: ui.View<Msg>, c: Ink) {
     said(s, mut v, c)
     if !m.busy.is_empty() { return }
     choices(mut v) { mut v =>
-        press(mut v, "push", "Back up now", 116.0, 36.0, line_style(c), send(.Copy { push: true }))
-        if !m.folders.saves.is_empty() && !m.folders.remote.is_empty() { press(mut v, "pull", "Restore…", 92.0, 36.0, quiet_style(c), send(.Copy { push: false })) }
+        tap(mut v, c, "push", "Back up now", 116.0, 36.0, line_style(c), send(.Copy { push: true }))
+        if !m.folders.saves.is_empty() && !m.folders.remote.is_empty() { tap(mut v, c, "pull", "Restore…", 92.0, 36.0, quiet_style(c), send(.Copy { push: false })) }
     }
 }
 
 priv fn restoring(s: S, mut v: ui.View<Msg>, c: Ink) {
     let m = s.page.manage
     prose(mut v, "note", "Saves with the same name are replaced by the backup. Other files stay. Nazorashi first keeps a copy of the current saves in its save-backups folder.", words(15.0, REGULAR, c.ink))
-    prose(mut v, "from", "From ${m.folders.remote}", words(13.0, MEDIUM, c.ink))
-    prose(mut v, "to", "To ${m.folders.saves}", words(13.0, MEDIUM, c.ink))
+    prose(mut v, "from", "From ${m.folders.remote}", words(12.5, MONO, c.ink))
+    prose(mut v, "to", "To ${m.folders.saves}", words(12.5, MONO, c.ink))
     said(s, mut v, c)
     choices(mut v) { mut v =>
-        press(mut v, "keep", "Keep current saves", 152.0, 36.0, line_style(c), send(.Close))
-        if m.busy.is_empty() { press(mut v, "go", "Replace saves", 126.0, 36.0, risky(c), send(.Copy { push: false })) }
+        tap(mut v, c, "keep", "Keep current saves", 152.0, 36.0, line_style(c), send(.Close))
+        if m.busy.is_empty() { tap(mut v, c, "go", "Replace saves", 126.0, 36.0, risky(c), send(.Copy { push: false })) }
     }
 }
 
@@ -633,9 +648,9 @@ pub fn manage(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     v.key(.Escape, ui.Mods {}, send(.Close))
     v.col("chore", ui.Box { w: .Fixed(if wide < FORM_W { wide } else { FORM_W } + GUTTER * 2.0), gap: 14.0, pad: ui.Insets { left: GUTTER, top: BAR + 6.0, right: GUTTER, bottom: 48.0 } }) { mut v =>
         v.row("head", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 22.0 } }) { mut v =>
-            press(mut v, "back", "← Back", 78.0, 32.0, quiet_words(c), send(.Close))
+            tap(mut v, c, "back", "← Back", 78.0, 32.0, quiet_words(c), send(.Close))
         }
-        prose(mut v, "heading", heading_of(chore, g.title), words(44.0, BOLD, c.ink))
+        prose(mut v, "heading", heading_of(chore, g.title), words(48.0, SERIF, c.ink))
         if chore == .Edit || chore == .Options || chore == .Saves { prose(mut v, "game", g.title, words(14.0, REGULAR, c.soft)) }
         match chore {
             .None => {},
