@@ -119,4 +119,7 @@ before=$(wc -l < "$root/requests")
 if "$app" details 'https://fitgirl-repacks.site.example/a/' 2>/dev/null; then exit 1; fi
 if "$app" details 'https://fitgirl-repacks.site/missing/' 2>/dev/null; then exit 1; fi
 test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
-echo 'Catalog search, filtering, failure and desktop handoff passed.'
+"$app" search-page 'Hollow Knight min:50GB' 1 | jq -e '.has_rows and .rows == []' >/dev/null
+"$app" search-page 'Hollow Knight' 1 | jq -e '.has_rows and (.rows|length == 2)' >/dev/null
+"$app" search-page '' 3 | jq -e '(.has_rows|not) and .rows == []' >/dev/null
+echo 'Catalog search, filtering, pagination, failure and desktop handoff passed.'

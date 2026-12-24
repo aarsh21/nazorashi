@@ -1,5 +1,11 @@
 namespace catalog
 
+@derive(std.Json)
+struct SearchPage {
+    rows: Vec<Listing>
+    has_rows: bool
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -7,7 +13,8 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("Expected search QUERY [PAGE] [FILTER], details URL, open URL, resolve URL or magnet URL.")
             return 2
         }
-        if args[0] == "search" {
+        if args[0] == "search" || args[0] == "search-page" {
+            let paginated = args[0] == "search-page"
             let number = if args.len() >= 3 { std.num.parse_u64(args[2]) ?? 0 } else { 1 }
             let raw = args[1].trim()
             if number == 0 || number > 10000 || raw.len() > 512 {
@@ -28,7 +35,8 @@ pub fn main() -> u8 {
                 return 2
             }
             let .Some(page) = search_page(term, number) else {
-                std.sys.Stdio.write_out("[]") catch { std.sys.IoError { .. } => return 1 }
+                let empty = if paginated { std.json.encode(SearchPage { rows: [], has_rows: false }) } else { "[]" }
+                std.sys.Stdio.write_out(empty) catch { std.sys.IoError { .. } => return 1 }
                 return 0
             }
             if !page.contains("<rss ") && !page.contains("<article ") && !page.contains("no-results") && !page.contains("search-no-results") {
@@ -36,10 +44,12 @@ pub fn main() -> u8 {
                 return 1
             }
             let rows = listings(page)
+            let has_rows = !rows.is_empty()
             filter_rows(mut rows, filter)
             sort_rows(mut rows, term)
             covers(mut rows)
-            std.sys.Stdio.write_out(std.json.encode(rows)) catch { std.sys.IoError { .. } => return 1 }
+            let report = if paginated { std.json.encode(SearchPage { rows, has_rows }) } else { std.json.encode(rows) }
+            std.sys.Stdio.write_out(report) catch { std.sys.IoError { .. } => return 1 }
             return 0
         }
         if args[0] == "details" {
