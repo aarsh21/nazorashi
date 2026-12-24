@@ -9,11 +9,12 @@ export NAZORASHI_OFFLINE=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=
 mkdir -p "$root/app" "$root/discovery" "$root/games"
 install -m755 "$launcher" "$root/app/nazorashi"
 install -m755 tests/discovery-fixture.sh "$root/app/nazorashi-engine"
-for name in Dusk Ember Frost; do
+for name in Dusk Ember Frost Gale Haze; do
     printf '%s\n' '#!/bin/sh' 'touch "$HOME/executed"' > "$root/games/$name"
     chmod +x "$root/games/$name"
 done
 jq -cn --arg root "$root/games" '[["Steam","Dusk"],["GOG","Ember"],["GOG","Ember"],["Lutris","Frost"]] | map({source:.[0],title:.[1],path:($root+"/"+.[1]),prefix:"",cover:""})' > "$root/discovery/games"
+jq -cn --arg root "$root/games" '[["Unity","Gale"],["Possible game","Haze"]] | map({source:.[0],title:.[1],path:($root+"/"+.[1]),prefix:"",cover:""})' > "$root/discovery/wider-games"
 echo '["/mnt/first","/mnt/second"]' > "$root/discovery/folders"
 echo 0.6 > "$root/discovery/delay"
 calls="$root/discovery/calls"
@@ -71,8 +72,8 @@ press Escape
 wait_for 'a scan after changing folders' called scan 2
 sleep 1
 act lib-go
-wait_for 'two imported games' total_is 2
-"$REAL_ENGINE" list | jq -e 'map(.title) | sort == ["Ember","Frost"]' >/dev/null
+wait_for 'the sure games imported' total_is 3
+"$REAL_ENGINE" list | jq -e 'map(.title) | sort == ["Ember","Frost","Gale"]' >/dev/null
 sleep 0.6
 
 echo 'The drive went away.' > "$root/discovery/fail"
@@ -85,22 +86,42 @@ act auto-again
 settle
 rm "$root/discovery/fail"
 act lib-go
-wait_for 'the remaining game after a failed scan' total_is 2
+wait_for 'the remaining game after a failed scan' total_is 3
 act lib-all
 settle
+act auto-again
+wait_for 'a scan after ticking a possible game' called scan 4
+sleep 1
 act lib-go
-wait_for 'every game imported' total_is 3
+wait_for 'every game imported' total_is 5
 sleep 0.6
 press ctrl+i
 act auto-again
-wait_for 'the manual scan' called scan 4
+wait_for 'the manual scan' called scan 5
 sleep 1
 act auto-where
 settle
 press Tab
 press space
 wait_for 'automatic scans turned off' grep -qx false "$root/discovery/automatic"
+press Tab
+echo 'The setting could not be saved.' > "$root/discovery/fail"
+press space
+wait_for 'a refused change' called standard 1
+settle
+rm "$root/discovery/fail"
+press space
+wait_for 'the refused change sent again' called standard 2
+wait_for 'the standard search saved' grep -qx false "$root/discovery/wide"
+settle
+scans=$(grep -cx scan "$calls")
+press space
+press space
+wait_for 'the last choice saved' called standard 3
+settle
+test "$(cat "$root/discovery/wide")" = false
 press Escape
+wait_for 'a scan after the search changed' called scan "$((scans + 1))"
 press Escape
 test ! -e "$root/executed"
 xdotool windowfocus "$window"

@@ -27,7 +27,9 @@ Open the library to see how many games Nazorashi found on this computer. Press *
 
 Nazorashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game shortcuts, Wine and Bottles prefixes, common game and ROM folders, and known game libraries on mounted drives. It limits scan depth and returns up to 512 matches at a time.
 
-Use **Where to look** to include a folder on another drive or turn off startup scans. Press **F5** to refresh the library after connecting a drive. A game with an unusual location or executable name can be missed. Use **Add game** to select its executable directly.
+**Look beyond game folders** is on by default. It checks nearby installs, visible folders under your home directory and local drives for signs of games such as matching Unity data folders, Godot packs and Unreal shipping binaries. The review list shows why a game matched and leaves **Possible game** entries unchecked. The wider search skips hidden folders, symbolic links, source repositories and common system folders. It limits its work to 6,144 folders, 98,304 entries and ten levels per scan.
+
+Use **Where to look** to switch off the wider search, include a folder on another drive or turn off startup scans. Press **F5** to refresh the library after connecting a drive. A game with an unusual location or executable name can be missed. Use **Add game** to select its executable directly.
 
 ## Updates and release notes
 
@@ -82,15 +84,15 @@ Run `make install` for a per-user installation under `~/.local`, including a des
 On Debian 13 for x86-64, verify the local build and install it with APT.
 
 ```sh
-(cd dist && sha256sum -c nazorashi_0.2.0-1_amd64.deb.sha256) &&
-  sudo apt install ./dist/nazorashi_0.2.0-1_amd64.deb
+(cd dist && sha256sum -c nazorashi_0.2.1-1_amd64.deb.sha256) &&
+  sudo apt install ./dist/nazorashi_0.2.1-1_amd64.deb
 ```
 
 On Arch Linux, verify and install the local package from the project root.
 
 ```sh
-(cd dist && sha256sum -c nazorashi-0.2.0-1-x86_64.pkg.tar.zst.sha256) &&
-  sudo pacman -U dist/nazorashi-0.2.0-1-x86_64.pkg.tar.zst
+(cd dist && sha256sum -c nazorashi-0.2.1-1-x86_64.pkg.tar.zst.sha256) &&
+  sudo pacman -U dist/nazorashi-0.2.1-1-x86_64.pkg.tar.zst
 ```
 
 For a per-user install from the Linux archive, check the archive before extracting it.

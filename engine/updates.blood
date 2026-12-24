@@ -1,7 +1,7 @@
 namespace engine
 
-const UPDATE_VERSION: str = "0.2.0"
-const UPDATE_NOTES: str = "Find installed games\nNazorashi looks for games on your computer when you open it. Review the matches, add folders and choose what belongs in your library.\n\nUpdates on your terms\nSee what changed before you restart. Personal installs download verified updates in the background. You can turn automatic updates off at any time."
+const UPDATE_VERSION: str = "0.2.1"
+const UPDATE_NOTES: str = "Find games in unexpected places\nNazorashi recognizes game files in your home folder and on local drives, even when the folder has an unusual name. It also checks near games you’ve already added.\n\nReview uncertain matches\nPossible games start unchecked. Press Ctrl+I to review them or change the search in Where to look."
 const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nazorashi/releases/latest"
 const UPDATE_FILE: str = "nazorashi-linux-x86_64.tar.gz"
 

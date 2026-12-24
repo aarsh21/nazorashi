@@ -66,7 +66,7 @@ button.brand:active { background: var(--press); transform: scale(.97); }
 
 .checks checkbutton, .sources checkbutton { padding: 7px 8px; border-radius: 9px; border-spacing: 12px; }
 .checks checkbutton:hover, .sources checkbutton:hover { background: var(--hover); }
-.checks checkbutton > check, .sources checkbutton > check { box-shadow: none; background: var(--press); color: transparent; }
+.checks checkbutton > check, .sources checkbutton > check { box-shadow: none; background: color-mix(in srgb, var(--ink) 42%, transparent); color: transparent; }
 .checks checkbutton > check:checked, .sources checkbutton > check:checked { background: var(--ink); color: var(--paper); }
 .checks checkbutton:focus:focus-visible, .sources checkbutton:focus:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 9px; }
 .check-name { font-size: 10.5pt; }

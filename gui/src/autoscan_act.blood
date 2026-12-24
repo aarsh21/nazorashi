@@ -7,6 +7,7 @@ pub const A_AUTO_BACK: u64 = 703
 pub const A_AUTO_DROP: u64 = 704
 pub const E_AUTO_TOGGLE: u64 = 700
 pub const E_AUTO_LEFT: u64 = 701
+pub const E_AUTO_WIDE: u64 = 702
 pub const T_AUTO_LEFT: u64 = 790
 
 const FRESH_US: i64 = 60_000_000
@@ -96,10 +97,11 @@ pub fn auto_scan(manual: bool) needs { Gtk, Cb } {
     if !lib_task(["discovery", if manual { "scan" } else { "auto" }], LibTask.Discover { turn, revision, manual }) { auto_landed(turn, revision, manual, false, "", MISSING) }
 }
 
-priv fn auto_learn(automatic: bool, folders: Vec<str>) needs { Gtk } {
+priv fn auto_learn(r: Report) needs { Gtk } {
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
-        s.lib.auto.automatic = automatic
-        s.lib.auto.folders = folders.clone()
+        s.lib.auto.automatic = r.automatic
+        s.lib.auto.wide = r.wide
+        s.lib.auto.folders = r.folders.clone()
     }
 }
 
@@ -117,7 +119,7 @@ pub fn auto_landed(turn: u64, revision: u64, manual: bool, ok: bool, said: str, 
         if open { show_failure(if ok { LIB_UNREADABLE } else { last_lines(wrong, 400) }) }
         return
     }
-    if settled { auto_learn(r.automatic, r.folders) }
+    if settled { auto_learn(r) }
     let looked = manual || r.automatic
     let now = Gtk.g_mono()
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
@@ -155,10 +157,10 @@ priv fn auto_pump() needs { Gtk, Cb } {
 pub fn auto_saved(args: Vec<str>, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
     let report = if ok { (try parse_report(said)).ok() } else { Option<Report>.None }
     let saved = report.is_some()
-    if report is .Some(r) { auto_learn(r.automatic, r.folders) }
+    if report is .Some(r) { auto_learn(r) }
     let idle = std.hot.with_box_mut<S, bool>(st()) { mut s =>
         s.lib.auto.sending = []
-        if saved && !is_switch(args) { s.lib.auto.stale = true }
+        if saved && changes_places(args) { s.lib.auto.stale = true }
         s.lib.auto.queue.is_empty()
     }
     if !saved {
@@ -211,9 +213,9 @@ priv fn auto_drop(at: u64) needs { Gtk, Cb } {
     if !path.is_empty() { auto_send(["discovery", "remove", path]) }
 }
 
-pub fn auto_toggled() needs { Gtk, Cb } {
-    if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.auto.setting }) { return }
-    auto_send(["discovery", if Gtk.lib_check_get(auto_dlg().check) != 0 { "on" } else { "off" }])
+priv fn auto_toggled(check: u64, on_word: str, off_word: str) needs { Gtk, Cb } {
+    if check == 0 || (std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.auto.setting }) { return }
+    auto_send(["discovery", if Gtk.lib_check_get(check) != 0 { on_word.clone() } else { off_word.clone() }])
 }
 
 pub fn auto_sync_where() needs { Gtk } {
@@ -228,7 +230,9 @@ pub fn auto_sync_where() needs { Gtk } {
         s.lib.auto.shown = folders.clone()
         s.lib.auto.dropped = .None
     }
+    let wide = std.hot.with_box_mut<S, bool>(st()) { mut s => s.lib.auto.wide }
     Gtk.lib_check_set(a.check, if automatic { 1 } else { 0 })
+    Gtk.lib_check_set(a.wide, if wide { 1 } else { 0 })
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.lib.auto.setting = false }
     if folders != shown || Gtk.first_child(a.rows) == 0 { auto_folder_rows(a, folders, dropped) }
 }
@@ -265,7 +269,8 @@ pub fn auto_pressed(code: u64, param: u64) needs { Gtk, Cb } {
 
 pub fn auto_event(code: u64) needs { Gtk, Cb } {
     match code {
-        E_AUTO_TOGGLE => auto_toggled(),
+        E_AUTO_TOGGLE => auto_toggled(auto_dlg().check, "on", "off"),
+        E_AUTO_WIDE => auto_toggled(auto_dlg().wide, "wider", "standard"),
         E_AUTO_LEFT => { let _ = Gtk.g_timeout(0, Cb.timer(), T_AUTO_LEFT) },
         _ => {},
     }

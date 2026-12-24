@@ -1,0 +1,156 @@
+namespace engine
+
+struct MountInfoEntry {
+    mount_point: str
+    mount_root: str
+    fs_type: str
+    source: str
+}
+
+priv fn mountinfo_within(path: str, root: str) -> bool {
+    path == root || path.starts_with("$root/")
+}
+
+priv fn mountinfo_decode(raw: str) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i = 0u64
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '\\' && i + 3u64 < raw.len() {
+            let b1 = raw.byte(i + 1u64)
+            let b2 = raw.byte(i + 2u64)
+            let b3 = raw.byte(i + 3u64)
+            if b1 >= '0' && b1 <= '7' && b2 >= '0' && b2 <= '7' && b3 >= '0' && b3 <= '7' {
+                let value: u32 = (b1 - '0').to_u32() * 64u32 + (b2 - '0').to_u32() * 8u32 + (b3 - '0').to_u32()
+                if value <= 255u32 {
+                    out.push_byte(value.to_u8())
+                    i += 4u64
+                    continue
+                }
+            }
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    let decoded: Result<str, std.Malformed> = try { out.to_str()? }
+    match decoded {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+priv fn mountinfo_parse_line(line: str) -> Option<MountInfoEntry> {
+    let fields: Vec<str> = []
+    for part in line.trim().split(" ") {
+        if !part.is_empty() { fields.push(part.clone()) }
+    }
+    let sep = for i in 6u64..fields.len() {
+        if fields[i] == "-" { break i }
+    } else { 0u64 }
+    if sep == 0u64 || sep + 3u64 >= fields.len() { return .None }
+    let .Some(mount_point) = mountinfo_decode(fields[4]) else { return .None }
+    if mount_point.is_empty() || mount_point.byte(0) != '/' { return .None }
+    let .Some(mount_root) = mountinfo_decode(fields[3]) else { return .None }
+    let .Some(fs_type) = mountinfo_decode(fields[sep + 1u64]) else { return .None }
+    let .Some(source) = mountinfo_decode(fields[sep + 2u64]) else { return .None }
+    .Some(MountInfoEntry { mount_point: mount_point, mount_root: mount_root, fs_type: fs_type, source: source })
+}
+
+priv fn mountinfo_local_fs(fs_type: str) -> bool {
+    for name in ["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "jfs", "reiserfs", "nilfs2", "zfs", "vfat", "fat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk", "udf", "iso9660", "hfs", "hfsplus", "apfs", "bcachefs", "ufs", "minix"] {
+        if fs_type == name { return true }
+    }
+    false
+}
+
+priv fn mountinfo_remote_fs(fs_type: str) -> bool {
+    if fs_type.starts_with("fuse.") { return true }
+    if fs_type.starts_with("nfs") || fs_type.starts_with("cifs") || fs_type.starts_with("smb") { return true }
+    for name in ["nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "davfs", "davfs2", "9p", "ceph", "cephfs", "glusterfs", "afs", "coda", "ncpfs", "virtiofs", "vboxsf", "vmhgfs", "tmpfs", "devtmpfs", "ramfs", "proc", "procfs", "sysfs", "overlay", "overlayfs", "aufs", "squashfs", "autofs", "autofs4", "debugfs", "tracefs", "securityfs", "pstore", "cgroup", "cgroup2", "configfs", "mqueue", "hugetlbfs", "devpts", "binfmt_misc", "efivarfs", "fusectl", "nsfs", "rpc_pipefs", "selinuxfs", "zram", "nullfs", "unionfs", "shiftfs"] {
+        if fs_type == name { return true }
+    }
+    false
+}
+
+priv fn mountinfo_system_path(path: str) -> bool {
+    if mountinfo_within(path, "/home") { return true }
+    for root in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/root", "/sbin", "/sys", "/usr", "/var", "/tmp", "/snap"] {
+        if mountinfo_within(path, root) { return true }
+    }
+    if mountinfo_within(path, "/run") && !mountinfo_within(path, "/run/media") { return true }
+    false
+}
+
+priv fn mountinfo_system_bind(entry: MountInfoEntry) -> bool {
+    if !entry.mount_root.is_empty() && entry.mount_root != "/" {
+        for root in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var", "/snap"] {
+            if mountinfo_within(entry.mount_root, root) { return true }
+        }
+    }
+    for root in ["/var/lib/docker", "/var/lib/containerd", "/var/lib/snapd", "/snap/", "/usr/lib/", "/lib/"] {
+        if entry.source.contains(root) { return true }
+    }
+    false
+}
+
+priv fn mountinfo_local_allowed(entry: MountInfoEntry) -> bool {
+    let path = entry.mount_point
+    if path == "/" || !mountinfo_local_fs(entry.fs_type) { return false }
+    if !mountinfo_within(path, "/run/media") && mountinfo_system_path(path) { return false }
+    if mountinfo_system_bind(entry) { return false }
+    true
+}
+
+priv fn mountinfo_remote_allowed(entry: MountInfoEntry) -> bool {
+    let path = entry.mount_point
+    if path == "/" || !mountinfo_remote_fs(entry.fs_type) { return false }
+    if path == "/run" || path == "/tmp" { return false }
+    !mountinfo_system_path(path) || mountinfo_within(path, "/home") || mountinfo_within(path, "/root") || mountinfo_within(path, "/tmp")
+}
+
+priv fn local_mounts_from(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let .Some(entry) = mountinfo_parse_line(line) else { continue }
+        if !mountinfo_local_allowed(entry) { continue }
+        if !out.contains(entry.mount_point) { out.push(entry.mount_point.clone()) }
+    }
+    out
+}
+
+priv fn remote_mounts_from(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let .Some(entry) = mountinfo_parse_line(line) else { continue }
+        if !mountinfo_remote_allowed(entry) { continue }
+        if !out.contains(entry.mount_point) { out.push(entry.mount_point.clone()) }
+    }
+    out
+}
+
+priv fn mountinfo_text() -> Option<str> needs { std.sys.Fs } {
+    let read: Result<Vec<u8>, std.sys.IoError> = try { std.sys.Fs.read("/proc/self/mountinfo")? }
+    let data = match read {
+        .Ok(v) => v,
+        .Err(_) => return .None,
+    }
+    let decoded: Result<str, std.Malformed> = try { std.text.from_utf8(data)? }
+    match decoded {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+pub fn local_game_mounts() -> Vec<str> needs { std.sys.Fs } {
+    match mountinfo_text() {
+        .Some(text) => local_mounts_from(text),
+        .None => [],
+    }
+}
+
+pub fn remote_game_mounts() -> Vec<str> needs { std.sys.Fs } {
+    match mountinfo_text() {
+        .Some(text) => remote_mounts_from(text),
+        .None => [],
+    }
+}

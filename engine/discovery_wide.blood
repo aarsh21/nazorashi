@@ -1,0 +1,207 @@
+namespace engine
+
+const WIDE_DIRS: u64 = 6144
+const WIDE_ENTRIES: u64 = 98304
+const WIDE_DEPTH: u64 = 10
+const WIDE_POSSIBLE: str = "Possible game"
+
+struct WideFolder {
+    path: str
+    depth: u64
+    library: bool
+    prefix: str
+}
+
+struct WideFiles {
+    names: Set<str>
+    candidates: Vec<str>
+    roms: Vec<str> = []
+    has_gog: bool = false
+    has_pak: bool = false
+}
+
+struct WideMatch {
+    path: str
+    source: str
+    rank: u64
+}
+
+priv fn wide_excluded(name: str) -> bool {
+    if name.starts_with(".") || source_has_control(name) { return true }
+    let lower = std.text.ascii_lower_str(name)
+    if lower.ends_with("_data") || lower.ends_with(".app") { return true }
+    for skip in ["node_modules", "vendor", "target", "build", "dist", "obj", "cmakefiles", "__pycache__", "venv", "site-packages", "include", "lib", "lib64", "system volume information", "$$recycle.bin", "lost+found", "windows", "programdata", "users", "appdata", "common files", "windows nt", "internet explorer", "windows media player", "windowsapps", "system32", "syswow64", "dosdevices", "shadercache", "compatdata", "cache", "tmp", "temp", "crashdumps", "logs", "redist", "_commonredist", "saved", "saves", "screenshots", "mods", "plugins", "textures", "shaders", "movies", "localization", "engine", "renpy"] {
+        if lower == skip { return true }
+    }
+    false
+}
+
+priv fn wide_allowed(path: str, blocked: Vec<str>) -> bool {
+    if path.is_empty() || path == "/" || source_protected(path) { return false }
+    for skip in blocked {
+        if source_within(path, skip) { return false }
+    }
+    true
+}
+
+priv fn wide_nearby(s: DiscoveryScan, home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in s.owned_paths {
+        if out.len() == 32 { break }
+        if source_protected(path) || !std.path.is_abs(path) { continue }
+        let dir = discovery_install_dir("/", parent_dir(path))
+        let root = parent_dir(dir)
+        if dir == home || root == "/" || root == home || root == parent_dir(home) { continue }
+        let relative = if source_within(root, home) { root[home.len()..].clone() } else { root.clone() }
+        if relative.contains("/.") || root.starts_with("/usr/") || root.starts_with("/var/") || root == "/tmp" { continue }
+        if root.starts_with("/home/") && !source_within(root, home) { continue }
+        if !out.contains(root) { out.push(root) }
+    }
+    out
+}
+
+priv fn wide_candidate(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") || source_has_control(name) { return false }
+    if name.contains(".") && !name.ends_with(".exe") && !name.ends_with(".x86_64") && !name.ends_with(".x86") && !name.ends_with(".sh") && !name.ends_with(".appimage") && !name.ends_with(".bin") { return false }
+    for word in ["unins", "setup", "install", "redist", "crash", "helper", "updater", "unrealcef", "unitycrash", "ue4prereq", "dxwebsetup", "easyanticheat", "battleye", "resourcehacker"] {
+        if name.starts_with(word) { return false }
+    }
+    !source_skip_exe_name(name) && !source_desktop_utility_name(name)
+}
+
+priv fn wide_file(mut files: WideFiles, raw: str, name: str) {
+    if name.ends_with(".nes") || name.ends_with(".sfc") || name.ends_with(".gba") || name.ends_with(".gbc") || name.ends_with(".n64") || name.ends_with(".z64") || name.ends_with(".nds") || name.ends_with(".rvz") || name.ends_with(".wbfs") {
+        if files.roms.len() < DISCOVERY_MAX_RESULTS { files.roms.push(raw.clone()) }
+        return
+    }
+    if name.starts_with("goggame-") && name.ends_with(".info") { files.has_gog = true }
+    if name.ends_with(".pak") || name.ends_with(".utoc") { files.has_pak = true }
+    if files.candidates.len() < 96 && wide_candidate(name) { files.candidates.push(raw.clone()) }
+}
+
+priv fn wide_evidence(files: WideFiles, dir: str, name: str, library: bool) -> str {
+    let stem = stem_of(name)
+    if files.names.contains("${stem}_data") || files.names.contains("${name}_data") { return "Unity" }
+    if files.names.contains("$stem.pck") || files.names.contains("$name.pck") { return "Godot" }
+    if files.names.contains("renpy") && files.names.contains("game") && !name.ends_with(".py") { return "Ren’Py" }
+    if files.names.contains("data.win") || files.names.contains("game.unx") { return "GameMaker" }
+    if files.names.contains("game.rgss3a") || files.names.contains("game.rgss2a") || files.names.contains("game.rgssad") || (files.names.contains("www") && files.names.contains("nw.dll") && stem == "game") { return "RPG Maker" }
+    if stem.ends_with("-win64-shipping") || stem.ends_with("-win32-shipping") || stem.ends_with("-linux-shipping") { return "Unreal Engine" }
+    if files.names.contains("engine") && (files.names.contains("binaries") || files.names.contains("manifest_nonufsfiles_win64.txt") || files.names.contains(stem)) { return "Unreal Engine" }
+    if files.has_gog { return "GOG" }
+    if files.names.contains("steam_api.dll") || files.names.contains("steam_api64.dll") || files.names.contains("libsteam_api.so") || files.names.contains("steam_appid.txt") { return "Steam files" }
+    if files.names.contains("unityplayer.dll") || files.names.contains("unityplayer.so") { return "Unity" }
+    if files.names.contains("gameassembly.dll") || files.names.contains("gameinfo.txt") || files.names.contains("love.dll") || files.names.contains("fna.dll") { return "Game files" }
+    if files.names.contains("chrome-sandbox") || files.names.contains("chrome_elf.dll") || files.names.contains("icudtl.dat") { return "" }
+    let packed = files.has_pak || files.names.contains("assets") || files.names.contains("data") || files.names.contains("content")
+    let same = stem.len() >= 3 && (stem == dir || (!source_norm_key(stem).is_empty() && source_norm_key(stem) == source_norm_key(dir)))
+    if library && (same || discovery_title_generic_exe(name)) { return "Game folder" }
+    let runtime = files.names.contains("sdl2.dll") || files.names.contains("sdl3.dll") || files.names.contains("openal32.dll") || files.names.contains("xinput1_3.dll") || files.names.contains("d3dcompiler_47.dll")
+    if same && (name.ends_with(".x86_64") || runtime || packed || stem.ends_with("game")) { return WIDE_POSSIBLE.clone() }
+    if (runtime || packed) && (name.ends_with(".exe") || discovery_title_generic_exe(name)) { return WIDE_POSSIBLE.clone() }
+    ""
+}
+
+priv fn wide_matches(files: WideFiles, folder: WideFolder, install: str, library: bool) -> Vec<WideMatch> needs { std.sys.Fs } {
+    let dir = std.text.ascii_lower_str(base_name(install))
+    let pairs: Vec<WideMatch> = []
+    let paired_stems: Set<str> = Set.new()
+    let best = WideMatch { path: "", source: "", rank: std.u64.MAX }
+    for raw in files.candidates {
+        let name = std.text.ascii_lower_str(raw)
+        let label = wide_evidence(files, dir, name, library)
+        if label.is_empty() { continue }
+        let path = std.path.join(folder.path, raw)
+        if !name.ends_with(".exe") && !source_is_exec_file(path) { continue }
+        let stem = stem_of(name)
+        let paired = files.names.contains("${stem}_data") || files.names.contains("$stem.pck")
+        if paired {
+            if !paired_stems.contains(stem) {
+                let _ = paired_stems.insert(stem.clone())
+                pairs.push(WideMatch { path, source: label, rank: 0 })
+            }
+            continue
+        }
+        let bonus = if label == WIDE_POSSIBLE { 100000u64 } else { 0u64 }
+        let rank = bonus + source_rank_for(path, dir, 0)
+        if rank < best.rank || (rank == best.rank && path < best.path) { best = WideMatch { path, source: label, rank } }
+    }
+    if pairs.is_empty() && !best.path.is_empty() { pairs.push(best) }
+    pairs
+}
+
+priv fn wide_offer(mut s: DiscoveryScan, folder: WideFolder, files: WideFiles, nearby: Vec<str>) -> bool needs { std.sys.Fs } {
+    for raw in files.roms {
+        if s.out.len() == DISCOVERY_MAX_RESULTS { break }
+        let path = std.path.join(folder.path, raw)
+        if source_has_control(raw) || source_canonical(path) != path { continue }
+        discovery_add(mut s, SourceEntry { source: "ROM", title: source_default_title(path), path, prefix: "", cover: "" }, "")
+    }
+    if files.candidates.is_empty() { return false }
+    let install = discovery_install_dir("/", folder.path)
+    let library = folder.library || nearby.contains(parent_dir(install)) || discovery_library_name(base_name(parent_dir(install)))
+    let hits = wide_matches(files, folder, install, library)
+    let key = if folder.depth == 0 || hits.len() > 1 { "" } else { install.clone() }
+    for hit in hits {
+        let path = source_canonical(hit.path)
+        if path != hit.path || source_protected(path) { continue }
+        let prefix = if folder.prefix.is_empty() { discovery_guess_prefix("/", path) } else { folder.prefix.clone() }
+        let title = if hits.len() == 1 && (discovery_title_generic_exe(path) || hit.source == "Unreal Engine" || discovery_nested_dir(base_name(folder.path))) {
+            source_dir_title(install)
+        } else { source_default_title(path) }
+        discovery_add(mut s, SourceEntry { source: hit.source.clone(), title, path, prefix, cover: source_dir_cover(install) }, key)
+    }
+    !hits.is_empty()
+}
+
+priv fn wide_scan(mut s: DiscoveryScan, blocked: Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let home = source_home()
+    if home.is_empty() || home == "/" || s.out.len() >= DISCOVERY_MAX_RESULTS { return }
+    let nearby = wide_nearby(s, home)
+    let roots = nearby.clone()
+    for root in [home.clone(), "/mnt", "/media", "/run/media", "/opt"] { roots.push(root.clone()) }
+    for mount in local_game_mounts() { roots.push(mount.clone()) }
+    let queue: Vec<WideFolder> = []
+    let queued: Set<str> = Set.new()
+    for root in roots {
+        if queue.len() >= 96 { break }
+        if !wide_allowed(root, blocked) || queued.contains(root) || discovery_real_dir(root) != root { continue }
+        let _ = queued.insert(root.clone())
+        queue.push(WideFolder { path: root.clone(), depth: 0, library: false, prefix: "" })
+    }
+    let index = 0u64
+    let count = 0u64
+    while index < queue.len() && count < WIDE_ENTRIES && s.out.len() < DISCOVERY_MAX_RESULTS {
+        let folder = queue[index].clone()
+        index += 1
+        let entries = std.sys.Fs.list(folder.path) catch { std.sys.IoError { .. } => continue }
+        let files = WideFiles { names: Set.new(), candidates: [] }
+        let children: Vec<str> = []
+        let project = false
+        for e in entries {
+            if count >= WIDE_ENTRIES { break }
+            count += 1
+            if folder.path != home && (e.name == ".git" || e.name == ".hg" || e.name == ".svn") { project = true; break }
+            if e.name.starts_with(".") || e.kind is .Symlink || e.kind is .Other { continue }
+            let name = std.text.ascii_lower_str(e.name)
+            let _ = files.names.insert(name.clone())
+            if e.kind is .Dir {
+                if folder.depth < WIDE_DEPTH && children.len() + queue.len() < WIDE_DIRS && !wide_excluded(e.name) { children.push(e.name.clone()) }
+            } else if e.kind is .File {
+                wide_file(mut files, e.name, name)
+            }
+        }
+        if project { continue }
+        let found = wide_offer(mut s, folder, files, nearby)
+        let prefix_root = files.names.contains("drive_c") && (files.names.contains("system.reg") || files.names.contains("user.reg"))
+        let library = discovery_library_name(base_name(folder.path)) || (!folder.prefix.is_empty() && base_name(folder.path) == "drive_c") || (folder.library && discovery_nested_dir(base_name(folder.path)))
+        for child in children {
+            if found && (discovery_nested_dir(child) || ascii_ends_with(child, "_data")) { continue }
+            let path = std.path.join(folder.path, child)
+            if !wide_allowed(path, blocked) || queued.contains(path) { continue }
+            let _ = queued.insert(path.clone())
+            let prefix = if prefix_root && child == "drive_c" { folder.path.clone() } else { folder.prefix.clone() }
+            queue.push(WideFolder { path, depth: folder.depth + 1, library, prefix })
+        }
+    }
+}

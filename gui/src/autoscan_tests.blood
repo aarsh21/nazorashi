@@ -20,8 +20,29 @@ test "only the last choice of a rapid toggle is kept" {
     assert with_request([], add, add).is_empty()
 }
 
-test "unticked games stay unticked after another look" {
-    let a = Source { source: "", title: "A", path: "/a", prefix: "", cover: "" }
-    let b = Source { source: "", title: "B", path: "/b", prefix: "", cover: "" }
-    assert still_left_out(["/a", "/z"], [a, b], [true, false]) == ["/z", "/b"]
+test "each switch keeps its own last choice" {
+    let off: Vec<str> = ["discovery", "off"]
+    let wider: Vec<str> = ["discovery", "wider"]
+    let standard: Vec<str> = ["discovery", "standard"]
+    assert with_request([wider.clone(), off.clone()], [], standard) == [off.clone(), standard.clone()]
+    assert with_request([off.clone()], wider, standard) == [off.clone(), standard.clone()]
+    assert with_request([standard.clone()], wider, wider).is_empty()
+    assert changes_places(wider) && !changes_places(off)
+}
+
+test "a report without a wide field looks everywhere" {
+    assert parse_report("{\"automatic\":true,\"folders\":[],\"games\":[]}")?.wide
+    assert !parse_report("{\"automatic\":true,\"wide\":false,\"folders\":[],\"games\":[]}")?.wide
+}
+
+test "only a choice that differs from the usual one is remembered" {
+    let a = Source { source: "Unity", title: "A", path: "/a", prefix: "", cover: "" }
+    let b = Source { source: "Possible game", title: "B", path: "/b", prefix: "", cover: "" }
+    let gone: Map<str, bool> = Map.new()
+    gone.insert("/z", false)
+    assert is_sure(a) && !is_sure(b)
+    let usual = kept_picks(gone, [a.clone(), b.clone()], [true, false])
+    assert usual.len() == 1 && usual.lookup("/z") == .Some(false)
+    let changed = kept_picks(usual, [a, b], [false, true])
+    assert changed.lookup("/a") == .Some(false) && changed.lookup("/b") == .Some(true) && changed.len() == 3
 }

@@ -69,13 +69,11 @@ priv fn no_sources(head: str, body: str, failed: bool) needs { Gtk } {
 pub fn show_sources() needs { Gtk, Cb } {
     let d = lib_dlg()
     let found = auto_fresh()
-    let left_out: Set<str> = Set.new()
-    let unticked = std.hot.with_box_mut<S, Vec<str>>(st()) { mut s => s.lib.auto.left_out.clone() }
-    for p in unticked { let _ = left_out.insert(p.clone()) }
+    let picks = std.hot.with_box_mut<S, Map<str, bool>>(st()) { mut s => s.lib.auto.picks.clone() }
     let list = vbox(0, c"sources")
     let checks: Vec<u64> = []
     for f in found {
-        let row = source_row(f, !left_out.contains(f.path))
+        let row = source_row(f, picks.lookup(f.path) ?? is_sure(f))
         checks.push(row)
         Gtk.append(list, row)
     }
@@ -104,7 +102,7 @@ priv fn keep_ticks() needs { Gtk } {
     let checks = std.hot.with_box_mut<S, Vec<u64>>(st()) { mut s => s.lib.checks.clone() }
     let ticks: Vec<bool> = []
     for c in checks { ticks.push(Gtk.lib_check_get(c) != 0) }
-    std.hot.with_box_mut<S, ()>(st()) { mut s => s.lib.auto.left_out = still_left_out(s.lib.auto.left_out, s.lib.sources, ticks) }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.lib.auto.picks = kept_picks(s.lib.auto.picks, s.lib.sources, ticks) }
 }
 
 pub fn sync_ticks() needs { Gtk } {

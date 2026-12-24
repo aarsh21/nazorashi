@@ -3,6 +3,7 @@ namespace naz
 @derive(std.Json, Eq)
 pub struct Report {
     pub automatic: bool
+    pub wide: bool = true
     pub folders: Vec<str>
     pub games: Vec<Source>
 }
@@ -24,6 +25,7 @@ pub struct AutoDlg {
     pub add: u64 = 0
     pub retry: u64 = 0
     pub check: u64 = 0
+    pub wide: u64 = 0
     pub rows: u64 = 0
     pub where_add: u64 = 0
     pub where_note: u64 = 0
@@ -39,10 +41,11 @@ pub struct Auto {
     pub turn: u64 = 0
     pub revision: u64 = 0
     pub automatic: bool = true
+    pub wide: bool = true
     pub folders: Vec<str> = []
     pub found: Vec<Source> = []
     pub wrong: str = ""
-    pub left_out: Vec<str> = []
+    pub picks: Map<str, bool> = Map.new()
     pub queue: Vec<Vec<str>> = []
     pub sending: Vec<str> = []
     pub stale: bool = false
@@ -58,21 +61,29 @@ pub fn offer_text(n: u64) -> str { count(n, "new game", "new games") }
 
 pub fn review_text(n: u64) -> str { "Review ${count(n, "game", "games")}" }
 
-pub fn is_switch(args: Vec<str>) -> bool { args.len() == 2 && (args[1] == "on" || args[1] == "off") }
+pub fn switch_of(args: Vec<str>) -> str {
+    if args.len() != 2 { return "" }
+    if args[1] == "on" || args[1] == "off" { return "automatic" }
+    if args[1] == "wider" || args[1] == "standard" { "wide" } else { "" }
+}
+
+pub fn changes_places(args: Vec<str>) -> bool { switch_of(args) != "automatic" }
 
 pub fn with_request(queue: Vec<Vec<str>>, sending: Vec<str>, next: Vec<str>) -> Vec<Vec<str>> {
+    let kind = switch_of(next)
     let out: Vec<Vec<str>> = []
-    for q in queue { if !(is_switch(q) && is_switch(next)) { out.push(q.clone()) } }
-    let last = if out.is_empty() { sending.clone() } else { out[out.len() - 1].clone() }
-    if last != next { out.push(next.clone()) }
+    for q in queue { if kind.is_empty() || switch_of(q) != kind { out.push(q.clone()) } }
+    let same = if out.is_empty() { sending == next } else { out[out.len() - 1] == next }
+    if !same { out.push(next.clone()) }
     out
 }
 
-pub fn still_left_out(before: Vec<str>, sources: Vec<Source>, ticks: Vec<bool>) -> Vec<str> {
-    let here: Set<str> = Set.new()
-    for f in sources { let _ = here.insert(f.path.clone()) }
-    let out: Vec<str> = []
-    for p in before { if !here.contains(p) { out.push(p.clone()) } }
-    for i in 0..ticks.len() { if !ticks[i] { out.push(sources[i].path.clone()) } }
+pub fn is_sure(f: Source) -> bool { f.source != "Possible game" }
+
+pub fn kept_picks(before: Map<str, bool>, sources: Vec<Source>, ticks: Vec<bool>) -> Map<str, bool> {
+    let out = before.clone()
+    for i in 0..ticks.len() {
+        if ticks[i] == is_sure(sources[i]) { let _ = out.remove(sources[i].path) } else { out.insert(sources[i].path.clone(), ticks[i]) }
+    }
     out
 }

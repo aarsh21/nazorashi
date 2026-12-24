@@ -36,7 +36,7 @@ After a failure, keep the current version working, keep the reason visible and o
 
 ## Library and installation
 
-Keep games found on the computer to one quiet count that opens the review list. Never raise a notice or import anything unasked. Reserve the count's place so its arrival moves nothing, and keep Add game first in an empty library. Keep what the player left unticked when looking again. Keep automatic looking and saved folders one step inside Import games.
+Keep games found on the computer to one quiet count that opens the review list. Never raise a notice or import anything unasked. Reserve the count's place so its arrival moves nothing, and keep Add game first in an empty library. Leave a possible game unticked, say why each game was recognized and keep the player's ticks when looking again. Keep automatic looking and saved folders one step inside Import games.
 
 Keep advanced controls close to the action they affect. Show the selected runner and the options that apply to that game. Keep the last launch log available without putting technical output in the main view.
 
