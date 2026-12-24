@@ -1,10 +1,12 @@
 namespace naz
 
 pub const DRAW_HERO: u64 = 3
+pub const T_PICTURES: u64 = 813
 
 const BAR_PX: i32 = 54
 const HERO_KEEP: u64 = 8
 const HERO_SHAPE: f64 = 3.6
+const HERO_TRIES: u64 = 4
 const HERO_ABOVE: f64 = 0.25
 
 @derive(Copy, Default)
@@ -12,6 +14,7 @@ pub struct Hero {
     pub root: u64 = 0
     pub art: u64 = 0
     pub pic: u64 = 0
+    pub ghost: u64 = 0
 }
 
 pub struct HeroView {
@@ -26,6 +29,7 @@ pub struct Heroes {
     pub textures: Map<str, u64> = Map.new()
     pub ahead: Vec<str> = []
     pub loading: str = ""
+    pub tries: Map<str, u64> = Map.new()
 }
 
 @derive(Copy, Eq)
@@ -55,15 +59,31 @@ pub fn hero_new(height: i32) -> Hero needs { Gtk, Cb } {
     Gtk.picture_shrink(pic, 1)
     Gtk.can_target(pic, 0)
     Gtk.overlay_add(root, pic)
+    let ghost = Gtk.picture()
+    Gtk.css(ghost, c"hero-ghost")
+    Gtk.picture_fit(ghost, 2)
+    Gtk.picture_shrink(ghost, 1)
+    Gtk.can_target(ghost, 0)
+    Gtk.overlay_add(root, ghost)
     let veil = hbox(0, c"hero-veil")
     Gtk.can_target(veil, 0)
     Gtk.overlay_add(root, veil)
-    Hero { root, art, pic }
+    Hero { root, art, pic, ghost }
 }
 
 pub fn hero_height(h: Hero, px: i32) needs { Gtk } { Gtk.size_req(h.art, -1, px) }
 
 pub fn hero_wear(h: Hero, g: Game) needs { Gtk, Cb } {
+    let was = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+        for v in s.hero.views { if v.hero.root == h.root && v.path != g.hero { return s.hero.textures.lookup(v.path) ?? 0 } }
+        0
+    }
+    if was != 0 {
+        let soft = by_pointer()
+        Gtk.picture_set(h.ghost, if soft { was } else { 0 })
+        swap_class(h.ghost, c"in", soft)
+        if soft { let _ = Gtk.g_timeout(24, Cb.timer(), T_SETTLE) }
+    }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         let left: Vec<HeroView> = []
         for v in s.hero.views { if v.hero.root != h.root { left.push(v.clone()) } }
@@ -73,6 +93,11 @@ pub fn hero_wear(h: Hero, g: Game) needs { Gtk, Cb } {
     hero_show(h, g.hero)
     Gtk.draw_again(h.art)
     hero_load()
+}
+
+pub fn hero_settle() needs { Gtk } {
+    let views = std.hot.with_box_mut<S, Vec<HeroView>>(st()) { mut s => s.hero.views.clone() }
+    for v in views { Gtk.css_off(v.hero.ghost, c"in") }
 }
 
 pub fn hero_forget(h: Hero) needs { Gtk } {
@@ -107,6 +132,7 @@ priv fn hero_show(h: Hero, path: str) needs { Gtk } {
 
 pub fn hero_bar() needs { Gtk } {
     let u = ui()
+    if Gtk.mapped(u.pages) == 0 { return }
     let views = std.hot.with_box_mut<S, Vec<HeroView>>(st()) { mut s => s.hero.views.clone() }
     let shown = Gtk.mapped(u.stage) != 0
     let lit = false
@@ -166,7 +192,29 @@ pub fn on_hero(_o: u64, res: u64, job: u64) needs { Gtk, Cb } {
         if pix != 0 { Gtk.g_unref(pix) }
         return
     }
+    if pix == 0 && picture_again(path) {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.hero.loading = path.clone() }
+        return
+    }
     hero_landed(path, if pix == 0 { 0 } else { hero_texture(pix) })
+}
+
+pub fn picture_again(path: str) -> bool needs { Gtk, Cb } {
+    if !is_file(path) { return false }
+    let again = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        let n = (s.hero.tries.lookup(path) ?? 0) + 1
+        s.hero.tries.insert(path.clone(), n)
+        n < HERO_TRIES
+    }
+    if again { let _ = Gtk.g_timeout(500, Cb.timer(), T_PICTURES) }
+    again
+}
+
+pub fn pictures_retry() needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.hero.loading = "" }
+    hero_load()
+    sync_cards()
+    if selected() is .Some(g) { wear(ui().stage_pic, g.cover) }
 }
 
 priv fn hero_texture(pix: u64) -> u64 needs { Gtk } {

@@ -35,7 +35,11 @@ pub fn settings_save(next: Settings) -> bool needs { Gtk, Cb } {
 
 pub fn wear_theme(theme: str) needs { Gtk } { Gtk.adw_style_scheme(Gtk.adw_style(), scheme_of(theme)) }
 
-pub fn shelf_resize() needs { Gtk, Cb } { sync_shelf() }
+pub fn shelf_resize() needs { Gtk, Cb } {
+    let f = card_factory()
+    Gtk.grid_factory(ui().grid, f)
+    Gtk.g_unref(f)
+}
 
 pub fn art_catch_up() needs { Gtk, Cb } { hunt_games() }
 

@@ -110,13 +110,17 @@ button.go.big { min-height: 44px; padding: 0 22px 0 18px; font-size: 11.25pt; bo
 .cover { border-radius: 7px; background: var(--hover); box-shadow: var(--object); }
 .stage .cover, .look-side .cover { border-radius: 9px; box-shadow: var(--object-far); }
 
-gridview { background: none; padding: 6px 20px 28px 20px; }
+gridview { background: none; padding: 14px 20px 28px 20px; }
 gridview > child { padding: 0; margin: 0 0 12px 0; background: none; border-radius: 12px; outline: none; box-shadow: none; }
 gridview > child:hover, gridview > child:selected { background: none; box-shadow: none; outline: none; color: var(--ink); }
 .game { padding: 8px; border-radius: 12px; }
-.game .cover { transition: transform 160ms cubic-bezier(.23,1,.32,1), box-shadow 160ms ease; }
-gridview > child:hover .game .cover { transform: translateY(-2px); box-shadow: var(--object-near); }
-gridview > child:active .game .cover { transform: scale(.985); }
+.game .cover { transition: transform 220ms cubic-bezier(.23,1,.32,1), box-shadow 180ms ease; }
+gridview > child:hover .game .cover { box-shadow: var(--object-far); }
+gridview > child:hover .game .cover.tilt-nw { transform: translateY(-6px) rotate(-1.4deg) scale(1.045); }
+gridview > child:hover .game .cover.tilt-ne { transform: translateY(-6px) rotate(1.4deg) scale(1.045); }
+gridview > child:hover .game .cover.tilt-sw { transform: translateY(-6px) rotate(-.8deg) scale(1.045); }
+gridview > child:hover .game .cover.tilt-se { transform: translateY(-6px) rotate(.8deg) scale(1.045); }
+gridview > child:active .game .cover { transform: scale(.97); }
 gridview > child:selected .game .cover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--trace); }
 gridview > child:focus:focus-visible .game .cover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 5px var(--trace); }
 gridview > child:not(:selected):focus:focus-visible .game .cover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 5px var(--focus); }
@@ -195,7 +199,7 @@ headerbar.over { background: linear-gradient(to bottom, rgba(16,13,10,.62), rgba
 }
 .hero.on { background: #15120F; }
 .hero-pic { opacity: 0; }
-.hero-pic.in { opacity: 1; transition: opacity 180ms ease-out; }
+.hero-pic.in { opacity: 1; }
 .hero-veil { opacity: 0; }
 .hero.on > .hero-veil {
   opacity: 1;
@@ -291,4 +295,29 @@ button.gp-back {
 button.gp-back:hover { background: rgba(20,17,14,.8); }
 button.gp-back:active { transform: scale(.97); }
 .viewer-stage { transition: transform 400ms cubic-bezier(.32,.72,0,1); }
+
+.hero-pic { transform: scale(1); transition: transform 450ms cubic-bezier(.32,.72,0,1); }
+.hero-pic.in { transition: opacity 180ms ease-out, transform 450ms cubic-bezier(.32,.72,0,1); }
+.hero.launching > .hero-pic { transform: scale(1.07); transition: transform 1400ms cubic-bezier(.23,1,.32,1); }
+.hero-ghost { opacity: 0; transition: opacity 240ms cubic-bezier(.23,1,.32,1); }
+.hero-ghost.in { opacity: 1; transition: none; }
+.shelf { transition: opacity 350ms cubic-bezier(.32,.72,0,1); }
+.shelf.resting { opacity: .38; }
+.sheen { opacity: 0; transition: opacity 220ms cubic-bezier(.23,1,.32,1); }
+gridview > child:hover .sheen { opacity: 1; }
+.tilt-nw .sheen { background: radial-gradient(circle at 20% 12%, rgba(255,255,255,.34), rgba(255,255,255,0) 62%); }
+.tilt-ne .sheen { background: radial-gradient(circle at 80% 12%, rgba(255,255,255,.34), rgba(255,255,255,0) 62%); }
+.tilt-sw .sheen { background: radial-gradient(circle at 20% 88%, rgba(255,255,255,.22), rgba(255,255,255,0) 62%); }
+.tilt-se .sheen { background: radial-gradient(circle at 80% 88%, rgba(255,255,255,.22), rgba(255,255,255,0) 62%); }
+@keyframes arrive { from { opacity: 0; } to { opacity: 1; } }
+.arrive { animation: arrive 260ms ease-out; }
+@keyframes wave { from { opacity: 0; transform: translateY(26px) scale(.95); } to { opacity: 1; transform: none; } }
+.wave-0, .wave-1, .wave-2, .wave-3, .wave-4, .wave-5, .wave-6, .wave-7 { animation: wave 260ms cubic-bezier(.23,1,.32,1) both; }
+.wave-1 { animation-delay: 50ms; }
+.wave-2 { animation-delay: 92ms; }
+.wave-3 { animation-delay: 128ms; }
+.wave-4 { animation-delay: 158ms; }
+.wave-5 { animation-delay: 183ms; }
+.wave-6 { animation-delay: 204ms; }
+.wave-7 { animation-delay: 221ms; }
 "#

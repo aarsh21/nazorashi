@@ -283,6 +283,8 @@ pub struct S {
     pub hunt: Hunts = Hunts {}
     pub failed_play: str = ""
     pub tucked: bool = false
+    pub touched: i64 = 0
+    pub wave: Vec<str> = []
 }
 
 pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }
