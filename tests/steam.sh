@@ -120,17 +120,18 @@ for attempt in $(seq 1 50); do
 done
 id=$("$engine" list | jq -r '.[0].id')
 "$engine" art "$id" '' '' 7 >/dev/null
-before=$(asked 'appid%22%3A7%7D')
+page='appid%22%3A7%7D.*include_full_description'
+before=$(asked "$page")
 press F5
 sleep 0.5
 activate details
 expect_file "$cache/details-7.json"
-expect_asked 'appid%22%3A7%7D' $((before + 1))
+expect_asked "$page" $((before + 1))
 sleep 0.5
 press Escape alt+Return
 sleep 0.5
 press Escape
-expect_asked 'appid%22%3A7%7D' $((before + 1))
+expect_asked "$page" $((before + 1))
 activate quit
 timeout 8 tail --pid="$pid" -f /dev/null
 wait "$pid"
