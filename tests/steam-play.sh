@@ -15,7 +15,11 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "$1" >&2; exit 1; }
-alive() { test -s "$HOME/$1.pid" && kill -0 "$(cat "$HOME/$1.pid")" 2>/dev/null; }
+alive() {
+    test -s "$HOME/$1.pid" || return 1
+    state=$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$(cat "$HOME/$1.pid")/status" 2>/dev/null || true)
+    case "$state" in "" | Z | X) return 1 ;; esac
+}
 await() {
     for attempt in $(seq 1 200); do if test -s "$1"; then return 0; fi; sleep 0.05; done
     fail "Missing $1"

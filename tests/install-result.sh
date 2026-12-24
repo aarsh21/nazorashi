@@ -81,6 +81,7 @@ code=0
 wait "$job" || code=$?
 test "$code" = 3
 sleep 0.2
-if kill -0 "$(cat "$HOME/child")" 2>/dev/null; then exit 1; fi
+left=$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$(cat "$HOME/child")/status" 2>/dev/null || true)
+case "$left" in "" | Z | X) ;; *) echo "The setup child is still running ($left)" >&2; exit 1 ;; esac
 test ! -e "$data/install-phase"
 echo 'Separate prefixes, installed programs, late setup children, errors and stopping passed.'
