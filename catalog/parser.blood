@@ -596,7 +596,111 @@ fn stop_heading(line: str) -> bool {
     lower.starts_with("repack features") || lower.starts_with("system requirements") || lower.starts_with("screenshots") || lower.starts_with("download mirrors") || lower == "download" || lower == "downloads" || lower == "download links" || lower == "links"
 }
 
+fn div_close(html: str, open: u64) -> Option<u64> {
+    let i: u64 = open
+    let depth: u64 = 0
+    while i < html.len() {
+        let start = html.find_from("<", i) catch { NotFound => return .None }
+        let end = tag_end(html, start)
+        if end >= html.len() && (html.len() == 0 || html.byte(html.len() - 1) != '>') { return .None }
+        let (name, closing) = tag_identity(html, start, end)
+        if !closing && raw_tag(name) {
+            let marker = "</$name"
+            let found = std.text.find_fold_from(html, marker, end + 1) catch { NotFound => return .None }
+            let close_end = tag_end(html, found)
+            if close_end >= html.len() && (html.len() == 0 || html.byte(html.len() - 1) != '>') { return .None }
+            i = close_end + 1
+            continue
+        }
+        let self_closing = end > start && html.byte(end - 1) == '/'
+        if name == "div" && !self_closing {
+            if closing {
+                if depth == 0 { return .None }
+                depth -= 1
+                if depth == 0 { return .Some(start) }
+            } else {
+                depth += 1
+            }
+        }
+        i = end + 1
+    }
+    .None
+}
+
+fn find_div(html: str, from: u64, class_name: str) -> Option<u64> {
+    let i: u64 = from
+    while i < html.len() {
+        let open = html.find_from("<", i) catch { NotFound => return .None }
+        let end = tag_end(html, open)
+        if end >= html.len() && (html.len() == 0 || html.byte(html.len() - 1) != '>') { return .None }
+        let (name, closing) = tag_identity(html, open, end)
+        if !closing && raw_tag(name) {
+            let marker = "</$name"
+            let found = std.text.find_fold_from(html, marker, end + 1) catch { NotFound => return .None }
+            let close_end = tag_end(html, found)
+            if close_end >= html.len() && (html.len() == 0 || html.byte(html.len() - 1) != '>') { return .None }
+            i = close_end + 1
+            continue
+        }
+        if !closing && name == "div" {
+            let tag = html[open..end + 1]
+            if std.text.ascii_lower_str(attribute(tag, "class")).contains(class_name) { return .Some(open) }
+        }
+        i = end + 1
+    }
+    .None
+}
+
+fn spoiler_content(area: str) -> Option<str> {
+    let mark = std.text.find_fold_from(area, "repack features", 0) catch { NotFound => return .None }
+    let cursor = mark
+    while cursor < area.len() {
+        let .Some(title_open) = find_div(area, cursor, "su-spoiler-title") else { return .None }
+        let title_tag_end = tag_end(area, title_open)
+        let .Some(title_close) = div_close(area, title_open) else { return .None }
+        let label = collapse_space(plain_text(area[title_tag_end + 1..title_close]).trim())
+        if std.text.eq_ignore_ascii_case(label, "game description") {
+            let .Some(content_open) = find_div(area, title_close + 1, "su-spoiler-content") else { return .None }
+            let content_tag_end = tag_end(area, content_open)
+            let .Some(content_close) = div_close(area, content_open) else { return .None }
+            return .Some(area[content_tag_end + 1..content_close].clone())
+        }
+        cursor = title_close + 1
+    }
+    .None
+}
+
+fn plain_description(html: str) -> str {
+    let text = plain_text(html)
+    let lines = text.split("\n")
+    let kept: Vec<str> = []
+    let total: u64 = 0
+    for i in 0..lines.len() {
+        let line = collapse_space(lines[i])
+        if line.is_empty() { continue }
+        let gap: u64 = if kept.is_empty() { 0 } else { 1 }
+        if total + gap + line.len() > 2000 {
+            if kept.is_empty() { return clip_text(line, 2000) }
+            break
+        }
+        total += gap + line.len()
+        kept.push(move line)
+    }
+    std.text.join(kept, "\n")
+}
+
+fn boilerplate_fallback(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    if lower.contains("continue reading") || lower.contains("download mirrors") || lower.contains("&rarr;") { return true }
+    if lower.contains("genres/tags") || lower.contains("repack size") { return true }
+    text.starts_with("#") && text.len() > 1 && std.text.is_ascii_digit(text.byte(1))
+}
+
 fn description_from(area: str, title: str, fallback: str) -> str {
+    if spoiler_content(area) is .Some(content) {
+        let description = plain_description(content)
+        if !description.is_empty() { return description }
+    }
     let text = plain_text(area)
     let lines = text.split("\n")
     let kept: Vec<str> = []
@@ -613,7 +717,9 @@ fn description_from(area: str, title: str, fallback: str) -> str {
         kept.push(line)
     }
     if !kept.is_empty() { return std.text.join(kept, "\n") }
-    if !fallback.is_empty() { return clip_text(collapse_space(fallback.trim()), 2000) }
+    if !fallback.is_empty() && !boilerplate_fallback(fallback) {
+        return clip_text(collapse_space(fallback.trim()), 2000)
+    }
     ""
 }
 
@@ -649,10 +755,38 @@ fn shot_name(url: str) -> str {
     name
 }
 
+fn cover_image(area: str) -> str {
+    let i: u64 = 0
+    while i < area.len() {
+        let open = area.find_from("<", i) catch { NotFound => return "" }
+        let end = tag_end(area, open)
+        if end >= area.len() && (area.len() == 0 || area.byte(area.len() - 1) != '>') { return "" }
+        let (name, closing) = tag_identity(area, open, end)
+        if !closing && raw_tag(name) {
+            let marker = "</$name"
+            let found = std.text.find_fold_from(area, marker, end + 1) catch { NotFound => return "" }
+            let close_end = tag_end(area, found)
+            if close_end >= area.len() && (area.len() == 0 || area.byte(area.len() - 1) != '>') { return "" }
+            i = close_end + 1
+            continue
+        }
+        if !closing && name == "img" {
+            let tag = area[open..end + 1]
+            if std.text.ascii_lower_str(attribute(tag, "class")).contains("alignleft") {
+                let src = attribute(tag, "src")
+                if !src.is_empty() { return src }
+            }
+        }
+        i = end + 1
+    }
+    ""
+}
+
 fn screen_urls(area: str) -> Vec<str> {
     let urls: Vec<str> = []
+    let cover = cover_image(area)
     let cursor: u64 = 0
-    while cursor < area.len() {
+    while cursor < area.len() && urls.len() < 6 {
         let open = area.find_from("<", cursor) catch { NotFound => break }
         let after = if open + 1 < area.len() { area.byte(open + 1) } else { 0 }
         if after == 0 || !(std.text.is_ascii_alpha(after) || after == '/' || after == '!' || after == '?') {
@@ -673,11 +807,11 @@ fn screen_urls(area: str) -> Vec<str> {
             let tag = area[open..end + 1]
             let first = attribute(tag, "src")
             let url = if !first.is_empty() { first } else { attribute(tag, "data-src") }
-            if !shot_name(url).is_empty() && !urls.contains(url.clone()) { urls.push(move url) }
+            if !shot_name(url).is_empty() && url != cover && !urls.contains(url.clone()) { urls.push(move url) }
         } else if !closing && name == "a" {
             let tag = area[open..end + 1]
             let url = attribute(tag, "href")
-            if !shot_name(url).is_empty() && !urls.contains(url.clone()) { urls.push(move url) }
+            if !shot_name(url).is_empty() && url != cover && !urls.contains(url.clone()) { urls.push(move url) }
         }
         cursor = end + 1
     }

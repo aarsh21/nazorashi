@@ -110,3 +110,44 @@ test "catalog page numbers never enter the escaped search term" {
     assert page_url("&paged=5", 2, true) == "https://fitgirl-repacks.site/?s=%26paged%3D5&feed=rss2&cat=5&paged=2"
     assert page_url("雪", 3, false) == "https://fitgirl-repacks.site/?s=%E9%9B%AA&cat=5&paged=3"
 }
+
+test "game description uses the spoiler after repack features and stops at its end" {
+    let page = """
+        <article class="category-lossless-repack">
+        <div class="entry-content">
+        <div class="su-spoiler"><div class="su-spoiler-title">Game Description</div><div class="su-spoiler-content">Decoy before features.</div></div>
+        <h3>Download Mirrors (Torrent)</h3>
+        <h3>Repack Features</h3>
+        <ul><li>Lossless</li></ul>
+        <div class="su-spoiler"><div class="su-spoiler-title"><span class="su-spoiler-icon"></span>Game Description</div>
+        <div class="su-spoiler-content su-u-clearfix"><p>Beneath the underground city of Fathomholm, <b>the stones</b> are alive.</p><p>Inherit the declining Vermilion House.</p><div><p>Nested paragraph.</p></div></div>
+        </div>
+        <p>After the spoiler.</p>
+        </div></article>
+    """
+    let description = description_from(content_region(page), "#7429 Abyssal Lapidary – v1.0.4", "#7429 Abyssal Lapidary Continue reading &rarr;")
+    assert description == "Beneath the underground city of Fathomholm, the stones are alive.\nInherit the declining Vermilion House.\nNested paragraph."
+    assert !description.contains("Decoy")
+    assert !description.contains("After the spoiler")
+}
+
+test "missing description spoiler rejects boilerplate fallback" {
+    let area = "<h3>#7429 Abyssal Lapidary v1.0.4</h3><p>Genres/Tags: Exploration</p><h3>Download Mirrors (Direct Links)</h3><p>Mirror</p>"
+    let fallback = "#7429 Abyssal Lapidary v1.0.4 Genres/Tags: Exploration Download Mirrors (Direct Links) Continue reading Abyssal Lapidary &rarr;"
+    assert description_from(area, "Abyssal Lapidary", fallback).is_empty()
+    assert description_from("<h3>Repack Features</h3><p>No description spoiler.</p>", "Game", fallback).is_empty()
+    assert description_from("<p>Just a note.</p>", "Game", fallback) == "Just a note."
+    assert description_from("<p>Genres/Tags: Puzzle</p>", "Game", "A short real description.") == "A short real description."
+}
+
+test "screenshots exclude the cover and stop at six HTTPS images" {
+    let area = "<a href=\"https://i2.imageban.ru/out/2026/12/22/cover.jpg\"><img class=\"alignleft\" src=\"https://i2.imageban.ru/out/2026/12/22/cover.jpg\"></a>"
+    for i in 0..8 { area.push("<img src=\"https://i1.imageban.ru/out/2026/12/24/shot$i.jpg\">") }
+    let urls = screen_urls(area)
+    assert urls.len() == 6
+    assert urls[0] == "https://i1.imageban.ru/out/2026/12/24/shot0.jpg"
+    assert urls[5] == "https://i1.imageban.ru/out/2026/12/24/shot5.jpg"
+    assert !urls.contains("https://i2.imageban.ru/out/2026/12/22/cover.jpg")
+    assert screen_urls("<img src=\"http://i1.imageban.ru/out/2026/12/24/plain.jpg\">").is_empty()
+    assert screen_urls("<img src=\"https://i1.imageban.ru.attacker.example/out/2026/12/24/evil.jpg\">").is_empty()
+}
