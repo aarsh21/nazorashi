@@ -180,7 +180,6 @@ pub fn sync_wine() needs { Gtk, Cb } {
     if !library.is_empty() { body.push("\n\nLibrary file\n${short(library)}") }
     hint(Gtk.parent(Gtk.parent(Gtk.parent(u.wine_label))), name)
     put(u.wine_body, body)
-    if !prefix.is_empty() { provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, cs("Shared, ${short(prefix)}")) } }
     sync_install()
     sync_stage()
 }

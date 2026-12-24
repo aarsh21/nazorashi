@@ -49,30 +49,88 @@ priv fn without_tags(s: str) -> str {
     out
 }
 
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
 priv fn is_version(word: str) -> bool {
     let w = fold(word)
-    w.len() > 1 && w.byte(0) == 'v' && w.byte(1) >= '0' && w.byte(1) <= '9'
+    if w.len() < 2 { return false }
+    if w.byte(0) == 'v' && is_digit(w.byte(1)) { return true }
+    if !is_digit(w.byte(0)) || !w.contains(".") { return false }
+    for i in 0..w.len() {
+        let c = w.byte(i)
+        if !is_digit(c) && c != '.' && !(i + 1 == w.len() && c >= 'a' && c <= 'z') { return false }
+    }
+    true
+}
+
+priv fn title_words(s: str) -> Vec<str> {
+    let spaced = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let number = c == '.' && i > 0 && i + 1 < s.len() && is_digit(s.byte(i - 1)) && is_digit(s.byte(i + 1))
+        if c == '_' || (c == '.' && !number) { spaced.push(" ") } else if s.is_char_boundary(i) {
+            let end = i + 1
+            while end < s.len() && !s.is_char_boundary(end) { end += 1 }
+            spaced.push(s[i..end])
+        }
+    }
+    [w.clone() for w in spaced.split(" ") if !w.is_empty()]
 }
 
 pub fn clean_title(s: str) -> str {
     let out: Vec<str> = []
-    for w in tidy(without_tags(s)).split(" ") {
-        if is_version(w) && !out.is_empty() { break }
-        out.push(w.clone())
+    let words = title_words(without_tags(s))
+    for i in 0..words.len() {
+        let numbered = fold(words[i]) == "build" && i + 1 < words.len() && is_digit(words[i + 1].byte(0))
+        if (is_version(words[i]) || numbered) && !out.is_empty() { break }
+        out.push(words[i].clone())
     }
     let loose: Vec<str> = ["-", "–", "—", "+", ",", ""]
     while !out.is_empty() && loose.contains(out[out.len() - 1]) { let _ = out.pop() ?? "" }
     std.text.join(out, " ")
 }
 
-priv fn setup_stem(path: str) -> str {
-    let name = clean_title(base_name(path))
-    let words: Vec<str> = []
-    for w in name.split(" ") {
-        let f = fold(w)
-        if f != "setup" && f != "installer" && f != "install" && f != "exe" { words.push(w.clone()) }
+priv fn is_setup_word(word: str) -> bool {
+    let noise: Vec<str> = ["setup", "installer", "install", "exe", "x64", "x86", "win64", "win32", "win", "windows", "64bit", "32bit"]
+    noise.contains(fold(word))
+}
+
+pub fn names_setup(path: str) -> bool {
+    let name = fold(base_name(path))
+    is_windows(path) && !name.contains("unins") && (name.contains("setup") || name.contains("install"))
+}
+
+priv fn capital(word: str) -> str {
+    let c = word.byte(0)
+    if c < 'a' || c > 'z' { return word.clone() }
+    "${std.text.from_scalar((c - 32).to_u32())}${word[1..]}"
+}
+
+priv fn capitals(title: str) -> str {
+    if title != fold(title) { return title.clone() }
+    let small: Vec<str> = ["a", "an", "and", "at", "for", "in", "of", "on", "or", "the", "to"]
+    let roman: Vec<str> = ["ii", "iii", "iv", "vi", "vii", "viii", "ix"]
+    let out: Vec<str> = []
+    for w in title.split(" ") {
+        if w.is_empty() { continue }
+        if roman.contains(w) { out.push(std.text.upper(w)) } else if small.contains(w) && !out.is_empty() { out.push(w.clone()) } else { out.push(capital(w)) }
     }
-    std.text.join(words, " ")
+    std.text.join(out, " ")
+}
+
+priv fn setup_stem(path: str) -> str {
+    let name = base_name(path)
+    if fold(name).ends_with(".exe") { name = name[0..name.len() - 4].clone() }
+    for end in ["Setup", "Installer"] {
+        if name.len() > end.len() && name.ends_with(end) { name = "${name[0..name.len() - end.len()]} $end" }
+    }
+    if !name.contains(" ") && !name.contains("_") {
+        let noisy = false
+        for part in name.split("-") { if is_setup_word(part) || is_version(part) { noisy = true } }
+        if noisy { name = name.replace("-", " ") }
+    } else if fold(name).starts_with("setup-") { name = name[6..].clone() }
+    let kept = [w.clone() for w in title_words(without_tags(name)) if !is_setup_word(w)]
+    capitals(clean_title(std.text.join(kept, " ")))
 }
 
 pub fn pack_title(path: str, roots: Vec<str>) -> str {

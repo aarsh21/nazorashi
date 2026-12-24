@@ -176,7 +176,7 @@ pub fn up_notes(s: str) -> Vec<UpNote> {
 
 pub fn up_only_reads(j: Job) -> bool {
     match j {
-        .List | .Doctor | .Scan { .. } | .Inspect { .. } | .Candidates { .. } | .Lookup { .. } | .ListingOpened => true,
+        .List | .Doctor | .Scan { .. } | .Inspect { .. } | .Lookup { .. } | .ListingOpened => true,
         .DlFiles { .. } | .Art { .. } | .DcDetails { .. } | .DcShot { .. } | .Up { .. } => true,
         .Library { task } => match task {
             .Load { .. } | .MovePlanned { .. } | .CacheInfo | .Discover { .. } => true,

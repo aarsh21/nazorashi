@@ -175,7 +175,7 @@ priv fn rc_sync() needs { Gtk } {
     show(w.undo, gone)
     show(w.update, ready && picked && edited)
     show(w.save, ready && edited)
-    Gtk.button_label(w.save, if picked { c"Save as…" } else { c"Save recipe…" })
+    Gtk.button_label(w.save, if picked { c"Save as…" } else { c"Save settings…" })
     swap_class(w.save, c"line", !picked)
     swap_class(w.save, c"plain", picked)
     show(w.remove, ready && picked)
@@ -193,12 +193,6 @@ pub fn rc_sum() needs { Gtk } {
     let open = Gtk.is_visible(u.prefix_box) != 0 && Gtk.rt_expanded(rc_boxes().more) != 0
     put(sum, if busy_now { "Running with $said" } else { "Runs with $said" })
     show(sum, !said.is_empty() && !open && (busy_now || Gtk.is_visible(u.run) != 0))
-}
-
-pub fn rc_run_note(plain: str) -> str needs { Gtk } {
-    if rc_arguments().is_empty() { return plain.clone() }
-    let first = std.hot.with_box_mut<S, bool>(st()) { mut s => s.rt.extra.directx || s.rt.extra.vcredist }
-    if first { "Winetricks runs first, then the installer. It may not open a window." } else { "The installer is running. It may not open a window." }
 }
 
 pub fn rc_can_run() -> bool needs { Gtk, Cb } {
@@ -309,11 +303,11 @@ priv fn rc_failed(what: u64, item: RcItem, current: bool, wrong: str) needs { Gt
     let w = rc_ui()
     let act = if what == RC_REMOVE { "deleted" } else if what == RC_UNDO { "restored" } else { "saved" }
     if current && Gtk.mapped(w.args) != 0 {
-        rc_say(w.note, "The recipe wasn't $act. ${last_lines(wrong, 200)}")
+        rc_say(w.note, "The settings weren't $act. ${last_lines(wrong, 200)}")
         rc_reveal()
         return
     }
-    complain("${rc_label(item.name)} wasn't $act", "Your other recipes are unchanged.", wrong)
+    complain("${rc_label(item.name)} wasn't $act", "Your other saved settings are unchanged.", wrong)
 }
 
 priv fn rc_loaded(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk } {
@@ -321,7 +315,7 @@ priv fn rc_loaded(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk } {
     let got = if ok { (try rc_parse(said)).ok() } else { Option<Vec<RcItem>>.None }
     let .Some(list) = got else {
         let why = if ok { "The engine's answer couldn't be read." } else { last_lines(wrong, 200) }
-        rc_say(rc_ui().note, if wrong.contains("Unknown command") { "" } else { "Your recipes couldn't be loaded. $why" })
+        rc_say(rc_ui().note, if wrong.contains("Unknown command") { "" } else { "Your saved settings couldn't be loaded. $why" })
         return
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>

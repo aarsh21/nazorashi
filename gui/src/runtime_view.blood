@@ -452,9 +452,10 @@ pub fn rt_dialog(title: str, windows: bool, shared: bool, r: RtReport, cores: Ve
     w
 }
 
-pub fn rt_setup_field() -> u64 needs { Gtk, Cb } {
+pub fn rt_setup_field(first: u64) -> u64 needs { Gtk, Cb } {
     let col = vbox(10, c"rt-more")
     Gtk.m_top(col, 8)
+    Gtk.append(col, first)
     let f = RtSetup {}
     f.runner_row = vbox(5, c"field")
     let l = text(c"Runner", c"field-name")
@@ -462,7 +463,7 @@ pub fn rt_setup_field() -> u64 needs { Gtk, Cb } {
     Gtk.label_mnemonic(l, f.runner)
     Gtk.append(f.runner_row, l)
     Gtk.append(f.runner_row, f.runner)
-    Gtk.append(f.runner_row, prose(c"The game you add afterwards uses it too.", c"small"))
+    Gtk.append(f.runner_row, prose(c"The game uses it too.", c"small"))
     Gtk.visible(f.runner_row, 0)
     Gtk.append(col, f.runner_row)
     rc_pick_field(col)

@@ -395,9 +395,13 @@ extern service Gtk {
     fn up_exec(path: std.ffi.CStr, @ptr argv: [u64]) -> i32 = "execv";
     fn translate(cr: u64, x: f64, y: f64) = "cairo_translate";
     fn scale(cr: u64, x: f64, y: f64) = "cairo_scale";
+    fn disc_turn(cr: u64, angle: f64) = "cairo_rotate";
+    fn disc_tick(w: u64, cb: std.ffi.CFn<u64>, data: u64, destroy: u64) -> u32 = "gtk_widget_add_tick_callback";
+    fn disc_time(clock: u64) -> i64 = "gdk_frame_clock_get_frame_time";
 }
 
 extern service Cb {
+    @c_symbol("naz_disc") fn disc() -> std.ffi.CFn<u64>;
     @c_symbol("naz_up_key") fn up_key() -> std.ffi.CFn<u64>;
     @c_symbol("naz_dl_key") fn dl_key() -> std.ffi.CFn<u64>;
     @c_symbol("naz_activate") fn activate() -> std.ffi.CFn<u64>;
