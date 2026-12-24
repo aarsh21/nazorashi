@@ -57,7 +57,7 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
             label(mut v, "keys", "Ctrl K", words(12.0, MONO, c.soft))
         }
         v.spacer("air", .Fill, .Fixed(8.0))
-        link(mut v, "library", "Library", s.tab == .Library || s.tab == .Page, .Library, c)
+        link(mut v, "library", "Library", s.tab == .Library, .Library, c)
         link(mut v, "install", "Add games", s.tab == .Install, .Install, c)
         link(mut v, "settings", "Settings", s.tab == .Settings, .Settings, c)
         if !s.games.is_empty() {

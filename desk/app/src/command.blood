@@ -139,7 +139,7 @@ pub fn command_update(mut s: S, move msg: CommandMsg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-pub fn command_keys(mut v: ui.View<Msg>) {
+priv fn command_keys(mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Command { msg: .Close })
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Command { msg: .Close })
     v.key(.Down, ui.Mods {}, .Command { msg: .Move { by: 1 } })
@@ -172,6 +172,7 @@ pub fn command_sheet(s: S, mut v: ui.View<Msg>, c: Ink) {
             shadow_blur: 48.0, shadow_dy: 16.0, shadow_alpha: 0.30, transition: .Snap,
         })
         v.col("sheet", ui.Box { w: .Fixed(600.0), style: sheet }) { mut v =>
+            command_keys(mut v)
             let ask = v.style(ui.Style { overlay: true, bg: .Some(c.raise), color: .Some(c.ink), pad: ui.Insets.xy(18.0, 14.0), font: ui.Font.sized(15.0, REGULAR) })
             v.field("ask", "Search games and actions", s.command.query, ui.FieldSpec { w: .Fill, h: .Fixed(50.0), style: ask }) { move text => .Command { msg: .Type { text: move text } } }
             let line = v.style(over(ui.Style { bg: .Some(c.rule) }))
