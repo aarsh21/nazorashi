@@ -78,6 +78,7 @@ pub struct InstallState {
     pub setup: SetupRun = SetupRun {}
     pub running: str = ""
     pub stopping: bool = false
+    pub watching: bool = false
     pub programs: Vec<str> = []
     pub problem: str = ""
     pub ran: SetupResult = SetupResult { prefix: "", programs: [], best: "" }
@@ -131,7 +132,14 @@ priv fn look(mut s: S) {
 
 priv fn look_downloads(mut s: S) { if !s.install.home.is_empty() { s.tool(.Install { tag: .Setups }, ["engine", "scan", "${s.install.home}/Downloads"]) } }
 
+priv fn watch_setup(mut s: S) {
+    if s.install.running.is_empty() || s.install.watching || s.tab != .Install { return }
+    s.install.watching = true
+    s.tool(.Install { tag: .Ticked }, ["engine", "install-progress"])
+}
+
 pub fn install_open(mut s: S) {
+    watch_setup(mut s)
     look(mut s)
     look_downloads(mut s)
 }
@@ -222,7 +230,7 @@ priv fn run_setup(mut s: S, window: bool) {
     s.install.setup.window = own
     s.install.setup.progress = SetupProgress {}
     s.tool(.Install { tag: .Ran }, ["engine", "install", path.clone(), "", options.clone()])
-    s.tool(.Install { tag: .Ticked }, ["engine", "install-progress"])
+    watch_setup(mut s)
 }
 
 priv fn end_setup(mut s: S, move end: SetupEnd, wrong: str) {
@@ -375,10 +383,11 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             s.install.setup.known = true
         },
         .Ticked => {
+            s.install.watching = false
             if s.install.running.is_empty() { return }
             let got = if ok { (try std.json.decode<SetupProgress>(out)).ok() } else { Option<SetupProgress>.None }
             if move got is .Some(p) { if !p.step.is_empty() { s.install.setup.progress = p } }
-            s.tool(.Install { tag: .Ticked }, ["engine", "install-progress"])
+            watch_setup(mut s)
         },
         .Ran => {
             s.install.running = ""

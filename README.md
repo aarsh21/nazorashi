@@ -203,7 +203,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `make check` | Blood checks, lint and desktop file validation |
 | `make test` | Blood unit tests |
 | `make smoke` | Offline engine and catalog tests |
-| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver |
+| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver, then runs six games at once and checks that the window stays idle |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |
 | `make transfer-test` | Isolated metadata, file selection, rate limits, pause, resume and shutdown |
 | `make package` | Linux archive, installer and SHA-256 checksums under `dist/` |
@@ -212,6 +212,6 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `sh tests/package.sh` | Extract, verify, install and remove the archive |
 | `sh tests/debian.sh` | Install, open and purge the Debian package in a clean Docker container |
 
-Tests use jq and bsdtar. The window test needs cage, grim and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
+Tests use jq and bsdtar. The window test needs cage, grim, wtype and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).

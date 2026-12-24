@@ -89,14 +89,14 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn shell(s: S, mut sh: ui.app.Shell<Win, Msg>) {
+priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, "Nazorashi", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }) }
         theme: if s.dark() { .Dark } else { .Light }
         capacity: 4096
     })
-    let soon = s.busy > s.proton.asking.len() || s.page.manage.focus.is_some()
-    if s.busy > 0 || soon { sh.every("pump", std.time.millis(if soon { 16 } else { 250 }), .Pump) }
+    sh.fd(bell, .Pump)
+    if s.page.manage.focus.is_some() || s.toast_new { sh.every("pump", std.time.millis(16), .Pump) }
     if s.prefs.build.on || s.prefs.fetch.on { sh.every("downloads", std.time.millis(400), .Settings { msg: .Watch }) }
 }
 
@@ -118,7 +118,6 @@ priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
 }
 
 priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui.WindowHost } {
-    if s.busy > 0 { s.busy -= 1 }
     match move rep {
         .Picture { key, w, h, pixels } => {
             if w == 0 {
@@ -167,19 +166,20 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     }
 }
 
-priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.EpollSys } {
     let s = open_state()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
     let shown: (i64, i64) = (0, 0)
-    while r.next(mut s, shell, draw, update) {
+    while r.next(mut s, { s, mut sh => shell(s, bell, mut sh) }, draw, update) {
         if r.has_open_error(.Main) { return 2 }
         for req in std.mem.take(mut s.out) {
             if req is .Hunt { .. } || (req is .Shot { .. } && speed_limit(s.settings.download_limit) > 0) { let _ = far.try_send(req.clone()) } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
         }
         let fresh = false
+        hush_bell(bell)
         loop {
             let got = done.try_recv()
             let .Ok(rep) = move got else { break }
@@ -229,7 +229,7 @@ priv fn home_dir() -> str needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.os.EpollSys, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
         let dir = home_dir()
         let home = data_dir()
         let cache = cache_dir()
@@ -237,12 +237,13 @@ pub fn main() -> u8 {
         let long = std.sync.Channel.new<Req>(0)
         let far = std.sync.Channel.new<Req>(0)
         let done = std.sync.Channel.new<Rep>(0)
+        let bell = open_bell()
         let code = scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done) }) }
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, long, done) }) }
-            for _ in 0..ART_LANES { crew.push_linear(fork { work(dir, home, cache, far, done) }) }
-            let code = window(dir, quick, far, long, done)
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done, bell) }) }
+            crew.push_linear(fork { work_apart(dir, home, cache, long, done, bell) })
+            for _ in 0..ART_LANES { crew.push_linear(fork { work(dir, home, cache, far, done, bell) }) }
+            let code = window(dir, bell, quick, far, long, done)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)
             while far.try_recv() is .Ok(_) {}
@@ -254,6 +255,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move long)
         std.sync.Channel.release(move far)
         std.sync.Channel.release(move done)
+        if bell >= 0 { std.os.close_quiet(std.os.from_raw(bell)) }
         code
     }
 }
