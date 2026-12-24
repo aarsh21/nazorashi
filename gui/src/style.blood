@@ -266,4 +266,26 @@ button.set-theme:checked .set-theme-name { color: var(--ink); font-weight: 600; 
 .arrive-a > *:nth-child(2), .arrive-b > *:nth-child(2) { animation-delay: 40ms; }
 .arrive-a > *:nth-child(3), .arrive-b > *:nth-child(3) { animation-delay: 70ms; }
 .arrive-a > *:nth-child(n+4), .arrive-b > *:nth-child(n+4) { animation-delay: 90ms; }
+
+.gp-head.lit {
+  --ink: #FFFFFF; --soft: rgba(255,255,255,.84); --trace-ink: #FF8E7B; --focus: #A9C6F5;
+  --hover: rgba(255,255,255,.13); --press: rgba(255,255,255,.2);
+  color: var(--ink);
+}
+.gp-sheet { background: var(--paper); border-radius: 22px 22px 0 0; }
+.gp-rise { transform: translateY(88px); opacity: 0; transition: transform 420ms cubic-bezier(.32,.72,0,1), opacity 220ms cubic-bezier(.23,1,.32,1); }
+.gp-rise.in { transform: none; opacity: 1; }
+.gp-title { font-size: 54pt; font-weight: 750; line-height: 1.0; letter-spacing: -2.4px; }
+.gp-title.tight { font-size: 36pt; letter-spacing: -1.4px; line-height: 1.05; }
+.gp-lead { font-size: 14.25pt; line-height: 1.5; }
+.gp-value { font-size: 11.25pt; line-height: 1.35; font-feature-settings: "tnum"; }
+.gp-facts flowboxchild { padding: 0; background: none; }
+.gp-wait { background: var(--hover); border-radius: 9px; }
+button.gp-back {
+  background: rgba(20,17,14,.62); color: #FFF7EA; box-shadow: none; border-radius: 9px;
+  min-height: 34px; padding: 0 14px 0 10px; font-size: 10.5pt; font-weight: 550;
+  transition: background-color 120ms ease, transform 140ms cubic-bezier(.23,1,.32,1);
+}
+button.gp-back:hover { background: rgba(20,17,14,.8); }
+button.gp-back:active { transform: scale(.97); }
 "#

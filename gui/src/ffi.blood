@@ -288,6 +288,17 @@ extern service Gtk {
     fn launch_file_done(l: u64, r: u64, mut err: u64) -> i32 = "gtk_file_launcher_launch_finish";
     fn launcher_folder_done(l: u64, r: u64, mut err: u64) -> i32 = "gtk_file_launcher_open_containing_folder_finish";
 
+    fn gp_flow() -> u64 = "gtk_flow_box_new";
+    fn gp_flow_cell() -> u64 = "gtk_flow_box_child_new";
+    fn gp_flow_cell_child(c: u64, w: u64) = "gtk_flow_box_child_set_child";
+    fn gp_flow_add(f: u64, w: u64) = "gtk_flow_box_append";
+    fn gp_flow_clear(f: u64) = "gtk_flow_box_remove_all";
+    fn gp_flow_even(f: u64, on: i32) = "gtk_flow_box_set_homogeneous";
+    fn gp_flow_gap(f: u64, n: u32) = "gtk_flow_box_set_row_spacing";
+    fn gp_flow_aside(f: u64, n: u32) = "gtk_flow_box_set_column_spacing";
+    fn gp_flow_least(f: u64, n: u32) = "gtk_flow_box_set_min_children_per_line";
+    fn gp_flow_most(f: u64, n: u32) = "gtk_flow_box_set_max_children_per_line";
+    fn gp_flow_pick(f: u64, how: u32) = "gtk_flow_box_set_selection_mode";
     fn dc_dropdown_set(d: u64, at: u32) = "gtk_drop_down_set_selected";
     fn dc_within(w: u64, above: u64) -> i32 = "gtk_widget_is_ancestor";
     fn dc_direction(w: u64) -> u32 = "gtk_widget_get_direction";

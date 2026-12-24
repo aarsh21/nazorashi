@@ -71,6 +71,7 @@ pub struct Dc {
     pub ui: DcUi = DcUi {}
     pub genre: u32 = 0
     pub open: bool = false
+    pub game: bool = false
     pub id: str = ""
     pub turn: u64 = 0
     pub busy: bool = false
@@ -82,6 +83,7 @@ pub struct Dc {
     pub zoomed: bool = false
     pub more: bool = false
     pub parked: u64 = 0
+    pub online: bool = true
 }
 
 priv fn dc_ui() -> DcUi needs { Gtk } { std.hot.with_box_mut<S, DcUi>(st()) { mut s => s.dc.ui } }
@@ -279,7 +281,7 @@ pub fn dc_open() needs { Gtk, Cb } {
     let .Some(f) = found_chosen() else { return }
     if dlg().win != 0 || dc_viewing() { return }
     let (ready, known) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s =>
-        (s.tab == 2 && !s.asking && !s.dc.open, s.dc.id == f.id && (s.dc.busy || s.dc.info.is_some()))
+        (s.tab == 2 && !s.asking && !s.dc.open, s.dc.id == f.id && !s.dc.game && (s.dc.busy || s.dc.info.is_some()))
     }
     if !ready { return }
     if !known { dc_forget() }
@@ -325,6 +327,11 @@ pub fn dc_answered(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.dc.fail = why.clone()
         s.dc.info = info.clone()
+    }
+    let on_page = std.hot.with_box_mut<S, bool>(st()) { mut s => s.dc.game }
+    if on_page {
+        gp_answered(now, info, said)
+        return
     }
     if info is .Some(v) { dc_fill(v) }
     dc_sync()
@@ -384,6 +391,7 @@ priv fn dc_forget() needs { Gtk } {
         s.dc.turn += 1
         s.dc.id = ""
         s.dc.busy = false
+        s.dc.game = false
         s.dc.info = .None
         out
     }
@@ -404,15 +412,23 @@ priv fn dc_fill(info: DcInfo) needs { Gtk, Cb } {
         first = false
         Gtk.append(d.words, l)
     }
-    let shots: Vec<DcShot> = []
-    let n = info.shots.len()
-    for i in 0..n {
-        let (b, pic) = dc_thumb(i, n)
-        Gtk.append(d.strip, b)
-        shots.push(DcShot { name: info.shots[i].clone(), button: b, pic, thumb: 0, large: 0, asked: false, lost: false })
-    }
-    std.hot.with_box_mut<S, ()>(st()) { mut s => s.dc.shots = shots.clone() }
     dc_scroll_to(d.strip_box, false, 0.0)
+    dc_show_shots(d.strip, info.shots, DC_THUMB_W, DC_THUMB_H, true)
+}
+
+pub fn dc_show_shots(strip: u64, names: Vec<str>, w: i32, h: i32, online: bool) needs { Gtk, Cb } {
+    dc_clear(strip)
+    let shots: Vec<DcShot> = []
+    let n = names.len()
+    for i in 0..n {
+        let (b, pic) = dc_thumb(i, n, w, h)
+        Gtk.append(strip, b)
+        shots.push(DcShot { name: names[i].clone(), button: b, pic, thumb: 0, large: 0, asked: false, lost: false })
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dc.shots = shots.clone()
+        s.dc.online = online
+    }
     if n == 0 { return }
     let _ = provide { std.mem.Arena } { Gtk.g_mkdirs(cs(art_dir()), 448) }
     for i in 0..n { dc_fetch(i, false) }
@@ -450,13 +466,13 @@ priv fn dc_words(s: str, class: std.ffi.CStr) -> u64 needs { Gtk } {
     l
 }
 
-priv fn dc_thumb(i: u64, n: u64) -> (u64, u64) needs { Gtk, Cb } {
+priv fn dc_thumb(i: u64, n: u64, w: i32, h: i32) -> (u64, u64) needs { Gtk, Cb } {
     let b = Gtk.button()
     Gtk.css(b, c"shot")
     Gtk.overflow(b, 1)
     let o = Gtk.overlay()
     let space = hbox(0, c"shot-space")
-    Gtk.size_req(space, DC_THUMB_W, DC_THUMB_H)
+    Gtk.size_req(space, w, h)
     Gtk.overlay_child(o, space)
     let pic = Gtk.picture()
     Gtk.picture_fit(pic, 2)
@@ -489,7 +505,7 @@ priv fn dc_fetch(at: u64, large: bool) needs { Gtk, Cb } {
         dc_decode(turn, at, large, path)
         return
     }
-    if local {
+    if local || !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.dc.online }) {
         dc_lost(at, large)
         return
     }
@@ -747,7 +763,7 @@ priv fn dc_hidden() needs { Gtk } {
             shot.large = 0
         }
         s.dc.zoomed = false
-        (s.dc.open && s.tab == 2, if s.dc.at < s.dc.shots.len() { s.dc.shots[s.dc.at].button } else { 0 }, out)
+        ((s.dc.open && s.tab == 2) || gp_here(s), if s.dc.at < s.dc.shots.len() { s.dc.shots[s.dc.at].button } else { 0 }, out)
     }
     for t in spare { Gtk.g_unref(t) }
     if open && trigger != 0 { let _ = Gtk.focus(trigger) }
@@ -755,7 +771,11 @@ priv fn dc_hidden() needs { Gtk } {
 
 
 pub fn dc_action(code: u64) needs { Gtk, Cb } {
-    let here = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 2 }
+    let here = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 2 || gp_here(s) }
+    if code >= A_GP_OPEN || (code == A_DC_OPEN && !here) || (code == A_DC_OPEN && gp_showing()) {
+        gp_action(code)
+        return
+    }
     if !here { return }
     match code {
         A_DC_OPEN => dc_open(),
@@ -781,6 +801,7 @@ priv fn dc_scroll_by(o: u64, down: bool, by: f64) needs { Gtk } {
 
 pub fn dc_key(key: u32, mods: u32, what: u64) -> i32 needs { Gtk, Cb } {
     if mods & 13 != 0 && key != 0x2B { return 0 }
+    if what == K_GP_PAGE { return gp_key(key) }
     if what == K_DC_VIEW { dc_view_key(key) } else { dc_page_key(key) }
 }
 

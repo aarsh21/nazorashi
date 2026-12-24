@@ -1,0 +1,584 @@
+namespace naz
+
+pub const A_GP_OPEN: u64 = 480
+pub const A_GP_CLOSE: u64 = 481
+pub const A_GP_MORE: u64 = 482
+pub const A_GP_RETRY: u64 = 483
+pub const K_GP_PAGE: u64 = 485
+pub const T_GP_RISE: u64 = 486
+
+const GP_SHOT_W: i32 = 528
+const GP_SHOT_H: i32 = 297
+const GP_SHORT_TEXT: u64 = 420
+const GP_PAN: f64 = 120.0
+const GP_LAP: i32 = 24
+
+@derive(Copy, Default)
+pub struct GpUi {
+    pub page: u64 = 0
+    pub hero: Hero = Hero {}
+    pub scroll: u64 = 0
+    pub head: u64 = 0
+    pub rise: u64 = 0
+    pub title: u64 = 0
+    pub meta: u64 = 0
+    pub play: u64 = 0
+    pub play_label: u64 = 0
+    pub play_icon: u64 = 0
+    pub fav: u64 = 0
+    pub about: u64 = 0
+    pub note_row: u64 = 0
+    pub note: u64 = 0
+    pub note_go: u64 = 0
+    pub strip_box: u64 = 0
+    pub strip: u64 = 0
+    pub facts: u64 = 0
+    pub words: u64 = 0
+    pub more: u64 = 0
+}
+
+pub struct Gp {
+    pub ui: GpUi = GpUi {}
+    pub open: bool = false
+    pub id: str = ""
+    pub sizes: Map<str, u64> = Map.new()
+    pub measuring: Vec<str> = []
+    pub shown: str = ""
+    pub heroes: Map<str, str> = Map.new()
+    pub rest: Vec<u64> = []
+    pub long: bool = false
+}
+
+priv fn gp_ui() -> GpUi needs { Gtk } { std.hot.with_box_mut<S, GpUi>(st()) { mut s => s.gp.ui } }
+
+pub fn gp_here(s: S) -> bool { s.tab == 0 && s.gp.open }
+
+pub fn gp_showing() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => gp_here(s) } }
+
+priv fn gp_now() -> u64 needs { Gtk } { (Gtk.g_now() / 1_000_000).to_u64() }
+
+priv fn gp_note_path(appid: str) -> str needs { Gtk } { "${art_dir()}/details-$appid.json" }
+
+pub fn install_root(path: str) -> str {
+    let mark = "/steamapps/common/"
+    let at = path.find(mark) ?? 0
+    if at > 0 {
+        let from = at + mark.len()
+        let end = path.find_from("/", from) ?? 0
+        if end > from { return path[0..end].clone() }
+    }
+    if fold(path).ends_with(".appimage") || is_rom(path) { return path.clone() }
+    let dir = folder(path)
+    for _ in 0..4 {
+        let name = fold(base_name(dir))
+        let nested = false
+        for sub in ["bin", "bin32", "bin64", "binaries", "win32", "win64", "x64", "x86", "x86_64"] { if name == sub { nested = true } }
+        if !nested { break }
+        dir = folder(dir)
+    }
+    dir
+}
+
+pub fn can_measure(root: str, home: str) -> bool {
+    if !root.starts_with("/") || home.starts_with(root) || folder(root) == "/" { return false }
+    for shared in ["/usr/", "/bin/", "/etc/", "/proc/", "/sys/", "/dev/"] { if root.starts_with(shared) { return false } }
+    let name = fold(base_name(root))
+    for shared in ["games", "downloads", "desktop", "documents", "applications", "bin", "drive_c", "program files", "program files (x86)", "common", "roms"] { if name == shared { return false } }
+    true
+}
+
+priv fn gp_build() needs { Gtk, Cb } {
+    let d = GpUi {}
+    d.page = Gtk.overlay()
+    Gtk.css(d.page, c"gp")
+    d.hero = hero_new(520)
+    Gtk.valign(d.hero.root, START)
+    let floor = vbox(0, c"gp-floor")
+    Gtk.append(floor, d.hero.root)
+    Gtk.overlay_child(d.page, floor)
+
+    d.scroll = Gtk.scroll()
+    Gtk.scroll_policy(d.scroll, 2, 1)
+    Gtk.m_top(d.scroll, BAR_PX)
+    d.rise = vbox(0, c"gp-rise")
+    d.head = vbox(0, c"gp-head")
+    let leave = Gtk.button()
+    Gtk.css(leave, c"gp-back")
+    Gtk.act(leave, c"app.gp-close")
+    Gtk.tooltip(leave, c"Back to the library (Esc)")
+    let inside = hbox(6, c"back")
+    Gtk.append(inside, glyph_icon(c"go-previous-symbolic", 14))
+    Gtk.append(inside, text(c"Library", c"back-label"))
+    Gtk.button_child(leave, inside)
+    Gtk.halign(leave, START)
+    pad(leave, 10, 0, 0, 28)
+    Gtk.append(d.head, leave)
+    let low = vbox(0, c"gp-top")
+    Gtk.valign(low, END)
+    Gtk.vexpand(low, 1)
+    pad(low, 0, 28, 28, 28)
+    d.title = prose(c"", c"gp-title")
+    Gtk.label_lines(d.title, 3)
+    Gtk.label_ellipsize(d.title, 3)
+    Gtk.append(low, d.title)
+    d.meta = line(c"stage-meta", 3)
+    Gtk.m_top(d.meta, 10)
+    Gtk.append(low, d.meta)
+    Gtk.append(low, gp_acts(mut d))
+    Gtk.append(d.head, low)
+    Gtk.append(d.rise, d.head)
+    Gtk.append(d.rise, gp_sheet(mut d))
+    Gtk.scroll_child(d.scroll, d.rise)
+    Gtk.overlay_add(d.page, d.scroll)
+
+    let keys = Gtk.key_ctl()
+    on(keys, c"key-pressed", Cb.key(), K_GP_PAGE)
+    Gtk.controller(d.page, keys)
+    Gtk.stack_add(ui().pages, d.page, c"game")
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.gp.ui = d }
+}
+
+priv fn gp_acts(mut d: GpUi) -> u64 needs { Gtk } {
+    let acts = hbox(6, c"big-tool")
+    Gtk.m_top(acts, 22)
+    d.play = Gtk.button()
+    Gtk.css(d.play, c"go")
+    Gtk.css(d.play, c"big")
+    let inner = hbox(10, c"play-in")
+    d.play_icon = glyph_icon(c"media-playback-start-symbolic", 16)
+    d.play_label = text(c"Play", c"play-label")
+    Gtk.append(inner, d.play_icon)
+    Gtk.append(inner, d.play_label)
+    Gtk.button_child(d.play, inner)
+    Gtk.append(acts, d.play)
+    d.fav = icon_button(c"non-starred-symbolic", c"Add to favorites (Ctrl+D)", c"app.fav")
+    Gtk.valign(d.fav, CENTER)
+    Gtk.append(acts, d.fav)
+    let more = Gtk.menu_button()
+    Gtk.menu_child(more, glyph_icon(c"view-more-symbolic", 16))
+    Gtk.css(more, c"tool")
+    Gtk.valign(more, CENTER)
+    Gtk.tooltip(more, c"More actions")
+    let m = gp_menu()
+    Gtk.menu_model(more, m)
+    Gtk.g_unref(m)
+    Gtk.append(acts, more)
+    acts
+}
+
+priv fn gp_menu() -> u64 needs { Gtk } {
+    let m = Gtk.g_menu()
+    let a = Gtk.g_menu()
+    Gtk.g_menu_append(a, c"Launch options…", c"app.options")
+    Gtk.g_menu_append(a, c"Look up title and cover", c"app.look-game")
+    Gtk.g_menu_append(a, c"Collections…", c"app.lib-collections")
+    Gtk.g_menu_append(a, c"Move game…", c"app.lib-move")
+    Gtk.g_menu_append(a, c"Add to app menu", c"app.lib-shortcut")
+    let b = Gtk.g_menu()
+    Gtk.g_menu_append(b, c"Remove from library…", c"app.remove")
+    Gtk.g_menu_append(b, c"Uninstall…", c"app.uninstall")
+    Gtk.g_menu_section(m, 0, a)
+    Gtk.g_menu_section(m, 0, b)
+    Gtk.g_unref(a)
+    Gtk.g_unref(b)
+    m
+}
+
+priv fn gp_sheet(mut d: GpUi) -> u64 needs { Gtk } {
+    let col = vbox(0, c"gp-sheet")
+    Gtk.vexpand(col, 1)
+    let tools = hbox(4, c"gp-tools")
+    pad(tools, 14, 28, 0, 16)
+    Gtk.append(tools, button(c"Compatibility", c"plain", c"app.rt-open"))
+    Gtk.append(tools, button(c"Back up saves", c"plain", c"app.lib-saves"))
+    Gtk.append(tools, button(c"Open folder", c"plain", c"app.folder"))
+    Gtk.append(tools, button(c"Edit", c"plain", c"app.edit"))
+    Gtk.append(col, tools)
+
+    d.about = prose(c"", c"gp-lead")
+    Gtk.label_max(d.about, 60)
+    Gtk.halign(d.about, START)
+    pad(d.about, 20, 28, 0, 28)
+    Gtk.append(col, d.about)
+    d.note_row = hbox(16, c"gp-note")
+    pad(d.note_row, 20, 28, 0, 28)
+    d.note = prose(c"", c"copy")
+    Gtk.valign(d.note, CENTER)
+    Gtk.append(d.note_row, d.note)
+    d.note_go = button(c"Try again", c"line", c"app.gp-retry")
+    Gtk.valign(d.note_go, CENTER)
+    Gtk.append(d.note_row, d.note_go)
+    Gtk.append(col, d.note_row)
+
+    d.strip_box = Gtk.scroll()
+    Gtk.scroll_policy(d.strip_box, 1, 2)
+    d.strip = hbox(14, c"shots")
+    pad(d.strip, 26, 28, 14, 28)
+    Gtk.halign(d.strip, START)
+    Gtk.scroll_child(d.strip_box, d.strip)
+    Gtk.append(col, d.strip_box)
+
+    d.facts = Gtk.gp_flow()
+    Gtk.css(d.facts, c"gp-facts")
+    Gtk.gp_flow_even(d.facts, 1)
+    Gtk.gp_flow_pick(d.facts, 0)
+    Gtk.gp_flow_gap(d.facts, 22)
+    Gtk.gp_flow_aside(d.facts, 24)
+    Gtk.gp_flow_least(d.facts, 2)
+    Gtk.gp_flow_most(d.facts, 4)
+    pad(d.facts, 20, 28, 0, 28)
+    Gtk.append(col, d.facts)
+
+    d.words = vbox(0, c"details-words")
+    pad(d.words, 26, 28, 0, 28)
+    Gtk.halign(d.words, START)
+    Gtk.append(col, d.words)
+    d.more = button(c"Read more", c"plain", c"app.gp-more")
+    Gtk.halign(d.more, START)
+    pad(d.more, 10, 0, 0, 16)
+    Gtk.append(col, d.more)
+    let foot = hbox(0, c"gp-foot")
+    Gtk.size_req(foot, -1, 44)
+    Gtk.append(col, foot)
+    col
+}
+
+pub fn gp_open(pointer: bool) needs { Gtk, Cb } {
+    let .Some(g) = selected() else { return }
+    let ready = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.loaded && !s.gp.open && s.dlg.win == 0 }
+    if !ready || Gtk.lib_dialog(ui().win) != 0 { return }
+    if gp_ui().page == 0 { gp_build() }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.gp.open = true
+        s.gp.id = g.id.clone()
+        s.gp.shown = ""
+    }
+    let d = gp_ui()
+    swap_class(d.rise, c"in", !pointer)
+    gp_load(g)
+    gp_sync()
+    dc_scroll_to(d.scroll, true, 0.0)
+    sync_page()
+    let _ = Gtk.focus(d.play)
+    if pointer { let _ = Gtk.g_timeout(20, Cb.timer(), T_GP_RISE) }
+}
+
+pub fn gp_risen() needs { Gtk } { Gtk.css(gp_ui().rise, c"in") }
+
+pub fn gp_leave() needs { Gtk } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.gp.open = false
+        s.gp.id = ""
+    }
+}
+
+priv fn gp_close() needs { Gtk, Cb } {
+    if !gp_showing() { return }
+    dc_forget()
+    gp_leave()
+    sync_page()
+    sync_shelf()
+    let _ = Gtk.focus(ui().grid)
+}
+
+priv fn gp_load(g: Game) needs { Gtk, Cb } {
+    dc_forget()
+    gp_clear()
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dc.id = g.appid.clone()
+        s.dc.game = true
+        s.dc.fail = ""
+    }
+    gp_measure(install_root(g.path))
+    if g.appid.is_empty() { return }
+    let (when, kept) = dc_kept(read_note(gp_note_path(g.appid)), g.appid)
+    if kept is .Some(info) {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.dc.info = .Some(info.clone()) }
+        gp_fill(info)
+    }
+    if settings().online_art && (kept.is_none() || dc_stale(when, gp_now())) {
+        if kept.is_none() { gp_wait() }
+        dc_ask()
+    }
+}
+
+pub fn gp_answered(id: str, info: Option<DcInfo>, said: str) needs { Gtk, Cb } {
+    let .Some(v) = info else {
+        let (_, kept) = dc_kept(read_note(gp_note_path(id)), id)
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.dc.info = kept.clone() }
+        if kept.is_none() { dc_clear(gp_ui().strip) }
+        gp_sync()
+        return
+    }
+    let first = Gtk.first_child(gp_ui().words) == 0 && std.hot.with_box_mut<S, bool>(st()) { mut s => s.dc.shots.is_empty() }
+    let _ = write_note(gp_note_path(id), dc_keep_text(gp_now(), said))
+    if first && gp_showing() { gp_fill(v) }
+    gp_sync()
+}
+
+priv fn gp_wait() needs { Gtk } {
+    let d = gp_ui()
+    for _ in 0..3 {
+        let space = hbox(0, c"gp-wait")
+        Gtk.size_req(space, GP_SHOT_W, GP_SHOT_H)
+        Gtk.append(d.strip, space)
+    }
+}
+
+priv fn gp_clear() needs { Gtk } {
+    let d = gp_ui()
+    dc_clear(d.strip)
+    dc_clear(d.words)
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.gp.rest = []
+        s.gp.long = false
+    }
+}
+
+priv fn gp_fill(info: DcInfo) needs { Gtk, Cb } {
+    let d = gp_ui()
+    gp_clear()
+    dc_scroll_to(d.strip_box, false, 0.0)
+    let same = info.blocks.len() == 1 && info.blocks[0].text == info.about
+    if !same {
+        let size: u64 = 0
+        let rest: Vec<u64> = []
+        for b in info.blocks {
+            let l = dc_block(b)
+            Gtk.append(d.words, l)
+            let heading = b.kind is .Head
+            if size > GP_SHORT_TEXT || (heading && size > GP_SHORT_TEXT / 2) || !rest.is_empty() { rest.push(l) }
+            size += b.text.len()
+        }
+        for l in rest { show(l, false) }
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.gp.rest = rest.clone() }
+    }
+    dc_show_shots(d.strip, info.shots, GP_SHOT_W, GP_SHOT_H, settings().online_art)
+    gp_hero_fetch(info)
+}
+
+priv fn gp_hero_fetch(info: DcInfo) needs { Gtk, Cb } {
+    if info.hero.is_empty() { return }
+    let path = "${art_dir()}/hero-${info.id}${info.hero[info.hero.len() - 4..]}"
+    if is_file(path) {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.gp.heroes.insert(info.id.clone(), path.clone()) }
+        return
+    }
+    let own = if selected() is .Some(g) { is_file(g.hero) } else { true }
+    if own || !settings().online_art { return }
+    let _ = provide { std.mem.Arena } { Gtk.g_mkdirs(cs(art_dir()), 448) }
+    let part = "$path.part"
+    let _ = curl(["--remove-on-error", "--output", part.clone()], dc_hero_url(info.id, info.hero), "30", Job.GpHero { id: info.id.clone(), path: path.clone(), part: part.clone() })
+}
+
+pub fn gp_hero_landed(id: str, path: str, part: str, ok: bool) needs { Gtk, Cb } {
+    if !ok { return }
+    let moved = provide { std.mem.Arena } { Gtk.g_rename(cs(part), cs(path)) } == 0
+    if !moved { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.gp.heroes.insert(id.clone(), path.clone()) }
+    gp_sync()
+}
+
+priv fn gp_measure(root: str) needs { Gtk, Cb } {
+    if !can_measure(root, home()) { return }
+    let wanted = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if s.gp.sizes.contains(root) || s.gp.measuring.contains(root) { return false }
+        s.gp.measuring.push(root.clone())
+        true
+    }
+    if !wanted { return }
+    if !talk(["du", "-sxB1", "--", root.clone()], Job.GpSize { root: root.clone() }) { gp_sized(root, false, "") }
+}
+
+pub fn gp_sized(root: str, ok: bool, said: str) needs { Gtk, Cb } {
+    let bytes: u64 = 0
+    if ok {
+        for i in 0..said.len() {
+            let c = said.byte(i)
+            if c < '0' || c > '9' || i > 17 { break }
+            bytes = bytes * 10 + (c - '0').to_u64()
+        }
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        let left: Vec<str> = []
+        for one in s.gp.measuring { if one != root { left.push(one.clone()) } }
+        s.gp.measuring = move left
+        s.gp.sizes.insert(root.clone(), bytes)
+    }
+    gp_sync()
+}
+
+struct GpFact { name: str, value: str }
+
+priv fn gp_facts(g: Game, info: Option<DcInfo>) -> Vec<GpFact> needs { Gtk } {
+    let out: Vec<GpFact> = []
+    if g.play_seconds > 0 { out.push(GpFact { name: "Played", value: played(g.play_seconds).replace(" played", "") }) }
+    if g.last_played > 0 {
+        let when = ago(g.last_played)
+        out.push(GpFact { name: "Last played", value: if when.starts_with("on ") { when[3..].clone() } else { capital(when) } })
+    }
+    let root = install_root(g.path)
+    let (size, busy) = std.hot.with_box_mut<S, (u64, bool)>(st()) { mut s => (s.gp.sizes.lookup(root) ?? 0, s.gp.measuring.contains(root)) }
+    out.push(GpFact { name: "Size on disk", value: if busy { "Measuring…" } else if size > 0 { size_text(size) } else { "" } })
+    out.push(GpFact { name: "Installed in", value: short(root) })
+    if info is .Some(v) {
+        if v.developer == v.publisher { out.push(GpFact { name: "Developer and publisher", value: v.developer.clone() }) } else {
+            out.push(GpFact { name: "Developer", value: v.developer.clone() })
+            out.push(GpFact { name: "Publisher", value: v.publisher.clone() })
+        }
+        out.push(GpFact { name: "Released", value: if v.coming { "Not released yet" } else { day_of(v.released, c"%-d %B %Y") } })
+        out.push(GpFact { name: "Genres", value: v.genres.clone() })
+        out.push(GpFact { name: "Players", value: v.players.clone() })
+        out.push(GpFact { name: "Controller", value: v.controller.clone() })
+        out.push(GpFact { name: "Steam reviews", value: v.reviews.replace(" from ", "\nfrom ") })
+    }
+    let known: Vec<GpFact> = []
+    for f in out { if !f.value.is_empty() { known.push(f.clone()) } }
+    known
+}
+
+priv fn gp_put_facts(list: Vec<GpFact>) needs { Gtk } {
+    let key = ""
+    for f in list { key.push("${f.name}\t${f.value}\n") }
+    let same = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        let was = s.gp.shown == key
+        s.gp.shown = key.clone()
+        was
+    }
+    if same { return }
+    let d = gp_ui()
+    Gtk.gp_flow_clear(d.facts)
+    for f in list {
+        let cell = vbox(3, c"gp-fact")
+        let label = line(c"small", 3)
+        put(label, f.name)
+        Gtk.append(cell, label)
+        let v = prose(c"", c"gp-value")
+        put(v, f.value)
+        hint(v, f.value)
+        Gtk.label_width(v, 18)
+        Gtk.label_max(v, 24)
+        Gtk.label_lines(v, 3)
+        Gtk.label_ellipsize(v, if f.name == "Installed in" { 2 } else { 3 })
+        Gtk.append(cell, v)
+        let child = Gtk.gp_flow_cell()
+        Gtk.can_focus(child, 0)
+        Gtk.gp_flow_cell_child(child, cell)
+        Gtk.gp_flow_add(d.facts, child)
+    }
+}
+
+pub fn gp_sync() needs { Gtk, Cb } {
+    if !gp_showing() { return }
+    let d = gp_ui()
+    let id = std.hot.with_box_mut<S, str>(st()) { mut s => s.gp.id.clone() }
+    let .Some(g) = game(id) else {
+        gp_close()
+        return
+    }
+    let (info, busy, fail, low, narrow, appid) = std.hot.with_box_mut<S, (Option<DcInfo>, bool, str, bool, bool, str)>(st()) { mut s =>
+        (s.dc.info.clone(), s.dc.busy, s.dc.fail.clone(), s.low, s.narrow, s.dc.id.clone())
+    }
+    if appid != g.appid {
+        gp_load(g)
+        gp_sync()
+        return
+    }
+    let tall: i32 = if low { 270 } else if narrow { 400 } else { 480 }
+    Gtk.size_req(d.head, -1, tall - BAR_PX)
+    hero_height(d.hero, tall + GP_LAP)
+    swap_class(d.title, c"tight", narrow || g.title.len() > 28)
+    put(d.title, if g.title.trim().is_empty() { "Untitled game" } else { g.title.clone() })
+    hint(d.title, g.title)
+    let live = is_running(g.id)
+    let opening = live && is_starting(g.id)
+    let halting = is_stopping(g.id)
+    let work = if is_uninstalling(g.id) { "Uninstalling" } else { lib_work(g.id) }
+    let held = !work.is_empty()
+    let by = if info is .Some(v) { v.developer.clone() } else { "" }
+    let kind = if is_rom(g.path) { "Console game" } else if is_windows(g.path) { "Windows game" } else { "Linux game" }
+    put(d.meta, if held { "$work now" } else if halting { "Stopping now" } else if live { "Running now" } else if is_unsupported(g.path) { EXE_ONLY } else if by.is_empty() { kind } else { by })
+    put(d.play_label, if held { work } else if halting { "Stopping" } else if opening { "Starting" } else if live { "Stop" } else { "Play" })
+    Gtk.icon_set(d.play_icon, if held || halting || opening { c"content-loading-symbolic" } else if live { c"media-playback-stop-symbolic" } else { c"media-playback-start-symbolic" })
+    let stops = live && !opening && !held
+    Gtk.act(d.play, if stops { c"app.stop" } else { c"app.play" })
+    swap_class(d.play, c"go", !stops)
+    swap_class(d.play, c"line", stops)
+    enable(d.play, !held && !halting && !opening && (live || !is_unsupported(g.path)))
+    enable(d.fav, !held)
+    swap_class(d.fav, c"kept", g.favorite)
+    Gtk.icon_set(Gtk.first_child(d.fav), if g.favorite { c"starred-symbolic" } else { c"non-starred-symbolic" })
+    hint(d.fav, if g.favorite { "Remove from favorites (Ctrl+D)" } else { "Add to favorites (Ctrl+D)" })
+
+    let waiting = busy && info.is_none()
+    let about = if info is .Some(v) { v.about.clone() } else { "" }
+    put(d.about, about)
+    show(d.about, waiting || !about.is_empty())
+    Gtk.size_req(d.about, -1, if waiting { 78 } else { -1 })
+    let unmatched = g.appid.is_empty()
+    show(d.note_row, !waiting && info.is_none() && (unmatched || !fail.is_empty()))
+    put(d.note, if unmatched { "This game isn't matched with a store page yet." } else { fail })
+    Gtk.button_label(d.note_go, if unmatched { c"Find its match" } else { c"Try again" })
+    Gtk.act(d.note_go, if unmatched { c"app.look-game" } else { c"app.gp-retry" })
+    let pictures = if info is .Some(v) { !v.shots.is_empty() } else { waiting }
+    show(d.strip_box, pictures)
+    gp_put_facts(gp_facts(g, info))
+    let (more, long) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (!s.gp.rest.is_empty(), s.gp.long) }
+    show(d.more, more)
+    show(d.words, info.is_some())
+    Gtk.button_label(d.more, if long { c"Show less" } else { c"Read more" })
+    gp_wear(g)
+}
+
+priv fn gp_wear(g: Game) needs { Gtk, Cb } {
+    let d = gp_ui()
+    let worn = g.clone()
+    if !is_file(g.hero) { worn.hero = std.hot.with_box_mut<S, str>(st()) { mut s => s.gp.heroes.lookup(g.appid) ?? "" } }
+    hero_wear(d.hero, worn)
+    swap_class(d.head, c"lit", !worn.hero.is_empty())
+}
+
+pub fn gp_again() needs { Gtk, Cb } {
+    let again = gp_showing() && std.hot.with_box_mut<S, bool>(st()) { mut s => !s.dc.busy && s.dc.info.is_none() && !s.dc.id.is_empty() }
+    if !again || !settings().online_art { return }
+    let _ = Gtk.focus(gp_ui().play)
+    gp_wait()
+    dc_ask()
+    gp_sync()
+}
+
+priv fn gp_more() needs { Gtk, Cb } {
+    let (rest, long) = std.hot.with_box_mut<S, (Vec<u64>, bool)>(st()) { mut s =>
+        s.gp.long = !s.gp.long
+        (s.gp.rest.clone(), s.gp.long)
+    }
+    for l in rest { show(l, long) }
+    gp_sync()
+}
+
+pub fn gp_action(code: u64) needs { Gtk, Cb } {
+    match code {
+        A_GP_OPEN => gp_open(true),
+        A_DC_OPEN => gp_open(false),
+        A_GP_CLOSE => gp_close(),
+        A_GP_MORE => if gp_showing() { gp_more() },
+        A_GP_RETRY => gp_again(),
+        _ => {},
+    }
+}
+
+pub fn gp_key(key: u32) -> i32 needs { Gtk, Cb } {
+    let o = gp_ui().scroll
+    let page = Gtk.dc_adjust_page(Gtk.dc_down(o)) * 0.9
+    match key {
+        0xFF1B => gp_close(),
+        0xFF52 => dc_scroll_by(o, true, 0.0 - GP_PAN),
+        0xFF54 => dc_scroll_by(o, true, GP_PAN),
+        0xFF55 => dc_scroll_by(o, true, 0.0 - page),
+        0xFF56 => dc_scroll_by(o, true, page),
+        0xFF50 => dc_scroll_to(o, true, 0.0),
+        0xFF57 => dc_scroll_to(o, true, Gtk.dc_adjust_end(Gtk.dc_down(o))),
+        _ => return 0,
+    }
+    1
+}

@@ -18,6 +18,7 @@ pub fn sync_page() needs { Gtk } {
     else if failed { Gtk.stack_show(u.pages, c"fail") }
     else if !loaded { Gtk.stack_show(u.pages, c"blank") }
     else if empty { Gtk.stack_show(u.pages, c"empty") }
+    else if gp_showing() { Gtk.stack_show(u.pages, c"game") }
     else { Gtk.stack_show(u.pages, c"library") }
     hero_bar()
 }
@@ -114,6 +115,7 @@ pub fn sync_stage() needs { Gtk, Cb } {
     show(u.stage_cover, !low)
     hero_wear(u.hero, g)
     Gtk.draw_again(u.stage_cell)
+    gp_sync()
 }
 
 pub fn sync_shelf() needs { Gtk, Cb } {
@@ -125,7 +127,7 @@ pub fn sync_shelf() needs { Gtk, Cb } {
         let was = s.order.clone()
         s.order = ids.clone()
         let kept = s.selected.clone()
-        if !ids.is_empty() && !ids.contains(kept) { s.selected = ids[0].clone() }
+        if !s.gp.open && !ids.is_empty() && !ids.contains(kept) { s.selected = ids[0].clone() }
         s.syncing = true
         (was, ids)
     }
