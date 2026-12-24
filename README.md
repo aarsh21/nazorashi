@@ -49,6 +49,8 @@ This is for installers you got from the shop or publisher, such as GOG’s offli
 
 While a setup runs, you see its current stage, how much it has written and how long it has taken. A percentage appears only for Linux installers that list their full size. **Stop** closes the setup and says what it left behind and where. After a failure, Nazorashi names the step and offers the log and another try.
 
+If Nazorashi closes while a setup runs, the setup carries on. The next time you open Nazorashi, it waits for the setup and adds the game. If the setup was cut off too, for example by a crash, Nazorashi shows the programs it finds and asks which one starts the game, or says what was left behind and offers another try.
+
 By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes`. A prefix is a folder that holds a Windows environment. It is not a security sandbox. Setup output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log`.
 
 ## Play

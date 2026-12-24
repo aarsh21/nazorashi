@@ -55,6 +55,8 @@ struct SetupChoice {
     title: str
     folder: str
     window: bool
+    store: str
+    keep: bool
 }
 
 pub struct SetupRun {
@@ -87,7 +89,7 @@ pub fn setup_doubt(f: SetupFacts) -> str {
     if f.incomplete { "Some of the files next to this setup are still downloading, so it may fail." } else { "" }
 }
 
-pub fn setup_options(r: SetupRun, window: bool) -> str { std.json.encode(SetupChoice { title: r.title.clone(), folder: if r.facts.kind == "linux" { r.facts.folder.clone() } else { "" }, window }) }
+pub fn setup_options(r: SetupRun, window: bool) -> str { std.json.encode(SetupChoice { title: r.title.clone(), folder: if r.facts.kind == "linux" { r.facts.folder.clone() } else { "" }, window, store: r.facts.store.clone(), keep: true }) }
 
 priv fn lasted(secs: u64) -> str {
     if secs < 60 { return "$secs s" }

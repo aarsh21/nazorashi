@@ -237,15 +237,20 @@ priv fn session_write_file(path: str, text: str) needs { std.sys.Fs } fails { st
 
 priv fn session_register(root: str, kind: str, target: str) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let dir = session_dir(root)
-    session_ensure_dir(dir)?
+    let token = session_new_token()
+    session_record(root, kind, target, token)?
+    token
+}
+
+fn session_record(root: str, kind: str, target: str, token: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    session_ensure_dir(session_dir(root))?
     let lock = session_open_lock(root)?
     defer std.sys.Fs.close_quiet(move lock)
     let pid = std.sys.Process.pid().to_u64()
     let .Some(own) = session_proc(pid) else {
         fail std.sys.io(std.sys.IoKind.Invalid, "/proc/self/stat")
     }
-    let token = session_new_token()
     let record = SessionRecord {
         token: token.clone()
         kind: kind.clone()
@@ -256,7 +261,6 @@ priv fn session_register(root: str, kind: str, target: str) -> str
         started: std.sys.Clock.now()
     }
     session_write_file(session_record_path(root, token), std.json.encode(record))?
-    token
 }
 
 priv fn session_unregister(root: str, token: str) needs { std.sys.Fs } {
@@ -281,7 +285,7 @@ priv fn session_write_stop(root: str, token: str) needs { std.sys.Fs } fails { s
 }
 
 priv fn session_try_stop(root: str, kind: str, target: str) -> bool
-    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let dir = session_dir(root)
     let present: Result<bool, std.sys.IoError> = try { std.sys.Fs.exists(dir)? }
     let exists = match present {
@@ -313,6 +317,7 @@ priv fn session_try_stop(root: str, kind: str, target: str) -> bool
     }
     if chosen.is_empty() { return false }
     session_write_stop(root, chosen)?
+    if kind == "installer" { note_stopped(root, chosen) }
     true
 }
 

@@ -101,7 +101,7 @@ priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
 }
 
 priv fn slow(req: Req) -> bool {
-    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install" || args[1] == "runner-install" || args[1] == "move-game" || args[1] == "runtime-setup" || args[1].starts_with("update-")) }
+    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install" || args[1] == "install-wait" || args[1] == "runner-install" || args[1] == "move-game" || args[1] == "runtime-setup" || args[1].starts_with("update-")) }
     false
 }
 
@@ -113,6 +113,7 @@ priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
     s.tool(.List, ["engine", "list"])
     s.tool(.Doctor, ["engine", "doctor"])
+    look_for_unfinished(mut s)
     settings_start(mut s)
     s
 }

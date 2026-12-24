@@ -37,6 +37,7 @@ pub enum InstallTag {
     Sized { path: str }
     Read { path: str, folder: str }
     Ticked
+    Pending
     Ran
     Halted
 }
@@ -52,6 +53,15 @@ pub struct Find {
     pub hero: str = ""
     pub launch: str = ""
     pub cwd: str = ""
+}
+
+@derive(std.Json)
+struct PendingSetup {
+    setup: str
+    title: str
+    store: str
+    kind: str
+    window: bool
 }
 
 @derive(std.Json)
@@ -233,6 +243,22 @@ priv fn run_setup(mut s: S, window: bool) {
     watch_setup(mut s)
 }
 
+pub fn look_for_unfinished(mut s: S) { s.tool(.Install { tag: .Pending }, ["engine", "install-pending"]) }
+
+priv fn rejoin_setup(mut s: S, p: PendingSetup) {
+    if !s.install.running.is_empty() || !s.install.setup.path.is_empty() || s.install.total > 0 { return }
+    s.install.setup = SetupRun { path: p.setup.clone(), title: p.title.clone(), known: true, window: p.window, facts: SetupFacts { title: p.title.clone(), kind: p.kind.clone(), store: p.store.clone() } }
+    s.install.running = p.setup.clone()
+    s.install.stopping = false
+    s.install.place = .Setup
+    s.tool(.Install { tag: .Ran }, ["engine", "install-wait", p.setup.clone()])
+    watch_setup(mut s)
+}
+
+priv fn forget_setup(mut s: S) {
+    if !s.install.setup.path.is_empty() { s.tool(.Quiet { why: "The setup couldn't be put away" }, ["engine", "install-forget", s.install.setup.path.clone()]) }
+}
+
 priv fn end_setup(mut s: S, move end: SetupEnd, wrong: str) {
     s.install.setup.ended = true
     s.install.setup.stopped = s.install.stopping
@@ -240,6 +266,7 @@ priv fn end_setup(mut s: S, move end: SetupEnd, wrong: str) {
     s.install.setup.wrong = wrong.clone()
     if s.tab != .Install { s.say(if s.install.stopping { "The setup was stopped" } else { "${s.install.setup.title} wasn't installed" }, !s.install.stopping) }
     s.install.stopping = false
+    forget_setup(mut s)
 }
 
 priv fn find_goal(s: S) -> f32 {
@@ -293,6 +320,7 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
         },
         .Choose { path } => add_program(mut s, path),
         .Forget => {
+            if !s.install.programs.is_empty() { forget_setup(mut s) }
             s.install.programs = []
             s.install.setup = SetupRun {}
         },
@@ -388,6 +416,10 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             let got = if ok { (try std.json.decode<SetupProgress>(out)).ok() } else { Option<SetupProgress>.None }
             if move got is .Some(p) { if !p.step.is_empty() { s.install.setup.progress = p } }
             watch_setup(mut s)
+        },
+        .Pending => {
+            let left = (try std.json.decode<Vec<PendingSetup>>(out)).ok() ?? []
+            if !left.is_empty() { rejoin_setup(mut s, left[0]) }
         },
         .Ran => {
             s.install.running = ""
