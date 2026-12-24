@@ -234,7 +234,12 @@ priv fn gp_sheet(mut d: GpUi) -> u64 needs { Gtk } {
 
     d.words = vbox(0, c"details-words")
     pad(d.words, 26, 28, 0, 28)
-    Gtk.append(col, d.words)
+    let column = Gtk.clamp()
+    Gtk.clamp_max(column, 800)
+    Gtk.set_clamp_tight(column, 800)
+    Gtk.clamp_child(column, d.words)
+    Gtk.halign(column, START)
+    Gtk.append(col, column)
     d.more = button(c"Read more", c"plain", c"app.gp-more")
     Gtk.halign(d.more, START)
     pad(d.more, 10, 0, 0, 16)
