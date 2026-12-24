@@ -29,6 +29,7 @@ pub struct Doctor {
     pub installer_log: str
 }
 
+@derive(std.Json, Eq)
 struct Candidate {
     path: str
     bytes: u64
@@ -661,6 +662,9 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
                     if g.path == game.path || (g.source == "Steam" && g.appid == game.appid) { return false }
                 }
             }
+            for g in games {
+                if !game.source.is_empty() && g.source == game.source && g.path == game.path && g.prefix == game.prefix && g.launch == game.launch && g.cwd == game.cwd { return false }
+            }
             game.id = new_id(games)?
             games.push(move game)
         },
@@ -831,6 +835,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
         .Err(e) => fail EngineError { text: "The installer session couldn't be started: ${e.kind.message()}" },
     }
     defer finish_installer(storage.root, session_token)
+    note_begun(storage, setup_raw, session_token)
     if own { install_target(storage, prefix, 0, 0) }
     if installer_stop_requested(storage.root, session_token) {
         fail EngineError { text: STOPPED }
@@ -852,6 +857,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
     let links = link_files(prefix)
     install_target(storage, prefix, folder_bytes(std.path.join(prefix, "drive_c")), 0)
     install_phase(storage, "setup")
+    note_running(storage, setup_raw, prefix, own, before, links)
     let problem = ""
     let result: Result<RunOutcome, std.sys.IoError> = try { run_installer_session(storage.root, session_token, move cmd)? }
     match result {
@@ -1032,6 +1038,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if runtime_cli(args)? { return }
     if library_cli(args)? { return }
     if recipe_cli(args)? { return }
+    if setup_note_cli(args)? { return }
     if args[0] == "runner-install" {
         if args.len() != 2 { fail EngineError { text: "Usage: runner-install ge-proton|wine-ge" } }
         let guard = acquire(storage_paths()?, "runner-install", .ExclusiveNonBlocking) catch {
@@ -1104,6 +1111,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         defer std.sys.Fs.close_quiet(move gate)
         if args.len() != 5 && args.len() != 7 && args.len() != 10 { fail EngineError { text: "Usage: add PATH TITLE PREFIX COVER [LAUNCH CWD [SOURCE APPID HERO]]" } }
         update_library("", .Add { input: fields(args, 1) })?
+        note_added(storage_paths()?, args[1])
         return
     }
     if args[0] == "edit" {

@@ -97,7 +97,6 @@ pub struct S {
     pub scroll_to: Option<f32> = .None
     pub place: f32 = 0.0
     pub list_place: f32 = 0.0
-    pub busy: u64 = 0
     pub out: Vec<Req> = []
     pub proton: ProtonState = ProtonState {}
     pub page: PageState = PageState {}
@@ -117,10 +116,7 @@ pub fn S.is_running(s: S, id: str) -> bool { s.running.contains(id) }
 
 pub fn S.picture(s: S, key: str) -> ui.ImageId { s.pictures.lookup(key) ?? ui.ImageId.none() }
 
-pub fn S.ask(mut s: S, move req: Req) {
-    s.busy += 1
-    s.out.push(move req)
-}
+pub fn S.ask(mut s: S, move req: Req) { s.out.push(move req) }
 
 pub fn S.tool(mut s: S, move tag: Tag, move args: Vec<str>) { s.ask(.Tool { tag: move tag, args: move args }) }
 

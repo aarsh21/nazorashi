@@ -49,6 +49,8 @@ This is for installers you got from the shop or publisher, such as GOG’s offli
 
 While a setup runs, you see its current stage, how much it has written and how long it has taken. A percentage appears only for Linux installers that list their full size. **Stop** closes the setup and says what it left behind and where. After a failure, Nazorashi names the step and offers the log and another try.
 
+If Nazorashi closes while a setup runs, the setup carries on. The next time you open Nazorashi, it waits for the setup and adds the game. If the setup was cut off too, for example by a crash, Nazorashi shows the programs it finds and asks which one starts the game, or says what was left behind and offers another try.
+
 By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes`. A prefix is a folder that holds a Windows environment. It is not a security sandbox. Setup output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log`.
 
 ## Play
@@ -77,7 +79,7 @@ Open a game to find these actions. The last three are hidden while it runs.
   - **Open folder** opens the game’s folder.
   - **Log** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder. After a failed start, the game’s page also offers **See what went wrong**.
   - **Add to app menu** adds an entry that starts the game without opening Nazorashi.
-  - **Move to another folder** shows both locations, the size and the free space before it moves anything. On another drive it copies the game first and deletes the original once the copy is complete. If the move is interrupted, the game still starts. A partial copy can stay behind in a folder named `.nazorashi-move-…` at the destination, which you can delete. The game must be an AppImage, a single ROM, or in a folder named after it inside a folder called `Games`.
+  - **Move to another folder** shows both locations, the size and the free space before it moves anything. On another drive it copies the game first and deletes the original once the copy is complete. If the move is interrupted, the game still starts. Nazorashi removes the partial copy the next time it starts or moves a game to another drive. It leaves the copy alone, and tells you where it is, if the folder holds anything Nazorashi didn’t copy. The game must be an AppImage, a single ROM, or in a folder named after it inside a folder called `Games`.
   - **Windows components** installs Visual C++, DirectX 9, .NET 4.8, fonts, DXVK or VKD3D with winetricks. It appears for Windows games when winetricks is installed.
 - **Save backups** copies a save folder you choose to another folder or an rclone remote. You start each backup yourself. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
 - **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nazorashi. If the files can’t be removed safely, Nazorashi says why and leaves them.
@@ -203,7 +205,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `make check` | Blood checks, lint and desktop file validation |
 | `make test` | Blood unit tests |
 | `make smoke` | Offline engine and catalog tests |
-| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver |
+| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver, then runs six games at once and checks that the window stays idle |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |
 | `make transfer-test` | Isolated metadata, file selection, rate limits, pause, resume and shutdown |
 | `make package` | Linux archive, installer and SHA-256 checksums under `dist/` |
@@ -212,6 +214,6 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `sh tests/package.sh` | Extract, verify, install and remove the archive |
 | `sh tests/debian.sh` | Install, open and purge the Debian package in a clean Docker container |
 
-Tests use jq and bsdtar. The window test needs cage, grim and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
+Tests use jq and bsdtar. The window test needs cage, grim, wtype and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).

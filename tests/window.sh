@@ -33,11 +33,14 @@ while test "$tries" -lt 40; do
     tries=$((tries + 1))
 done
 INSIDE
-env -u DISPLAY -u WAYLAND_DISPLAY -u LD_LIBRARY_PATH -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
-    HOME="$root/home" XDG_RUNTIME_DIR="$root/run" NAZORASHI_OFFLINE=1 \
-    VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" \
-    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
-    timeout 60 cage -- sh "$root/inside" "$launcher" "$root" >"$root/cage" 2>&1 || true
+session() {
+    env -u DISPLAY -u WAYLAND_DISPLAY -u LD_LIBRARY_PATH -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
+        HOME="$root/home" XDG_RUNTIME_DIR="$root/run" NAZORASHI_OFFLINE=1 \
+        VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" \
+        WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+        timeout 90 cage -- sh "$1" "$launcher" "$root" >"$root/cage" 2>&1 || true
+}
+session "$root/inside"
 if ! test -s "$root/drawn"; then
     cat "$root/cage" "$root/log" >&2 || true
     echo 'The window did not open or drew nothing.' >&2
@@ -45,3 +48,47 @@ if ! test -s "$root/drawn"; then
 fi
 if test -n "${SCREENSHOT:-}"; then cp "$root/window.ppm" "$SCREENSHOT"; fi
 echo 'The installed app opened a window and drew its first screen.'
+
+command -v wtype >/dev/null || { echo 'Install wtype to test running games.' >&2; exit 1; }
+engine="$(dirname "$launcher")/nazorashi-engine"
+mkdir -p "$root/games" "$root/home/.local/share/nazorashi"
+echo '{"theme":"dark","online_art":false,"proton_ratings":false}' >"$root/home/.local/share/nazorashi/settings.json"
+for n in 1 2 3 4 5 6; do
+    printf '#!/bin/sh\necho $$ >"$HOME/game%s.pid"\nexec sleep 60\n' "$n" >"$root/games/game$n"
+    chmod +x "$root/games/game$n"
+    env -u XDG_DATA_HOME HOME="$root/home" "$engine" add "$root/games/game$n" "Game $n" '' ''
+done
+cat >"$root/play" <<'INSIDE'
+#!/bin/sh
+set -eu
+"$1" >"$2/log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; for file in "$HOME"/game*.pid; do kill "$(cat "$file")" 2>/dev/null || true; done' EXIT
+ticks() { awk '{print $14 + $15}' "/proc/$pid/stat"; }
+running() { find "$HOME" -maxdepth 1 -name 'game*.pid' -size +0 | wc -l; }
+sleep 5
+wtype -k Right -k Left
+for n in 1 2 3 4 5 6; do
+    wtype -k Return
+    tries=0
+    while test "$(running)" -lt "$n" && test "$tries" -lt 50; do sleep 0.1; tries=$((tries + 1)); done
+    wtype -k Right
+    sleep 0.3
+done
+running >"$2/started"
+sleep 3
+before=$(ticks)
+sleep 5
+echo $((($(ticks) - before) * 100 / 5 / $(getconf CLK_TCK))) >"$2/busy"
+INSIDE
+session "$root/play"
+if ! test -s "$root/busy" || test "$(cat "$root/started")" -ne 6; then
+    cat "$root/cage" "$root/log" >&2 || true
+    echo "Only $(cat "$root/started" 2>/dev/null || echo 0) of 6 games started side by side." >&2
+    exit 1
+fi
+if test "$(cat "$root/busy")" -ge 20; then
+    echo "The window used $(cat "$root/busy")% of a core while games ran." >&2
+    exit 1
+fi
+echo "Six games ran side by side while the window used $(cat "$root/busy")% of a core."

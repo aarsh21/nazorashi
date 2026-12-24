@@ -31,6 +31,8 @@ struct SetupOptions {
     title: str = ""
     folder: str = ""
     window: bool = false
+    store: str = ""
+    keep: bool = false
 }
 
 priv fn emulator_media(path: str) -> bool {

@@ -42,8 +42,9 @@ if [ -f "$root/kill-copy" ]; then
     rm "$root/kill-copy"
     last=
     for arg in "\$@"; do last=\$arg; done
-    mkdir -p "\$last"
-    printf 'partial' > "\$last/partial.part"
+    "$real_cp" "\$@"
+    rm "\$last/saves/slot"
+    printf '#!' > "\$last/bin/game"
     kill -9 "\$PPID"
     exit 1
 fi
@@ -110,6 +111,8 @@ assert_no_staging() {
     fi
     test "$(cat "$target/.nazorashi-move-keep/sentinel")" = keep
 }
+
+partial_copy() { find "$cross_target" -maxdepth 1 -name '.nazorashi-move-*' ! -name '.nazorashi-move-keep' -print; }
 
 make_game() {
     title=$1
@@ -353,8 +356,50 @@ if [ -n "$cross_root" ]; then
         test "$(cat "$dir/saves/slot")" = "saved $title"
         plays "$id"
         "$engine" list | jq -e --arg path "$dir/bin/game" --arg id "$id" '.[] | select(.id == $id) | .path == $path' >/dev/null
-        find "$cross_target" -maxdepth 1 -name '.nazorashi-move-*' ! -name '.nazorashi-move-keep' -exec rm -rf {} +
+        test -n "$(partial_copy)"
+        "$engine" tidy
+        assert_no_staging "$cross_target"
+        "$engine" tidy
     done
+    test ! -e "$cross_target/Across kill-copy"
+
+    title='Left Alone'
+    dir="$root/Games/$title"
+    make_game "$title"
+    id=$(game_id "$dir/bin/game")
+    token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
+    interrupt kill-copy "$id" "$cross_target" "$token"
+    "$real_mv" "$cross_target" "$cross_target away"
+    "$engine" tidy
+    mkdir "$cross_target"
+    "$engine" tidy
+    rmdir "$cross_target"
+    "$real_mv" "$cross_target away" "$cross_target"
+    left=$(partial_copy)
+    printf mine > "$left/item/saves/mine"
+    refuse tidy
+    test "$(cat "$left/item/saves/mine")" = mine
+    "$engine" tidy
+    test "$(cat "$left/item/saves/mine")" = mine
+    rm -rf "$left"
+    token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
+    if [ "$uid" -ne 0 ]; then
+        interrupt kill-copy "$id" "$cross_target" "$token"
+        left=$(partial_copy)
+        chmod a-w "$left/item/bin"
+        "$engine" tidy
+        test -e "$left/item/bin/game"
+        chmod u+w "$left/item/bin"
+        "$engine" tidy
+        assert_no_staging "$cross_target"
+    fi
+    interrupt kill-copy "$id" "$cross_target" "$token"
+    test -n "$(partial_copy)"
+    "$engine" move-game "$id" "$cross_target" "$token"
+    test ! -e "$dir"
+    plays "$id"
+    assert_no_staging "$cross_target"
+    test -z "$(ls "$XDG_DATA_HOME/nazorashi/moves")"
 
     title='Nested Saves'
     dir="$root/Games/$title"

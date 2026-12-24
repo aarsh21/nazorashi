@@ -147,4 +147,88 @@ wait "$job" || code=$?
 test "$code" = 3
 expect "$(cat "$root/end")" --arg d "$HOME/Games/Slow Copy" '.step == "setup" and .folder == $d and .left == 100000'
 expect "$("$engine" inspect "$root/slow.sh" '')" --arg d "$HOME/Games/Slow Copy 2" '.folder == $d and .occupied == false'
-echo 'Separate prefixes, installed programs, late setup children, GOG start tasks, a stand-in Linux installer, progress, errors and stopping passed.'
+kept() { "$engine" install "$1" '' "$(jq -cn --arg t "$2" '{title: $t, store: "Shop", keep: true}')"; }
+wait_for() {
+    tries=0
+    until "$@" >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        test "$tries" -lt 100 || { echo "Gave up waiting for: $*" >&2; exit 1; }
+        sleep 0.1
+    done
+}
+pending() { "$engine" install-pending | jq -e "$@" >/dev/null; }
+rm "$data/settings.json"
+pending '. == []'
+installer left <<'RUN'
+touch "$HOME/left-started"
+while test ! -e "$HOME/left-go"; do sleep 0.05; done
+mkdir -p "$WINEPREFIX/drive_c/Left"
+printf game > "$WINEPREFIX/drive_c/Left/Left.exe"
+RUN
+setup="$root/left/setup.exe"
+mkfifo "$root/pipe"
+kept "$setup" Left >"$root/pipe" & job=$!
+exec 3<"$root/pipe"
+wait_for test -e "$HOME/left-started"
+exec 3<&-
+pending --arg s "$setup" '. == [{setup: $s, title: "Left", store: "Shop", kind: "windows", window: false}]'
+if kept "$setup" Left 2>"$root/wrong"; then exit 1; fi
+grep -q 'already running' "$root/wrong"
+"$engine" install-forget "$setup"
+pending 'length == 1'
+"$engine" install-wait "$setup" >"$root/rejoined" & again=$!
+touch "$HOME/left-go"
+wait "$job" || true
+wait "$again"
+best="$data/prefixes/left/drive_c/Left/Left.exe"
+expect "$(cat "$root/rejoined")" --arg b "$best" '.best == $b and .problem == ""'
+expect "$("$engine" install-wait "$setup")" --arg b "$best" '.best == $b'
+for turn in first second; do "$engine" add "$best" Left "$data/prefixes/left" '' '' '' Shop '' ''; done
+expect "$("$engine" list)" --arg b "$best" '[.[] | select(.path == $b)] | length == 1'
+pending '. == []'
+installer crashed <<'RUN'
+( exec -a 'Z:\\setup\\copy.exe' sh -c 'touch "$HOME/crash-started"; while test ! -e "$HOME/crash-go"; do sleep 0.05; done; mkdir -p "$WINEPREFIX/drive_c/Crashed"; printf game > "$WINEPREFIX/drive_c/Crashed/Crashed.exe"' ) &
+wait
+RUN
+setup="$root/crashed/setup.exe"
+crash() {
+    rm -f "$HOME/crash-started" "$HOME/crash-go"
+    "$engine" install "$setup" '' '{"title":"Crashed","keep":true}' >/dev/null 2>&1 & job=$!
+    wait_for test -e "$HOME/crash-started"
+    kill -KILL "$job"
+    wait "$job" 2>/dev/null || true
+    pending 'length == 1'
+}
+crash
+"$engine" install-wait "$setup" >"$root/rejoined" & again=$!
+wait_for sh -c '"$0" install-progress | jq -e ".step == \"setup\""' "$engine"
+touch "$HOME/crash-go"
+wait "$again"
+expect "$(cat "$root/rejoined")" '.best == "" and (.programs | length) == 1 and (.problem | contains("interrupted"))'
+pending 'length == 1'
+"$engine" install-forget "$setup"
+pending '. == []'
+rm -rf "$data/prefixes/crashed"
+crash
+"$engine" install-wait "$setup" >/dev/null 2>&1 & again=$!
+wait_for "$engine" stop installer
+code=0
+wait "$again" || code=$?
+test "$code" = 3
+pending '. == []'
+installer gone </dev/null
+mkdir -p "$data/setups"
+printf 'not json' > "$data/setups/damaged.json"
+if kept "$root/gone/setup.exe" Gone >/dev/null; then pending 'length == 1'; else exit 1; fi
+native cut 'Cut Short' <<'RUN'
+kill -KILL "$(cat "$HOME/cut-engine")"
+exit 4
+RUN
+sh -c 'echo $$ > "$HOME/cut-engine"; exec "$0" install "$1" "" "{\"title\":\"Cut Short\",\"keep\":true}"' "$engine" "$root/cut.sh" >/dev/null 2>&1 || true
+pending --arg s "$root/cut.sh" '.[0] | .setup == $s and .kind == "linux"'
+if "$engine" install-wait "$root/cut.sh" >"$root/end" 2>"$root/wrong"; then exit 1; fi
+expect "$(cat "$root/end")" --arg d "$HOME/Games/Cut Short" '.step == "setup" and .folder == $d and .left == 0'
+grep -q 'interrupted' "$root/wrong"
+"$engine" install-forget "$root/cut.sh"
+pending 'length == 1'
+echo 'Separate prefixes, installed programs, late setup children, GOG start tasks, a stand-in Linux installer, progress, errors, stopping and unfinished setups passed.'

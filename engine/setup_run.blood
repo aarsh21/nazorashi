@@ -8,10 +8,11 @@ const PROGRESS_PAUSE_NS: u64 = 900000000
 const FOLDER_ENTRIES_MAX: u64 = 1000000
 const FOLDER_VARIABLE: str = "NAZORASHI_FOLDER"
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 struct InstallWatch {
     step: str = "prepare"
     started: u64 = 0
+    began: i64 = 0
     folder: str = ""
     base: u64 = 0
     total: u64 = 0
@@ -105,24 +106,27 @@ priv fn install_cli(args: Vec<str>)
     if args.len() != 3 && args.len() != 4 { fail EngineError { text: "Usage: install SETUP_PATH PREFIX [OPTIONS]" } }
     let (setup, prefix, options) = (args[1].clone(), args[2].clone(), args.get_cloned(3) ?? "")
     let storage = storage_paths()?
+    let config = setup_settings(options)?
+    if !config.keep {
+        install_once(storage, setup, prefix, options, config)?
+        return
+    }
+    let lock = note_lock(storage, setup, .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move lock)
+    note_open(storage, setup, config)?
+    install_once(storage, setup, prefix, options, config)?
+}
+
+priv fn install_once(storage: Storage, setup: str, prefix: str, options: str, config: SetupOptions)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.tasks.Tasks } fails { EngineError } {
     let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
     defer std.sys.Fs.close_quiet(move gate)
     ensure_private_dir(storage.root)?
-    watch_save(storage, InstallWatch { started: wall_seconds() })
+    watch_save(storage, InstallWatch { started: wall_seconds(), began: std.sys.Clock.wall().ns })
     defer { let _ = session_remove_file(watch_path(storage)) }
-    let done: Result<InstallReport, EngineError> = try {
-        if ascii_ends_with(setup, ".sh") { install_native(storage, setup, setup_settings(options)?)? } else { install_setup(setup, prefix, options)? }
-    }
-    match done {
-        .Ok(report) => write_json(report)?,
-        .Err(EngineError { text }) => {
-            let watch = watch_load(storage) ?? InstallWatch {}
-            let log = installer_log(storage)
-            let fresh = if (try std.sys.Fs.stat(log)).ok() is .Some(st) { (st.changed.ns / 1000000000).to_u64() >= watch.started } else { false }
-            write_json(InstallEnd { step: watch.step.clone(), folder: watch.folder.clone(), left: written_so_far(watch), log: if fresh { log } else { "" } })?
-            fail EngineError { text }
-        },
-    }
+    tell_setup(storage, setup, try {
+        if ascii_ends_with(setup, ".sh") { install_native(storage, setup, config)? } else { install_setup(setup, prefix, options)? }
+    })?
 }
 
 priv fn replace_stdin(path: str) -> bool needs { std.os.Libc } {
@@ -255,8 +259,10 @@ priv fn install_native(storage: Storage, raw: str, config: SetupOptions) -> Inst
         std.sys.IoError { kind, .. } => fail EngineError { text: "The installer session couldn't be started: ${kind.message()}" },
     }
     defer finish_installer(storage.root, token)
+    note_begun(storage, raw, token)
     install_target(storage, folder, folder_bytes(folder), if info.exact { info.need } else { 0 })
     install_phase(storage, "setup")
+    note_running(storage, raw, "", false, [], [])
     let cmd = native_setup_command(setup, shell, folder, config.window)
     let env = env_list(cmd.env)
     env_put(mut env, SETUP_MARK, token)
