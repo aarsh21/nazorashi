@@ -1,0 +1,282 @@
+namespace naz
+
+@derive(Copy, Default)
+pub struct Ui {
+    pub win: u64 = 0
+    pub toasts: u64 = 0
+    pub wordmark: u64 = 0
+    pub tab_library: u64 = 0
+    pub tab_install: u64 = 0
+    pub tab_look: u64 = 0
+    pub scenes: [u64; 3] = [0, 0, 0]
+    pub add_label: u64 = 0
+    pub again: u64 = 0
+    pub run_row: u64 = 0
+    pub wine_label: u64 = 0
+    pub wine_dot: u64 = 0
+    pub wine_body: u64 = 0
+    pub wine_pop: u64 = 0
+    pub pages: u64 = 0
+    pub library: u64 = 0
+    pub fail_text: u64 = 0
+    pub stage: u64 = 0
+    pub stage_art: u64 = 0
+    pub stage_row: u64 = 0
+    pub stage_cover: u64 = 0
+    pub stage_cell: u64 = 0
+    pub stage_pic: u64 = 0
+    pub stage_title: u64 = 0
+    pub stage_meta: u64 = 0
+    pub stage_kind: u64 = 0
+    pub play: u64 = 0
+    pub play_label: u64 = 0
+    pub play_icon: u64 = 0
+    pub fav: u64 = 0
+    pub fav_icon: u64 = 0
+    pub filter_all: u64 = 0
+    pub filter_fav: u64 = 0
+    pub shown: u64 = 0
+    pub search: u64 = 0
+    pub sort: u64 = 0
+    pub shelf: u64 = 0
+    pub none_title: u64 = 0
+    pub none_text: u64 = 0
+    pub none_clear: u64 = 0
+    pub grid: u64 = 0
+    pub sel: u64 = 0
+    pub ids: u64 = 0
+    pub add: u64 = 0
+    pub pick: u64 = 0
+    pub prefix_box: u64 = 0
+    pub drop: u64 = 0
+    pub setup_name: u64 = 0
+    pub setup_path: u64 = 0
+    pub scan_note: u64 = 0
+    pub scan_list: u64 = 0
+    pub scan_wrap: u64 = 0
+    pub scan_btn: u64 = 0
+    pub prefix: u64 = 0
+    pub run: u64 = 0
+    pub last: u64 = 0
+    pub run_note: u64 = 0
+    pub run_spin: u64 = 0
+    pub tray: Tray = Tray {}
+    pub look: Look = Look {}
+    pub setup: Setup = Setup {}
+}
+
+@derive(Copy, Default)
+pub struct Look {
+    pub start_repacks: u64 = 0
+    pub start_steam: u64 = 0
+    pub repacks: u64 = 0
+    pub steam: u64 = 0
+    pub browse: u64 = 0
+    pub none_browse: u64 = 0
+    pub prev: u64 = 0
+    pub next: u64 = 0
+    pub store: u64 = 0
+    pub torrent: u64 = 0
+    pub use_game: u64 = 0
+    pub first: u64 = 0
+    pub bar: u64 = 0
+    pub entry: u64 = 0
+    pub popular: u64 = 0
+    pub spin: u64 = 0
+    pub count: u64 = 0
+    pub target: u64 = 0
+    pub target_text: u64 = 0
+    pub pages: u64 = 0
+    pub none_title: u64 = 0
+    pub fail_text: u64 = 0
+    pub ids: u64 = 0
+    pub sel: u64 = 0
+    pub grid: u64 = 0
+    pub art: u64 = 0
+    pub pic: u64 = 0
+    pub cover: u64 = 0
+    pub title: u64 = 0
+    pub by: u64 = 0
+    pub when: u64 = 0
+    pub about: u64 = 0
+    pub have: u64 = 0
+    pub carry: u64 = 0
+}
+
+@derive(Copy, Default)
+pub struct Setup {
+    pub frame: u64 = 0
+    pub art: u64 = 0
+    pub pic: u64 = 0
+    pub size: u64 = 0
+    pub warn: u64 = 0
+    pub games: u64 = 0
+    pub game_list: u64 = 0
+    pub dress: u64 = 0
+    pub downloads: u64 = 0
+    pub back: u64 = 0
+    pub free: u64 = 0
+}
+
+@derive(Copy, Default)
+pub struct Dlg {
+    pub win: u64 = 0
+    pub art: u64 = 0
+    pub pic: u64 = 0
+    pub path: u64 = 0
+    pub path_note: u64 = 0
+    pub title: u64 = 0
+    pub cover: u64 = 0
+    pub cover_note: u64 = 0
+    pub prefix: u64 = 0
+    pub prefix_row: u64 = 0
+    pub options: u64 = 0
+    pub launch: u64 = 0
+    pub cwd: u64 = 0
+    pub cwd_note: u64 = 0
+    pub note: u64 = 0
+    pub save: u64 = 0
+    pub body: u64 = 0
+    pub start: u64 = 0
+}
+
+@derive(Eq)
+pub enum Job {
+    List
+    Doctor
+    Add { title: str }
+    Edit
+    Favorite
+    Remove { title: str }
+    Play { id: str, title: str }
+    Plan { id: str, title: str }
+    Uninstall { id: str, title: str, kind: str }
+    Install
+    Scan { dir: str, turn: u64, quiet: bool }
+    Inspect { path: str, queued: bool }
+    Candidates { setup: str }
+    Lookup { turn: u64 }
+    ListingOpened
+    Magnet
+    TransferDone
+    Art { id: str, path: str }
+}
+
+pub struct S {
+    pub ui: Ui = Ui {}
+    pub dlg: Dlg = Dlg {}
+    pub dlg_id: str = ""
+    pub dlg_guess: str = ""
+    pub dlg_setup: bool = false
+    pub dir: str = ""
+    pub dark: bool = false
+    pub closed: bool = false
+    pub loaded: bool = false
+    pub games: Vec<Game> = []
+    pub order: Vec<str> = []
+    pub selected: str = ""
+    pub query: str = ""
+    pub favorites: bool = false
+    pub sort: u32 = 0
+    pub syncing: bool = false
+    pub pick_new: bool = false
+    pub wine: str = ""
+    pub wine_known: bool = false
+    pub shared_prefix: str = ""
+    pub library: str = ""
+    pub running: Vec<str> = []
+    pub jobs: Map<u64, Job> = Map.new()
+    pub next: u64 = 1
+    pub cards: Map<str, u64> = Map.new()
+    pub covers: Map<str, u64> = Map.new()
+    pub cover_jobs: Map<u64, str> = Map.new()
+    pub setup: str = ""
+    pub found: Vec<str> = []
+    pub scanning: bool = false
+    pub scan_dir: str = ""
+    pub scan_turn: u64 = 0
+    pub held: u64 = 0
+    pub scan_note: str = ""
+    pub packs: Map<str, Pack> = Map.new()
+    pub unread: Vec<str> = []
+    pub reading: bool = false
+    pub sizes: Map<str, u64> = Map.new()
+    pub matched: Map<str, Match> = Map.new()
+    pub carried: Option<Match> = .None
+    pub exes: Vec<str> = []
+    pub installing: bool = false
+    pub installed: bool = false
+    pub install_prefix: str = ""
+    pub scenes: [u64; 3] = [0, 0, 0]
+    pub washes: Map<str, u64> = Map.new()
+    pub removing: str = ""
+    pub planning: str = ""
+    pub leaving: Option<Leaving> = .None
+    pub uninstalling: Vec<str> = []
+    pub fail: str = ""
+    pub tab: u32 = 0
+    pub low: bool = false
+    pub narrow: bool = false
+    pub found_games: Vec<Found> = []
+    pub found_at: u64 = 0
+    pub found_cards: Map<str, u64> = Map.new()
+    pub asked: Option<str> = .None
+    pub asking: bool = false
+    pub steam: bool = false
+    pub page: u64 = 1
+    pub last_page: bool = false
+    pub opening: bool = false
+    pub resolving: bool = false
+    pub download_label: u64 = 0
+    pub confirming: Option<Transfer> = .None
+    pub forward: bool = false
+    pub downloading: bool = false
+    pub stopping: bool = false
+    pub transfer: Option<Transfer> = .None
+    pub tick: u32 = 0
+    pub turn: u64 = 0
+    pub look_fail: str = ""
+    pub fetching: Vec<str> = []
+    pub look_for: str = ""
+    pub look_setup: str = ""
+}
+
+pub fn st() -> u64 needs { Gtk } { Gtk.g_get(Gtk.g_app(), c"naz") }
+
+pub fn is_closed() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.closed } }
+
+pub fn mark_closed() needs { Gtk } { std.hot.with_box_mut<S, ()>(st()) { mut s => s.closed = true } }
+
+pub fn ui() -> Ui needs { Gtk } { std.hot.with_box_mut<S, Ui>(st()) { mut s => s.ui } }
+pub fn dlg() -> Dlg needs { Gtk } { std.hot.with_box_mut<S, Dlg>(st()) { mut s => s.dlg } }
+
+pub fn game(id: str) -> Option<Game> needs { Gtk } {
+    std.hot.with_box_mut<S, Option<Game>>(st()) { mut s =>
+        for i in 0..s.games.len() {
+            if s.games[i].id == id { return .Some(s.games[i].clone()) }
+        }
+        .None
+    }
+}
+
+pub fn selected() -> Option<Game> needs { Gtk } {
+    let id = std.hot.with_box_mut<S, str>(st()) { mut s => s.selected.clone() }
+    game(id)
+}
+
+pub fn is_running(id: str) -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s => s.running.contains(id) }
+}
+
+pub fn is_uninstalling(id: str) -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s => s.uninstalling.contains(id) }
+}
+
+pub fn is_held(id: str) -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        let asked = if s.leaving is .Some(l) { l.id == id } else { false }
+        asked || s.uninstalling.contains(id)
+    }
+}
+
+pub fn is_dark() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.dark } }

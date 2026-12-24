@@ -1,0 +1,133 @@
+namespace naz
+
+pub const CSS: str = r#"
+window {
+  --paper: #FBFAF8; --sheet: #FFFFFF; --raise: #FFFFFF;
+  --ink: #1B1916; --soft: #6D675F; --rule: rgba(40,30,18,.10);
+  --trace: #CC3220; --trace-top: #D93E2A; --trace-low: #C32C1B; --trace-ink: #C32C1B; --on-trace: #FFFFFF;
+  --hover: rgba(40,30,18,.05); --press: rgba(40,30,18,.09); --bad: #B3261A; --focus: #2F5288;
+  --edge: inset 0 0 0 1px rgba(255,255,255,.14), inset 0 1px 0 rgba(255,255,255,.22), 0 1px 2px rgba(90,20,10,.24);
+  --object: 0 0 0 1px rgba(40,30,18,.07), 0 2px 5px rgba(40,30,18,.09);
+  --object-near: 0 0 0 1px rgba(40,30,18,.07), 0 6px 14px rgba(40,30,18,.14);
+  --object-far: 0 0 0 1px rgba(40,30,18,.08), 0 3px 8px rgba(40,30,18,.10), 0 18px 36px rgba(40,30,18,.18);
+  --accent-bg-color: var(--trace); --accent-color: var(--trace-ink); --accent-fg-color: var(--on-trace);
+  --window-bg-color: var(--paper); --window-fg-color: var(--ink);
+  --dialog-bg-color: var(--paper); --dialog-fg-color: var(--ink);
+  --popover-bg-color: var(--raise); --popover-fg-color: var(--ink);
+  --headerbar-bg-color: var(--paper); --headerbar-fg-color: var(--ink);
+  background: var(--paper); color: var(--ink);
+  font-family: "Adwaita Sans", "Inter Variable", "Inter", sans-serif;
+}
+window.night {
+  --paper: #131210; --sheet: #1C1A18; --raise: #23211E;
+  --ink: #F4F1EC; --soft: #A39C92; --rule: rgba(255,246,232,.10);
+  --trace: #D13A27; --trace-top: #DA412D; --trace-low: #C63220; --trace-ink: #FF6E58; --bad: #FF8A78;
+  --hover: rgba(255,246,232,.07); --press: rgba(255,246,232,.12); --focus: #8FB4F0;
+  --edge: inset 0 0 0 1px rgba(255,255,255,.10), inset 0 1px 0 rgba(255,255,255,.16), 0 1px 2px rgba(0,0,0,.4);
+  --object: 0 0 0 1px rgba(255,246,232,.09), 0 2px 5px rgba(0,0,0,.3);
+  --object-near: 0 0 0 1px rgba(255,246,232,.14), 0 6px 14px rgba(0,0,0,.4);
+  --object-far: 0 0 0 1px rgba(255,246,232,.10), 0 18px 36px rgba(0,0,0,.45);
+}
+headerbar { min-height: 54px; box-shadow: none; background: var(--paper); }
+.wordmark { font-size: 11.25pt; font-weight: 650; letter-spacing: -0.2px; }
+
+*:focus-visible { outline: none; }
+button:focus:focus-visible, row:focus:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+row:focus:focus-visible { outline-offset: -3px; }
+expander-widget:focus:focus-visible > box > title { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+entry:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
+
+.tabs button, .filters button {
+  background: none; box-shadow: none; border-radius: 8px; padding: 0 12px; margin: 0;
+  min-height: 32px; font-size: 10.5pt; font-weight: 500; color: var(--soft);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.tabs button:hover, .filters button:hover { color: var(--ink); }
+.tabs button:active, .filters button:active { background: var(--press); }
+.tabs button:checked, .filters button:checked { color: var(--ink); background: var(--press); }
+
+button.tool, button.plain, .plain > button, .tool > button {
+  background: none; box-shadow: none; border-radius: 9px; color: var(--ink);
+  min-height: 34px; padding: 0 12px; font-size: 10.5pt; font-weight: 550;
+  transition: background-color 120ms ease, transform 140ms cubic-bezier(.23,1,.32,1);
+}
+button.tool, .tool > button { min-width: 34px; padding: 0; }
+button.tool:hover, button.plain:hover, .plain > button:hover, .tool > button:hover { background: var(--hover); }
+button.tool:active, button.plain:active, .plain > button:active, .tool > button:active { background: var(--press); transform: scale(.97); }
+button.tool.kept { color: var(--trace-ink); }
+
+button.line {
+  background: var(--press); box-shadow: none; border-radius: 9px; color: var(--ink);
+  min-height: 34px; padding: 0 14px; font-size: 10.5pt; font-weight: 550;
+  transition: background-color 120ms ease, transform 140ms cubic-bezier(.23,1,.32,1);
+}
+button.line:hover { background: color-mix(in srgb, var(--ink) 13%, transparent); }
+button.line:active { transform: scale(.97); }
+
+button.go {
+  background: linear-gradient(to bottom, var(--trace-top), var(--trace-low)); color: var(--on-trace);
+  box-shadow: var(--edge); border-radius: 9px;
+  min-height: 36px; padding: 0 16px; font-size: 10.5pt; font-weight: 600;
+  transition: filter 120ms ease, transform 140ms cubic-bezier(.23,1,.32,1);
+}
+button.go:hover { filter: brightness(1.06); }
+button.go:active { filter: brightness(.95); transform: scale(.97); }
+button.go:disabled { background: var(--press); color: var(--soft); box-shadow: none; filter: none; }
+button.go.big { min-height: 44px; padding: 0 22px 0 18px; font-size: 11.25pt; border-radius: 11px; }
+.big-tool button.tool, .big-tool .tool > button { min-width: 44px; min-height: 44px; border-radius: 11px; }
+
+.stage-title { font-size: 30pt; font-weight: 700; line-height: 1.08; letter-spacing: -1.1px; }
+.stage-meta, .game-meta, .small { font-feature-settings: "tnum"; }
+.stage-meta { font-size: 11.25pt; color: var(--ink); }
+.stage-kind { font-size: 9.75pt; color: var(--soft); }
+.cover { border-radius: 7px; background: var(--hover); box-shadow: var(--object); }
+.stage .cover, .look-side .cover { border-radius: 9px; box-shadow: var(--object-far); }
+
+gridview { background: none; padding: 6px 20px 28px 20px; }
+gridview > child { padding: 0; margin: 0 0 12px 0; background: none; border-radius: 12px; outline: none; }
+gridview > child:hover, gridview > child:selected { background: none; color: var(--ink); }
+.game { padding: 8px; border-radius: 12px; }
+.game .cover { transition: transform 160ms cubic-bezier(.23,1,.32,1), box-shadow 160ms ease; }
+gridview > child:hover .game .cover { transform: translateY(-2px); box-shadow: var(--object-near); }
+gridview > child:active .game .cover { transform: scale(.985); }
+gridview > child:selected .game .cover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--trace); }
+gridview > child:focus:focus-visible .game .cover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 5px var(--trace); }
+gridview > child:not(:selected):focus:focus-visible .game .cover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 5px var(--focus); }
+.game-title { font-weight: 550; font-size: 10.5pt; letter-spacing: -0.1px; }
+.game-meta { font-size: 9.75pt; color: var(--soft); }
+.badge { background: rgba(20,17,14,.78); color: #FFF7EA; border-radius: 7px; padding: 5px; margin: 7px; }
+.badge.text { font-size: 9pt; font-weight: 600; padding: 3px 8px; }
+
+.search { min-height: 34px; border-radius: 9px; background: var(--hover); box-shadow: none; outline-offset: 1px; font-size: 10.5pt; }
+.sort > button { background: none; box-shadow: none; border-radius: 9px; min-height: 34px; color: var(--ink); font-size: 10.5pt; font-weight: 500; }
+.sort > button:hover { background: var(--hover); }
+
+.look-side { border-left: 1px solid var(--rule); }
+
+.display { font-size: 25.5pt; font-weight: 700; line-height: 1.1; letter-spacing: -0.9px; }
+.head { font-size: 15pt; font-weight: 650; line-height: 1.2; letter-spacing: -0.4px; }
+.copy { font-size: 11.25pt; color: var(--soft); line-height: 1.45; }
+.small { font-size: 9.75pt; color: var(--soft); }
+.strong { font-weight: 600; font-size: 10.5pt; }
+.field-name { font-weight: 550; font-size: 10.5pt; }
+expander-widget > box > title { font-weight: 550; font-size: 10.5pt; min-height: 28px; border-spacing: 6px; }
+.bad { color: var(--bad); }
+.log { font-family: monospace; font-size: 9pt; padding: 10px; }
+.log-box { background: var(--hover); border-radius: 9px; }
+
+.scene { opacity: 0; transform: scale(.97); transition: opacity 240ms ease-out, transform 280ms cubic-bezier(.23,1,.32,1); }
+.scene.in { opacity: 1; transform: none; }
+
+toast { background: #23211E; color: #F4F1EC; border-radius: 11px; box-shadow: 0 8px 24px rgba(0,0,0,.24); }
+
+.drop { border-radius: 14px; transition: background-color 150ms ease; }
+.drop:drop(active) { background: var(--press); box-shadow: none; }
+list.found { background: none; box-shadow: none; }
+list.found > row { padding: 9px 12px; border-radius: 9px; }
+list.found > row:hover { background: var(--hover); }
+
+entry { min-height: 36px; border-radius: 9px; background: var(--hover); box-shadow: none; }
+.wine-dot { min-width: 7px; min-height: 7px; border-radius: 4px; background: var(--rule); }
+.wine-dot.ok { background: #3E9B6C; }
+.wine-dot.off { background: var(--trace); }
+"#

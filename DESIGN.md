@@ -1,0 +1,47 @@
+# Nazorashi design rules
+
+Adapted from Open Factor’s guidance on page structure, everyday interactions, typography, touch and motion. Nazorashi owns its colors, artwork and type choices. Keep them in its shared styles. Use the native Linux theme for light and dark preferences.
+
+## The page is the surface
+
+Place content on the page. Group related items with aligned text, size, space and at most one hairline. Avoid outlines on controls, boxes around sections, nested fills and decorative shadows. Reserve elevation for floating controls, dialogs and menus. Keep keyboard focus unmistakable.
+
+Let one edge-to-edge area carry the screen’s subject. In the library, lead with the selected game. In the installer, lead with the current step. Use the player’s own titles and artwork. Covers are images with a title below, without a second container around them.
+
+Keep a common text gutter and let selection feedback reach the edges of a row. Let layouts reflow as windows narrow or text grows. Keep names readable, offer the full value when truncated and reserve space for images and changing numbers.
+
+## Artwork and type
+
+Use a single object to explain an empty screen. The cartridge belongs to the library, the disc to installation and the lens to search. The three share a mountain print and translucent red details. Leave space around them and keep them crisp on both light and dark surfaces. Once the player has games, give their covers priority.
+
+Use a clean sans serif with a restrained change of weight for titles. Keep the baseline and alignment consistent as the screen changes. Avoid handwritten headings, oversized instructional diagrams and repeated calls to action.
+
+## One next action
+
+Give one action visual priority at each step. A selected game offers Play. An empty library offers Add game. An installer advances from choosing a file to running setup to adding the installed game. Keep occasional actions easy to find in a quiet row or menu.
+
+Omit actions that cannot work. If a missing prerequisite blocks the main task, name it and offer a way forward. Show progress where the action started. Preserve the current query, selection and scroll position across refreshes. Avoid modal stacks. Escape should dismiss the current layer and return focus to its trigger.
+
+Keep active transfers visible across tabs in one quiet row. Show the game title, measured progress, speed and peer count. Offer Pause during a transfer, Resume while paused and Review installer on completion. Confirm the destination before connecting to peers. Never start an installer from a completed download without an explicit action.
+
+## Words and numbers
+
+Use one large name or figure to answer the screen’s main question. Keep supporting text quiet, align units with values and use tabular figures for time and changing counts. Format dates naturally, including Today and Yesterday. Use the user’s locale for numbers and plurals.
+
+Use plain sentence case and short verbs. Skip subtitles that repeat the heading, tips, slogans, praise and scolding. An empty state needs a heading, at most one useful sentence and one action. An error should identify the failed step and how to recover. Keep technical output available on request.
+
+Use actual library and process state. Unknown playtime, missing art and unavailable metadata must remain distinguishable from real values. Preserve entered values when a save fails. Confirm success only after persistence succeeds. Reflect edits everywhere immediately and offer undo for reversible changes. Keep removing a library entry separate from deleting game files.
+
+## Input and motion
+
+Use native controls, dialogs, keyboard shortcuts and accessible names. Make the full target interactive. Give drag and drop a keyboard and file chooser equivalent. Keep search, active filters and Clear easy to find. Loading results should never move focus or replace newer input.
+
+Typing, filtering, launching and repeated actions need immediate feedback with no travel. For a press, use a subtle response over 100–150 ms. Keep ordinary transitions under 300 ms and larger overlays under 500 ms. Enter with ease-out, keep timed progress linear and allow an in-flight transition to reverse. Never scale from zero. Reserve expressive motion for rare milestones. When animations are off, preserve state changes, focus and progress without travel.
+
+## Review the running app
+
+- Try an empty library, one game, many games, long titles, missing art and an offline catalog.
+- Check small and large windows, both themes, normal and enlarged text, right-to-left layout and reduced motion.
+- Complete the main flows with a keyboard. Test cancel, repeated actions, a missing file, missing Wine and a failed save.
+- Check on X11 and Wayland. Verify assistive technology separately before claiming support.
+- Remove anything that competes with the next action. If a flourish slows a common task, simplify it.

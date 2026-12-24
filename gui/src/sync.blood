@@ -1,0 +1,176 @@
+namespace naz
+
+const NEVER: u32 = 4294967295
+
+pub fn sync_page() needs { Gtk } {
+    let u = ui()
+    let (tab, loaded, failed, empty) = std.hot.with_box_mut<S, (u32, bool, bool, bool)>(st()) { mut s =>
+        (s.tab, s.loaded, !s.fail.is_empty(), s.games.is_empty())
+    }
+    Gtk.toggle_set(if tab == 1 { u.tab_install } else if tab == 2 { u.tab_look } else { u.tab_library }, 1)
+    show(u.add, tab != 0 || !(failed || (loaded && empty)))
+    if tab == 2 { Gtk.stack_show(u.pages, c"look") }
+    else if tab == 1 { Gtk.stack_show(u.pages, c"install") }
+    else if failed { Gtk.stack_show(u.pages, c"fail") }
+    else if !loaded { Gtk.stack_show(u.pages, c"blank") }
+    else if empty { Gtk.stack_show(u.pages, c"empty") }
+    else { Gtk.stack_show(u.pages, c"library") }
+}
+
+pub fn cover_for(path: str) -> u64 needs { Gtk, Cb } {
+    if path.is_empty() { return 0 }
+    let known = std.hot.with_box_mut<S, Option<u64>>(st()) { mut s => s.covers.lookup(path) }
+    if known is .Some(t) { return t }
+    provide { std.mem.Arena } {
+        let f = Gtk.g_file(cs(path))
+        let stream = Gtk.g_file_read(f, 0, 0)
+        Gtk.g_unref(f)
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.covers.insert(path.clone(), 0) }
+        if stream != 0 {
+            let job = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+                s.next += 1
+                s.cover_jobs.insert(s.next, path.clone())
+                s.next
+            }
+            Gtk.pix_load(stream, 640, 640, 1, 0, Cb.cover(), job)
+            Gtk.g_unref(stream)
+        }
+    }
+    0
+}
+
+pub fn wear(pic: u64, path: str) needs { Gtk, Cb } {
+    let t = cover_for(path)
+    Gtk.picture_set(pic, t)
+    show(pic, t != 0)
+}
+
+pub fn dress(card: u64, g: Game) needs { Gtk, Cb } {
+    put(Gtk.g_get(card, c"title"), g.title)
+    put(Gtk.g_get(card, c"meta"), if g.play_seconds == 0 { "Not played yet" } else { played(g.play_seconds) })
+    show(Gtk.g_get(card, c"heart"), g.favorite)
+    let leaving = is_uninstalling(g.id)
+    put(Gtk.g_get(card, c"run"), if leaving { "Uninstalling" } else { "Running" })
+    show(Gtk.g_get(card, c"run"), leaving || is_running(g.id))
+    wear(Gtk.g_get(card, c"pic"), g.cover)
+    Gtk.draw_again(Gtk.g_get(card, c"art"))
+}
+
+pub fn sync_cards() needs { Gtk, Cb } {
+    let cards = std.hot.with_box_mut<S, Map<str, u64>>(st()) { mut s => s.cards.clone() }
+    let ids: Vec<str> = []
+    for k in cards.keys_view() { ids.push(k.clone()) }
+    for id in ids {
+        if game(id) is .Some(g) { dress(cards.lookup(id) ?? 0, g) }
+    }
+}
+
+priv fn offer_changes(want: bool) needs { Gtk } {
+    for name in [c"edit", c"options", c"look-game", c"remove", c"uninstall"] {
+        let a = Gtk.g_action_find(Gtk.g_app(), name)
+        if a != 0 { Gtk.g_action_enable(a, if want { 1 } else { 0 }) }
+    }
+}
+
+pub fn sync_stage() needs { Gtk, Cb } {
+    let u = ui()
+    let .Some(g) = selected() else { return }
+    let live = is_running(g.id)
+    let leaving = is_uninstalling(g.id)
+    offer_changes(!leaving)
+    put(u.stage_title, if g.title.trim().is_empty() { "Untitled game" } else { g.title.clone() })
+    let when = ago(g.last_played)
+    put(u.stage_meta, if leaving { "Uninstalling now" } else if live { "Running now" } else if when.is_empty() { "Not played yet" } else if g.play_seconds == 0 { "Last played $when" } else { "${played(g.play_seconds)}, last $when" })
+    put(u.stage_kind, if is_windows(g.path) { "Windows" } else { "Linux" })
+    hint(u.stage_kind, g.path)
+    put(u.play_label, if leaving { "Uninstalling" } else if live { "Running" } else { "Play" })
+    Gtk.icon_set(u.play_icon, if live || leaving { c"content-loading-symbolic" } else { c"media-playback-start-symbolic" })
+    let (has_wine, known) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (!s.wine.is_empty(), s.wine_known) }
+    let blocked = is_windows(g.path) && known && !has_wine
+    enable(u.play, !live && !blocked && !leaving)
+    enable(u.fav, !leaving)
+    if blocked && !leaving { put(u.stage_meta, "Needs Wine, which isn't installed") }
+    swap_class(u.fav, c"kept", g.favorite)
+    Gtk.icon_set(u.fav_icon, if g.favorite { c"starred-symbolic" } else { c"non-starred-symbolic" })
+    hint(u.fav, if g.favorite { "Remove from favorites (Ctrl+D)" } else { "Add to favorites (Ctrl+D)" })
+    wear(u.stage_pic, g.cover)
+    let low = std.hot.with_box_mut<S, bool>(st()) { mut s => s.low }
+    show(u.stage_cover, !low)
+    Gtk.draw_again(u.stage_art)
+    Gtk.draw_again(u.stage_cell)
+}
+
+pub fn sync_shelf() needs { Gtk, Cb } {
+    let u = ui()
+    let (old, now) = std.hot.with_box_mut<S, (Vec<str>, Vec<str>)>(st()) { mut s =>
+        let ids: Vec<str> = []
+        for i in shelf(s.games, s.query, s.favorites, s.sort) { ids.push(s.games[i].id.clone()) }
+        let was = s.order.clone()
+        s.order = ids.clone()
+        let kept = s.selected.clone()
+        if !ids.is_empty() && !ids.contains(kept) { s.selected = ids[0].clone() }
+        s.syncing = true
+        (was, ids)
+    }
+    if old != now {
+        provide { std.mem.Arena } {
+            let items: Vec<u64> = []
+            for id in now { items.push(cs(id).as_ptr()) }
+            items.push(0)
+            Gtk.strings_splice(u.ids, 0, Gtk.g_n_items(u.ids), items)
+        }
+    }
+    let at = std.hot.with_box_mut<S, u32>(st()) { mut s =>
+        for i in 0..s.order.len() {
+            if s.order[i] == s.selected { return i.to_u32() }
+        }
+        NEVER
+    }
+    if at != NEVER { Gtk.single_set(u.sel, at) }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.syncing = false }
+    if old != now && at != NEVER { Gtk.grid_scroll(u.grid, at, 0, 0) }
+
+    let (total, query, favorites) = std.hot.with_box_mut<S, (u64, str, bool)>(st()) { mut s =>
+        (s.games.len(), s.query.trim().clone(), s.favorites)
+    }
+    let n = now.len()
+    put(u.shown, if n == total { count(n, "game", "games") } else { "${grouped(n)} of ${count(total, "game", "games")}" })
+    if n > 0 { Gtk.stack_show(u.shelf, c"grid") } else {
+        if query.is_empty() {
+            put(u.none_title, "No favorites yet")
+            put(u.none_text, "Press the star beside a game to keep it here.")
+        } else {
+            put(u.none_title, "Nothing matches “$query”")
+            put(u.none_text, if favorites { "Only favorites are being searched." } else { "Check the spelling, or try fewer words." })
+        }
+        Gtk.stack_show(u.shelf, c"none")
+    }
+    sync_cards()
+    sync_stage()
+}
+
+pub fn sync_wine() needs { Gtk, Cb } {
+    let u = ui()
+    let (wine, known, prefix, library) = std.hot.with_box_mut<S, (str, bool, str, str)>(st()) { mut s =>
+        (s.wine.clone(), s.wine_known, s.shared_prefix.clone(), s.library.clone())
+    }
+    if !known { return }
+    let have = !wine.is_empty()
+    swap_class(u.wine_dot, c"ok", have)
+    swap_class(u.wine_dot, c"off", !have)
+    put(u.wine_label, if have { wine_name(wine) } else { "No Wine" })
+    let body = if have { "Windows games run with ${wine_name(wine)}." } else { "Wine isn't installed, so Windows games and installers can't run. Linux games still can." }
+    if !prefix.is_empty() { body.push("\n\nShared prefix\n${short(prefix)}") }
+    if !library.is_empty() { body.push("\n\nLibrary file\n${short(library)}") }
+    hint(Gtk.parent(Gtk.parent(Gtk.parent(u.wine_label))), if have { wine_name(wine) } else { "No Wine" })
+    put(u.wine_body, body)
+    if !prefix.is_empty() { provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, cs("Shared, ${short(prefix)}")) } }
+    sync_install()
+    sync_stage()
+}
+
+pub fn wine_name(v: str) -> str {
+    let t: str = v.trim().clone()
+    if fold(t).starts_with("wine-") || fold(t).starts_with("wine ") { return "Wine ${t[5..]}" }
+    "Wine $t"
+}

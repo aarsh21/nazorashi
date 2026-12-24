@@ -1,0 +1,13 @@
+Package {
+    name: "nazorashi.transfer"
+    version: "0.1.0"
+    toolchain: "0.0.19"
+    deps: [Dep {
+        name: "btorrent"
+        source: .Git { url: "https://github.com/nexxeln/btorrent.git", branch: "main" }
+        caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+        allow_ffi: true
+    }]
+    grants: [Grant { via: ["btorrent", "tls"], caps: [.Fs] }]
+    ffi: Ffi {}
+}

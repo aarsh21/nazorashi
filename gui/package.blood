@@ -1,0 +1,12 @@
+Package {
+    name: "nazorashi.gui"
+    src: "src"
+    entry: "naz.main"
+    ffi: Ffi {
+        symbols: ["gtk_*", "adw_*", "g_*", "gdk_*", "cairo_*", "pango_*", "naz_*"]
+        linux: Link {
+            libs: ["adwaita-1", "gtk-4", "pangocairo-1.0", "pango-1.0", "cairo", "gdk_pixbuf-2.0", "gio-2.0", "gobject-2.0", "glib-2.0"]
+        }
+    }
+    toolchain: "0.0.22"
+}

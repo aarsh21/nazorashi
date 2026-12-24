@@ -1,0 +1,15 @@
+pkgname=nazorashi
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Linux game library and Wine installer launcher'
+arch=('@ARCH@')
+depends=('glibc>=2.36' 'gtk4>=4.16' 'libadwaita>=1.6' 'pango' 'gdk-pixbuf2' 'glib2' 'cairo')
+optdepends=('wine: Windows games and installers' 'curl: online catalog' 'xdg-utils: open listings and magnet links')
+source=('nazorashi-linux-@ARCH@.tar.gz')
+sha256sums=('@SHA256@')
+options=('!debug' '!strip')
+
+package() {
+    cd "nazorashi-linux-@ARCH@"
+    make install-files DESTDIR="$pkgdir" PREFIX=/usr
+}

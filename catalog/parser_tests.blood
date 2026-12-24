@@ -1,0 +1,112 @@
+namespace catalog
+
+test "only valid first-party repack listings survive" {
+    let body = """
+        <article id="post-12" class="category-lossless-repack">
+        <h1 class="entry-title"><a href="https://fitgirl-repacks.site/test-1/" rel="bookmark">A &#038; B &#8211; 日本</a></h1>
+        <time datetime="2026-03-04T16:00:00"></time>
+        <img class="alignleft" width="150" src="https://img.example/x.jpg" />
+        </article>
+    """
+    let spoof = body.replace("site/", "site.example/")
+    let news = body.replace("lossless-repack", "updates")
+    let rows = listings("$body$spoof$news")
+    assert rows.len() == 1
+    assert rows[0].title == "A & B – 日本"
+    assert rows[0].date == "2026-03-04"
+    assert rows[0].cover == "https://img.example/x.jpg"
+    assert rows[0].url == "https://fitgirl-repacks.site/test-1/"
+    assert listings("").is_empty()
+    assert listings("<article class=\"category-lossless-repack\">").is_empty()
+}
+
+test "listing addresses cannot escape the site" {
+    for invalid in ["file:///etc/passwd", "http://fitgirl-repacks.site/x/", "https://fitgirl-repacks.site/../", "https://fitgirl-repacks.site/%2F/", "https://fitgirl-repacks.site@host/x/", "https://fitgirl-repacks.site/a/?q=/", "https://fitgirl-repacks.site/"] {
+        assert slug(invalid) == ""
+    }
+}
+
+test "invalid numeric character references stay literal" {
+    assert entities("&#0; &#999999999; &#55296; &#x; &#") == "&#0; &#999999999; &#55296; &#x; &#"
+    assert entities("&#128640;") == "🚀"
+}
+
+test "only the article info hash is passed to the desktop" {
+    let hash = "1234567890ABCDEF1234567890abcdef12345678"
+    let link = "<a href=\"magnet:?xt=urn:btih:$hash&#038;ws=http://localhost/\">Download</a>"
+    assert magnet("<article id=\"game\">$link</article>") == "magnet:?xt=urn:btih:$hash"
+    assert magnet("<article id=\"game\"></article>$link").is_empty()
+    let bad = link.replace("ABCDEF", "../xyz")
+    assert magnet("<article >$bad</article>").is_empty()
+}
+
+test "validate cache names and bound image dimensions" {
+    let key = "abcdef0123456789abcdef0123456789.jpg"
+    let url = "https://i1.imageban.ru/out/2026/12/24/$key"
+    assert cover_key(url) == key
+    assert cover_key(url.replace("i1.", "i1.attacker.")).is_empty()
+    assert cover_key(url.replace("2026", "..")).is_empty()
+    assert cover_key(url.replace("jpg", "svg")).is_empty()
+    assert cover_key("https://i歩歩歩歩歩歩歩歩歩歩歩歩歩歩歩歩").is_empty()
+    assert !bounded_jpeg([])
+    assert !bounded_jpeg([255,216,255,192,0,9,8,255,255,255,255,0,0,0,255,217])
+    assert !bounded_jpeg([255,216,255,224,255,255,8,0,1,0,1,0,0,0,255,217])
+}
+
+test "RSS carries search artwork and UTC dates" {
+    let body = """
+        <rss version="2.0"><channel><item>
+        <title>One &#8211; Two</title><link>https://fitgirl-repacks.site/one/</link>
+        <pubDate>Tue, 15 Jun 2021 00:08:40 +0000</pubDate>
+        <category><![CDATA[Lossless Repack]]></category>
+        <img class="alignleft" src="cover.jpg" />
+        </item></channel></rss>
+    """
+    let rows = listings(body)
+    assert rows.len() == 1
+    assert rows[0].title == "One – Two"
+    assert rows[0].date == "2021-06-15"
+    assert rows[0].cover == "cover.jpg"
+    assert listings(body.replace("Lossless Repack", "Announcement")).is_empty()
+    assert rss_date("no date").is_empty()
+}
+
+test "a missing or corrupt cached cover is fetched again" {
+    provide { std.sys.MemFs } {
+        let file = "cached.jpg"
+        assert !cached_image(file)
+        std.sys.Fs.write(file, [255, 216, 255, 192, 0, 9, 8, 0, 15, 0, 21, 1, 0, 0, 255, 217])?
+        assert cached_image(file)
+        std.sys.Fs.write(file, [255, 216, 255, 192])?
+        assert !cached_image(file)
+    }
+}
+
+test "truncated tags never turn into an outgoing URL" {
+    let name = "羽 &#038; Ice"
+    let page = "<article class=\"category-lossless-repack\"><h1 class=\"entry-title\"><a href=\"https://fitgirl-repacks.site/test/\">$name</a></h1>"
+    for n in 0..page.len() {
+        let cut = page.floor_char_boundary(n)
+        assert listings(page[0..cut]).is_empty()
+    }
+    assert listings(page).len() == 1
+}
+
+test "overlong payloads and invalid hashes are rejected" {
+    let hash = "0123456789abcdef0123456789abcdef01234567"
+    for extra in ["?", "🔥", "%20", ";", "/", "f"] {
+        assert magnet("<article ><a href=\"magnet:?xt=urn:btih:$hash$extra\"></a></article>").is_empty()
+    }
+    let heading = "A"
+    for _ in 0..11 { heading.push(heading.clone()) }
+    let page = "<article class=\"category-lossless-repack\"><h1 class=\"entry-title\"><a href=\"https://fitgirl-repacks.site/testing/\">$heading</a></h1>"
+    assert listings(page).is_empty()
+}
+
+test "catalog page numbers never enter the escaped search term" {
+    assert page_url("", 1, true) == "https://fitgirl-repacks.site/category/lossless-repack/"
+    assert page_url("", 2, false) == "https://fitgirl-repacks.site/category/lossless-repack/page/2/"
+    assert page_url("A & B", 1, true) == "https://fitgirl-repacks.site/?s=A%20%26%20B&feed=rss2&cat=5"
+    assert page_url("&paged=5", 2, true) == "https://fitgirl-repacks.site/?s=%26paged%3D5&feed=rss2&cat=5&paged=2"
+    assert page_url("雪", 3, false) == "https://fitgirl-repacks.site/?s=%E9%9B%AA&cat=5&paged=3"
+}

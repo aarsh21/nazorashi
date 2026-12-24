@@ -1,0 +1,502 @@
+namespace engine
+
+priv fn write_exec(path: str, text: str) -> ()
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+    let cmd = std.sys.command("/bin/chmod")
+    std.sys.arg(mut cmd, "755")
+    std.sys.arg(mut cmd, path)
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    match out.status {
+        std.sys.Exit.Code { code } => if code != 0u8 {
+            fail std.sys.io(std.sys.IoKind.Other { code: code.to_i32() }, path)
+        },
+        _ => fail std.sys.io(std.sys.IoKind.Invalid, path),
+    }
+}
+
+priv fn clear_stdio() needs { std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+}
+
+priv fn fake_wine_text() -> str {
+    "#!/bin/sh\nif [ \"$$1\" = \"--version\" ]; then echo wine-test 1.2; exit 0; fi\nif [ -f \"$$HOME/wine-fail\" ]; then exit 7; fi\necho \"$$WINEPREFIX\" > \"$$HOME/wine-run\"\necho \"$$PWD\" >> \"$$HOME/wine-run\"\necho \"$$1\" >> \"$$HOME/wine-run\"\n"
+}
+
+test "names, default titles and JSON shape" {
+    assert default_title("/tmp/My_Game.Name.exe") == "My Game Name"
+    assert default_title("/tmp/Run Game") == "Run Game"
+    assert default_title("/tmp/.exe") == "exe"
+    assert base_name("/a/b/") == "b"
+    assert parent_dir("/a/b c") == "/a"
+    assert parent_dir("/a") == "/"
+    assert is_windows_path("/games/DOOM.EXE")
+    assert !is_windows_path("/games/DOOM.exe.bak")
+    assert !is_windows_path("/games/run")
+    assert is_setup_name("Setup.EXE")
+    assert is_setup_name("setup_game.exe")
+    assert is_setup_name("Setup-Part1.ExE")
+    assert !is_setup_name("setup.exe.bak")
+    assert !is_setup_name("mysetup.exe")
+    assert !is_setup_name("setup_.exe")
+    assert !is_setup_name("setup-.exe")
+    assert !is_setup_name("setup_foo.txt")
+    assert !is_setup_name("setup_vcredist_x64.exe")
+    assert !is_setup_name("setup_directx.exe")
+    assert !is_setup_name("setup_dotnet48.exe")
+    assert !is_setup_name("setup_uninstall.exe")
+    let g = Game {
+        id: "g1"
+        title: "T"
+        path: "/p"
+        prefix: "/w"
+        favorite: true
+        last_played: 12
+        play_seconds: 34
+        cover: "/c"
+    }
+    let text = std.json.encode(g)
+    let legacy = "{\"id\":\"g1\",\"title\":\"T\",\"path\":\"/p\",\"prefix\":\"/w\",\"favorite\":true,\"last_played\":12,\"play_seconds\":34,\"cover\":\"/c\"}"
+    assert std.json.decode<Game>(legacy)? == g
+    assert std.json.decode<Game>(text)? == g
+    assert text.contains("\"launch\":\"\"") && text.contains("\"cwd\":\"\"")
+}
+
+test "library lifecycle, persistence, native and Wine launches" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-life")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let bin = std.path.join(home, "bin")
+        std.sys.Fs.create_dir_mode(bin, 448u32)?
+        write_exec(std.path.join(bin, "wine"), fake_wine_text())?
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("PATH", "$bin:/usr/bin:/bin")
+
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        let game = std.path.join(home, "Run Game")
+        write_exec(game, "#!/bin/sh\npwd > \"${home}/started\"\n")?
+        clear_stdio()
+        assert run_cli(["add", game, "雪", "", ""]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+
+        let library_path = std.path.join(data, "nazorashi/library.json")
+        let lock_path = std.path.join(data, "nazorashi/library.lock")
+        let stored = std.sys.Fs.read_text(library_path)?
+        let stored_games: Vec<Game> = std.json.decode<Vec<Game>>(stored)?
+        assert stored_games.len() == 1u64
+        assert stored_games[0].title == "雪"
+        assert stored_games[0].prefix == ""
+        assert stored_games[0].cover == ""
+        assert !stored_games[0].favorite && stored_games[0].last_played == 0u64 && stored_games[0].play_seconds == 0u64
+        let id = stored_games[0].id.clone()
+        assert id.len() == 36u64 && id.contains("-")
+        let lib_stat = std.sys.Fs.stat(library_path)?
+        assert (lib_stat.mode & 511u16) == 384u16
+        let lock_stat = std.sys.Fs.stat(lock_path)?
+        assert (lock_stat.mode & 511u16) == 384u16
+        let dir_stat = std.sys.Fs.stat(std.path.join(data, "nazorashi"))?
+        assert (dir_stat.mode & 511u16) == 448u16
+
+        clear_stdio()
+        assert run_cli(["doctor"]) == 0u8
+        let doc: Doctor = std.json.decode<Doctor>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert doc.wine == "wine-test 1.2"
+        assert doc.prefix == std.path.join(data, "nazorashi/wineprefix")
+        assert doc.library == library_path
+
+        clear_stdio()
+        assert run_cli(["favorite", id.clone()]) == 0u8
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        let g1: Vec<Game> = std.json.decode<Vec<Game>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert g1.len() == 1u64 && g1[0].favorite
+
+        clear_stdio()
+        assert run_cli(["play", id.clone()]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Fs.read_text(std.path.join(home, "started"))?.trim() == home
+
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        let g2: Vec<Game> = std.json.decode<Vec<Game>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert g2[0].last_played > 0u64
+        let saved_played = g2[0].play_seconds
+
+        let win = std.path.join(home, "Game.exe")
+        std.sys.Fs.write(win, std.bytes.of_str("exe"))?
+        let cover = std.path.join(home, "cover.png")
+        std.sys.Fs.write(cover, [1u8])?
+        let custom = std.path.join(home, "custom prefix")
+        clear_stdio()
+        assert run_cli(["edit", id.clone(), win.clone(), "Edited", custom.clone(), cover.clone()]) == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        let g3: Vec<Game> = std.json.decode<Vec<Game>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert g3[0].title == "Edited"
+        assert g3[0].path == win
+        assert g3[0].prefix == custom
+        assert g3[0].cover == cover
+        assert g3[0].favorite && g3[0].last_played > 0u64 && g3[0].play_seconds == saved_played
+
+        clear_stdio()
+        assert run_cli(["play", id.clone()]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        let run_lines = std.sys.Fs.read_text(std.path.join(home, "wine-run"))?.trim().split("\n")
+        assert run_lines.len() == 3u64
+        assert run_lines[0] == custom
+        assert run_lines[1] == home
+        assert run_lines[2] == win
+
+        clear_stdio()
+        assert run_cli(["remove", id.clone()]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Fs.exists(win)?
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
+        clear_stdio()
+        assert run_cli(["play", id.clone()]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+    }
+}
+
+test "installer and Windows add share the default prefix, with errors kept clean" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-install")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let bin = std.path.join(home, "bin")
+        std.sys.Fs.create_dir_mode(bin, 448u32)?
+        write_exec(std.path.join(bin, "wine"), fake_wine_text())?
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("PATH", "$bin:/usr/bin:/bin")
+        let shared = std.path.join(data, "nazorashi/wineprefix")
+
+        let pack = std.path.join(home, "A Game [FitGirl Repack] ' ; &")
+        std.sys.Fs.create_dir_mode(pack, 448u32)?
+        let setup = std.path.join(pack, "setup.exe")
+        std.sys.Fs.write(setup, std.bytes.of_str("setup"))?
+
+        clear_stdio()
+        assert run_cli(["install", setup.clone(), ""]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        let first = std.sys.Fs.read_text(std.path.join(home, "wine-run"))?.trim().split("\n")
+        assert first.len() == 3u64
+        assert first[0] == shared
+        assert first[1] == pack
+        assert first[2] == setup
+        assert std.sys.Fs.stat(shared)?.kind is std.sys.FileKind.Dir
+
+        clear_stdio()
+        assert run_cli(["add", setup.clone(), "", "", ""]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        let games: Vec<Game> = std.json.decode<Vec<Game>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert games.len() == 1u64 && games[0].title == "setup" && games[0].prefix == shared
+        let id = games[0].id.clone()
+
+        let custom = std.path.join(home, "custom prefix")
+        clear_stdio()
+        assert run_cli(["install", setup.clone(), custom.clone()]) == 0u8
+        let second = std.sys.Fs.read_text(std.path.join(home, "wine-run"))?.trim().split("\n")
+        assert second[0] == custom && second[1] == pack && second[2] == setup
+        assert std.sys.Fs.stat(custom)?.kind is std.sys.FileKind.Dir
+
+        std.sys.Fs.write(std.path.join(home, "wine-fail"), [1u8])?
+        clear_stdio()
+        assert run_cli(["install", setup.clone(), ""]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        std.sys.Fs.remove(std.path.join(home, "wine-fail"))?
+
+        let missing = std.path.join(home, "missing.exe")
+        clear_stdio()
+        assert run_cli(["install", missing.clone(), ""]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        clear_stdio()
+        assert run_cli(["add", missing.clone(), "", "", ""]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        clear_stdio()
+        assert run_cli(["add", pack.clone(), "", "", ""]) != 0u8
+        clear_stdio()
+        assert run_cli(["favorite", "nope"]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        clear_stdio()
+        assert run_cli(["edit", id.clone(), missing.clone(), "x", "", ""]) != 0u8
+        clear_stdio()
+        assert run_cli(["remove", id.clone()]) == 0u8
+        clear_stdio()
+        assert run_cli(["remove", id.clone()]) != 0u8
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
+
+        std.sys.Fs.write(win_setup_placeholder(pack), std.bytes.of_str("x"))?
+        let no_wine_bin = std.path.join(home, "emptybin")
+        std.sys.Fs.create_dir_mode(no_wine_bin, 448u32)?
+        std.sys.Env.Test.set("PATH", no_wine_bin)
+        clear_stdio()
+        assert run_cli(["doctor"]) == 0u8
+        let doc: Doctor = std.json.decode<Doctor>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert doc.wine == "" && doc.prefix == shared && doc.library == std.path.join(data, "nazorashi/library.json")
+        clear_stdio()
+        assert run_cli(["add", setup.clone(), "Win", "", ""]) == 0u8
+        clear_stdio()
+        assert run_cli(["list"]) == 0u8
+        let wg: Vec<Game> = std.json.decode<Vec<Game>>(std.sys.Stdio.Capture.stdout_text()?)?
+        clear_stdio()
+        assert run_cli(["play", wg[0].id.clone()]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+    }
+}
+
+priv fn win_setup_placeholder(dir: str) -> str {
+    std.path.join(dir, "Game.exe")
+}
+
+test "scanner finds setups recursively, ignores symlink loops and rejects bad folders" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-scan")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let root = std.path.join(home, "Library Root")
+        let nested = std.path.join(root, "a/b")
+        std.sys.Fs.make_dir_all(nested)?
+        let root_setup = std.path.join(root, "Setup.EXE")
+        let deep_setup = std.path.join(nested, "setup.exe")
+        let variant_setup = std.path.join(root, "setup_game.exe")
+        let dashed_setup = std.path.join(nested, "Setup-Part1.EXE")
+        let decoy = std.path.join(root, "Game.exe")
+        std.sys.Fs.write(root_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(deep_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(variant_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(dashed_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(decoy, std.bytes.of_str("g"))?
+        std.sys.Fs.write(std.path.join(root, "setup_vcredist_x64.exe"), std.bytes.of_str("r"))?
+        std.sys.Fs.write(std.path.join(root, "setup_directx.exe"), std.bytes.of_str("r"))?
+        std.sys.Fs.write(std.path.join(root, "setup_uninstall.exe"), std.bytes.of_str("r"))?
+        std.sys.Fs.write(std.path.join(root, "setup_.exe"), std.bytes.of_str("r"))?
+        std.sys.Fs.symlink(root, std.path.join(root, "loop"))?
+        std.sys.Fs.symlink(root, std.path.join(nested, "loop2"))?
+
+        let found = scan_directory(root)?
+        assert found.len() == 4u64
+        assert found.contains(root_setup)
+        assert found.contains(deep_setup)
+        assert found.contains(variant_setup)
+        assert found.contains(dashed_setup)
+        assert !found.contains(decoy)
+
+        let missing_ok = try {
+            let _ = scan_directory(std.path.join(home, "missing"))?
+            false
+        } catch {
+            EngineError { .. } => true,
+        }
+        assert missing_ok
+        let file_ok = try {
+            let _ = scan_directory(decoy)?
+            false
+        } catch {
+            EngineError { .. } => true,
+        }
+        assert file_ok
+
+        clear_stdio()
+        assert run_cli(["scan", root]) == 0u8
+        let paths: Vec<str> = std.json.decode<Vec<str>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert paths.len() == 4u64 && paths.contains(deep_setup) && paths.contains(root_setup) && paths.contains(variant_setup) && paths.contains(dashed_setup)
+        clear_stdio()
+        assert run_cli(["scan", std.path.join(home, "missing")]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+    }
+}
+
+test "damaged library and unknown commands fail without stdout" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-bad")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("PATH", "/usr/bin:/bin")
+        let root = std.path.join(data, "nazorashi")
+        std.sys.Fs.make_dir_all(root)?
+        let library = std.path.join(root, "library.json")
+        std.sys.Fs.write(library, std.bytes.of_str("{not json"))?
+        clear_stdio()
+        assert run_cli(["list"]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        assert std.sys.Fs.read_text(library)? == "{not json"
+        clear_stdio()
+        assert run_cli(["bogus"]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        clear_stdio()
+        assert run_cli(["add", "only-path"]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        clear_stdio()
+        assert run_cli([]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "installer inspection counts regular siblings and spots partial files and gaps" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-inspect")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", std.path.join(home, "data"))
+
+        let complete = std.path.join(home, "Hollow Garden [FitGirl Repack]")
+        std.sys.Fs.create_dir_mode(complete, 448u32)?
+        let setup = std.path.join(complete, "setup.exe")
+        std.sys.Fs.write(setup, std.bytes.of_str("setup"))?
+        std.sys.Fs.write(std.path.join(complete, "fg-01.BIN"), std.bytes.of_str("1234567890"))?
+        std.sys.Fs.write(std.path.join(complete, "fg-02.bin"), std.bytes.of_str("12345"))?
+        std.sys.Fs.write(std.path.join(complete, "fg-selective-english.bin"), std.bytes.of_str("123"))?
+        std.sys.Fs.write(std.path.join(home, "outside.bin"), std.bytes.of_str("123456789012345"))?
+        std.sys.Fs.symlink(std.path.join(home, "outside.bin"), std.path.join(complete, "link.bin"))?
+        std.sys.Fs.create_dir_mode(std.path.join(complete, "folder.bin"), 448u32)?
+        clear_stdio()
+        assert run_cli(["inspect", setup.clone()]) == 0u8
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        let info: Inspect = std.json.decode<Inspect>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert info.title == "Hollow Garden"
+        assert info.bytes == 23u64 && info.bins == 3u64 && !info.incomplete
+
+        std.sys.Fs.write(std.path.join(complete, "fg-03.bin.part"), std.bytes.of_str("123456"))?
+        clear_stdio()
+        assert run_cli(["inspect", setup.clone()]) == 0u8
+        let partial: Inspect = std.json.decode<Inspect>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert partial.bytes == 23u64 && partial.bins == 3u64 && partial.incomplete
+
+        let gap = std.path.join(home, "Gap Game [fitgirl repack]")
+        std.sys.Fs.create_dir_mode(gap, 448u32)?
+        let gap_setup = std.path.join(gap, "Setup.EXE")
+        std.sys.Fs.write(gap_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(std.path.join(gap, "fg-01.bin"), std.bytes.of_str("1"))?
+        std.sys.Fs.write(std.path.join(gap, "fg-03.bin"), std.bytes.of_str("1"))?
+        clear_stdio()
+        assert run_cli(["inspect", gap_setup.clone()]) == 0u8
+        let gap_info: Inspect = std.json.decode<Inspect>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert gap_info.title == "Gap Game" && gap_info.bytes == 3u64 && gap_info.bins == 2u64 && gap_info.incomplete
+
+        let selective = std.path.join(home, "Optional Game [FitGirl Repack]")
+        std.sys.Fs.create_dir_mode(selective, 448u32)?
+        let selective_setup = std.path.join(selective, "setup.exe")
+        std.sys.Fs.write(selective_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(std.path.join(selective, "fg-01.bin"), std.bytes.of_str("1"))?
+        std.sys.Fs.write(std.path.join(selective, "fg-selective-english.bin"), std.bytes.of_str("1"))?
+        clear_stdio()
+        assert run_cli(["inspect", selective_setup.clone()]) == 0u8
+        let selective_info: Inspect = std.json.decode<Inspect>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert selective_info.bytes == 3u64 && selective_info.bins == 2u64 && !selective_info.incomplete
+
+        let queued = std.path.join(home, "Queued Game [FitGirl Repack]")
+        std.sys.Fs.create_dir_mode(queued, 448u32)?
+        let queued_setup = std.path.join(queued, "setup.exe")
+        std.sys.Fs.write(queued_setup, std.bytes.of_str("s"))?
+        std.sys.Fs.write(std.path.join(queued, "fg-01.bin.!qB"), std.bytes.of_str("1"))?
+        clear_stdio()
+        assert run_cli(["inspect", queued_setup]) == 0u8
+        let queued_info: Inspect = std.json.decode<Inspect>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert queued_info.incomplete
+
+        clear_stdio()
+        assert run_cli(["inspect", std.path.join(home, "missing.exe")]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "" && !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        clear_stdio()
+        assert run_cli(["inspect"]) != 0u8
+    }
+}
+
+test "candidate scan skips system folders, plumbing and symlinks and sorts by size" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-candidates")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", std.path.join(home, "data"))
+        let prefix = std.path.join(home, "prefix")
+        let drive = std.path.join(prefix, "drive_c")
+        let game_dir = std.path.join(drive, "Program Files/Game")
+        let system_dir = std.path.join(drive, "windows/System32")
+        let other_dir = std.path.join(drive, "Games/Other")
+        let data_dir = std.path.join(drive, "ProgramData")
+        let redist_dir = std.path.join(game_dir, "_CommonRedist")
+        std.sys.Fs.make_dir_all(game_dir)?
+        std.sys.Fs.make_dir_all(system_dir)?
+        std.sys.Fs.make_dir_all(other_dir)?
+        std.sys.Fs.make_dir_all(data_dir)?
+        std.sys.Fs.make_dir_all(redist_dir)?
+        let big = std.path.join(game_dir, "Big.EXE")
+        let medium = std.path.join(other_dir, "Medium.exe")
+        let small = std.path.join(game_dir, "Small.exe")
+        std.sys.Fs.write(big, std.bytes.of_str("123456789012345678901234567890"))?
+        std.sys.Fs.write(medium, std.bytes.of_str("12345678901234567890"))?
+        std.sys.Fs.write(small, std.bytes.of_str("1234567890"))?
+        std.sys.Fs.write(std.path.join(system_dir, "system.exe"), std.bytes.of_str("12345678901234567890123456789012345678901234567890"))?
+        std.sys.Fs.write(std.path.join(data_dir, "data.exe"), std.bytes.of_str("1234567890123456789012345678901234567890"))?
+        std.sys.Fs.write(std.path.join(game_dir, "setup.exe"), std.bytes.of_str("1234567890123456789012345678901234567890"))?
+        std.sys.Fs.write(std.path.join(game_dir, "unins000.exe"), std.bytes.of_str("1234567890123456789012345678901234567890"))?
+        std.sys.Fs.write(std.path.join(game_dir, "vcredist_x64.exe"), std.bytes.of_str("1234567890123456789012345678901234567890"))?
+        std.sys.Fs.write(std.path.join(game_dir, "dxsetup.exe"), std.bytes.of_str("1234567890123456789012345678901234567890"))?
+        std.sys.Fs.write(std.path.join(redist_dir, "helper.exe"), std.bytes.of_str("1234567890123456789012345678901234567890"))?
+        std.sys.Fs.symlink(drive, std.path.join(game_dir, "loop"))?
+        clear_stdio()
+        assert run_cli(["candidates", prefix.clone()]) == 0u8
+        let paths: Vec<str> = std.json.decode<Vec<str>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert paths.len() == 3u64
+        assert paths[0] == big && paths[1] == medium && paths[2] == small
+
+        clear_stdio()
+        assert run_cli(["candidates", std.path.join(home, "missing prefix")]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
+        clear_stdio()
+        assert run_cli(["candidates", ""]) == 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
+
+        let default_drive = std.path.join(home, "data/nazorashi/wineprefix/drive_c")
+        let default_game = std.path.join(default_drive, "Games/Default")
+        std.sys.Fs.make_dir_all(default_game)?
+        let default_exe = std.path.join(default_game, "Default.exe")
+        std.sys.Fs.write(default_exe, std.bytes.of_str("1234"))?
+        clear_stdio()
+        assert run_cli(["candidates", ""]) == 0u8
+        let default_paths: Vec<str> = std.json.decode<Vec<str>>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert default_paths == [default_exe]
+        clear_stdio()
+        assert run_cli(["candidates"]) != 0u8
+    }
+}

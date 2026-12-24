@@ -1,0 +1,61 @@
+#!/bin/sh
+set -eu
+profile=$(mktemp -d)
+export HOME="$profile" XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache"
+export GDK_BACKEND=x11 GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GTK_A11Y=none G_DEBUG=fatal-criticals
+launcher=${LAUNCHER:-build/nazorashi}
+engine=${ENGINE:-build/nazorashi-engine}
+game="$HOME/Dusk.AppImage"
+mkdir "$HOME/Working Folder"
+cat >"$game" <<'SH'
+#!/bin/sh
+printf '%s\n' "$MODE" "$1" "$2" "$PWD" > "$HOME/played"
+SH
+chmod +x "$game"
+"$engine" add "$game" Dusk "" ""
+"$launcher" >"$profile/log" 2>&1 &
+pid=$!
+cleanup() {
+    kill "$pid" 2>/dev/null || true
+    cat "$profile/log"
+    rm -rf -- "$profile"
+}
+trap cleanup EXIT
+activate() {
+    gdbus call --session --dest io.github.nazorashi.Nazorashi --object-path /io/github/nazorashi/Nazorashi --method org.gtk.Actions.Activate "$1" '[]' '{}' >/dev/null
+    sleep 0.6
+}
+window=$(timeout 15 xdotool search --all --sync --onlyvisible --pid "$pid" --name 'Nazorashi' | head -1)
+test -n "$window"
+xdotool windowfocus "$window"
+xdotool windowsize "$window" 920 660
+sleep 0.7
+activate options
+options='MODE=warm %command% -windowed "two words"'
+xdotool type --delay 15 "$options"
+xdotool key Tab
+xdotool type --delay 15 "~/Working Folder"
+activate d-save
+"$engine" list | jq -e --arg opts "$options" --arg cwd "$HOME/Working Folder" '.[0].launch == $opts and .[0].cwd == $cwd' >/dev/null
+xdotool key ctrl+Return
+timeout 8 sh -c 'until test -s "$HOME/played"; do sleep 0.1; done'
+printf '%s\n' warm -windowed 'two words' "$HOME/Working Folder" > "$HOME/expected"
+cmp "$HOME/expected" "$HOME/played"
+sleep 0.5
+activate uninstall
+xdotool key Escape
+sleep 0.5
+test -x "$game"
+"$engine" list | jq -e 'length == 1' >/dev/null
+activate uninstall
+xdotool key --clearmodifiers shift+Tab
+sleep 0.2
+xdotool key space
+timeout 8 sh -c 'while test -f "$1"; do sleep 0.1; done' sh "$game"
+test -x "$XDG_DATA_HOME/Trash/files/Dusk.AppImage"
+sleep 0.5
+"$engine" list | jq -e 'length == 0' >/dev/null
+activate quit
+timeout 10 tail --pid="$pid" -f /dev/null
+wait "$pid"
+echo 'Desktop launch options, working directory, play, cancelled uninstall and confirmed Trash passed.'

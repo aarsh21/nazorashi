@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Nazorashi
+GenericName=Game Launcher
+Comment=Install local repacks and play Linux and Windows games
+Exec=nazorashi
+Icon=io.github.nazorashi.Nazorashi
+Terminal=false
+Categories=Game;
+Keywords=Games;Library;Wine;FitGirl;Repack;
+StartupNotify=true

@@ -1,0 +1,1184 @@
+namespace naz
+
+const P_SETUP: u64 = 1
+const P_SCAN: u64 = 2
+const P_INSTALLED: u64 = 3
+const P_PREFIX: u64 = 4
+const P_D_PATH: u64 = 5
+const P_D_COVER: u64 = 6
+const P_D_PREFIX: u64 = 7
+const P_DESTINATION: u64 = 8
+const P_D_CWD: u64 = 9
+
+priv fn wants_folder(what: u64) -> bool {
+    what == P_DESTINATION || what == P_SCAN || what == P_PREFIX || what == P_D_PREFIX || what == P_D_CWD
+}
+
+
+pub fn engine(args: Vec<str>, move job: Job) -> bool needs { Gtk, Cb } {
+    let dir = std.hot.with_box_mut<S, str>(st()) { mut s => s.dir.clone() }
+    let all: Vec<str> = ["$dir/nazorashi-engine"]
+    for a in args { all.push(a.clone()) }
+    talk(all, move job)
+}
+
+pub fn talk(args: Vec<str>, move job: Job) -> bool needs { Gtk, Cb } {
+    let id = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+        s.next += 1
+        s.next
+    }
+    let p = provide { std.mem.Arena } {
+        let argv: Vec<u64> = []
+        for a in args { argv.push(cs(a).as_ptr()) }
+        argv.push(0)
+        let err: u64 = 0
+        let got = Gtk.g_proc(argv, 4 + 16, mut err)
+        if err != 0 { Gtk.g_error_free(err) }
+        got
+    }
+    if p == 0 { return false }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.jobs.insert(id, move job) }
+    Gtk.g_proc_talk(p, 0, 0, Cb.proc(), id)
+    Gtk.g_unref(p)
+    true
+}
+
+pub const MISSING: str = "nazorashi-engine couldn't be started. It belongs in the same folder as this app."
+
+priv fn bytes_text(b: u64) -> str needs { Gtk } {
+    if b == 0 { return "" }
+    let n: u64 = 0
+    let at = Gtk.g_bytes_data(b, mut n)
+    let out = if at == 0 || n == 0 { "" } else { take_str(Gtk.g_utf8_make_valid(at, n.to_i64())) }
+    Gtk.g_bytes_unref(b)
+    out
+}
+
+pub fn refresh() needs { Gtk, Cb } {
+    if !engine(["list"], Job.List) { library_failed(MISSING) }
+}
+
+pub fn check_wine() needs { Gtk, Cb } { let _ = engine(["doctor"], Job.Doctor) }
+
+priv fn library_failed(why: str) needs { Gtk } {
+    let had = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if !s.loaded { s.fail = why.clone() }
+        s.loaded
+    }
+    if had { complain("Your library couldn't be refreshed", "The games shown may be out of date.", why) } else {
+        put(ui().fail_text, why)
+        sync_page()
+    }
+}
+
+@c_fn("naz_proc")
+pub fn on_proc(p: u64, res: u64, id: u64) needs { Gtk, Cb } {
+    let out: u64 = 0
+    let errs: u64 = 0
+    let err: u64 = 0
+    let _ = Gtk.g_proc_done(p, res, mut out, mut errs, mut err)
+    if err != 0 { Gtk.g_error_free(err) }
+    let said = bytes_text(out)
+    let wrong = bytes_text(errs)
+    let ok = Gtk.g_proc_ok(p) != 0
+    let job = std.hot.with_box_mut<S, Option<Job>>(st()) { mut s => s.jobs.remove(id) }
+    let .Some(j) = move job else { return }
+    if is_closed() { return }
+    finished(j, ok, said, if wrong.trim().is_empty() { "The engine stopped without saying why." } else { wrong })
+    leave_if_done()
+}
+
+priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    match j {
+        .List => {
+            if !ok {
+                library_failed(last_lines(wrong, 800))
+                return
+            }
+            let games = (try parse_games(said)).ok()
+            let .Some(gs) = move games else {
+                library_failed("The engine's answer couldn't be read.")
+                return
+            }
+            let first = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.loaded && s.tab == 0 && !gs.is_empty() }
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                if s.pick_new {
+                    for g in gs {
+                        let old = false
+                        for o in s.games { if o.id == g.id { old = true } }
+                        if !old { s.selected = g.id.clone() }
+                    }
+                    s.pick_new = false
+                    s.query = ""
+                    s.favorites = false
+                } else if !s.loaded { s.selected = "" }
+                s.games = gs.clone()
+                s.loaded = true
+                s.fail = ""
+            }
+            sync_page()
+            sync_shelf()
+            sync_found_cards()
+            if first { let _ = Gtk.focus(ui().grid) }
+        },
+        .Doctor => {
+            let d = if ok { (try parse_doctor(said)).ok() } else { Option<Doctor>.None }
+            if d is .Some(v) {
+                std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                    s.wine = v.wine.trim().clone()
+                    s.shared_prefix = v.prefix.clone()
+                    s.library = v.library.clone()
+                    s.wine_known = true
+                }
+                sync_wine()
+            } else { put(ui().wine_body, "Wine couldn't be checked.\n\n${last_lines(wrong, 300)}") }
+        },
+        .Add { title } => {
+            if !ok {
+                dialog_failed(wrong)
+                return
+            }
+            close_dialog()
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                s.pick_new = true
+                s.look_for = ""
+                s.look_setup = ""
+                if s.dlg_setup {
+                    s.setup = ""
+                    s.installed = false
+                    s.exes = []
+                }
+                s.tab = 0
+            }
+            sync_install()
+            reset_filters()
+            go_to(0)
+            toast(if title.is_empty() { "Added to your library" } else { "Added $title" })
+            refresh()
+        },
+        .Edit => {
+            if !ok {
+                dialog_failed(wrong)
+                return
+            }
+            close_dialog()
+            let looked = std.hot.with_box_mut<S, str>(st()) { mut s =>
+                let id = std.mem.take(mut s.look_for)
+                if !id.is_empty() && s.tab == 2 {
+                    s.selected = id.clone()
+                    s.tab = 0
+                    id
+                } else { "" }
+            }
+            if !looked.is_empty() {
+                reset_filters()
+                go_to(0)
+            }
+            refresh()
+        },
+        .Favorite => {
+            if !ok { complain("That favorite wasn't saved", "Nothing in your library changed.", wrong) }
+            refresh()
+        },
+        .Remove { title } => {
+            if ok { toast("Removed $title. Its files are still on disk.") } else { complain("$title wasn't removed", "It's still in your library.", wrong) }
+            refresh()
+        },
+        .Play { id, title } => {
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                let left: Vec<str> = []
+                for r in s.running { if r != id { left.push(r.clone()) } }
+                s.running = move left
+            }
+            if !ok {
+                Gtk.present(ui().win)
+                complain("$title stopped with an error", "This is the last thing it said.", wrong)
+            }
+            sync_cards()
+            sync_stage()
+            refresh()
+        },
+        .Plan { id, title } => plan_ready(id, title, ok, said, wrong),
+        .Uninstall { id, title, kind } => uninstall_done(id, title, kind, ok, wrong),
+        .Install => {
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                s.installing = false
+                s.installed = ok
+            }
+            sync_install()
+            if ok { ask_games() }
+            Gtk.present(ui().win)
+            if ok { let _ = Gtk.focus(ui().last) }
+            if !ok { let _ = Gtk.focus(ui().run) }
+            if !ok { complain("The installer didn't finish", "Nothing was added to your library. You can run it again.", wrong) }
+        },
+        .Scan { dir, turn, quiet } => {
+            let paths = if ok { (try parse_paths(said)).ok() } else { Option<Vec<str>>.None }
+            scanned(dir, turn, quiet, paths, wrong)
+        },
+        .Inspect { path, queued } => inspected(path, queued, ok, said, wrong),
+        .Candidates { setup } => games_landed(setup, ok, said),
+        .ListingOpened => listing_opened(ok, wrong),
+        .Magnet => magnet_ready(ok, said, wrong),
+        .TransferDone => transfer_done(ok, wrong),
+        .Lookup { turn } => looked_up(turn, ok, said, wrong),
+        .Art { id, path } => art_landed(id, path, ok),
+    }
+}
+
+priv fn leave_if_done() needs { Gtk } {
+    if Gtk.is_visible(ui().win) != 0 { return }
+    if !busy() {
+        mark_closed()
+        Gtk.g_app_quit(Gtk.g_app())
+    }
+}
+
+priv fn busy() -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s => s.downloading || s.installing || !s.running.is_empty() || !s.uninstalling.is_empty() }
+}
+
+
+pub fn play() needs { Gtk, Cb } {
+    let .Some(g) = selected() else { return }
+    let away = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab != 0 }
+    if away || is_running(g.id) || is_held(g.id) { return }
+    let no_wine = std.hot.with_box_mut<S, bool>(st()) { mut s => s.wine_known && s.wine.is_empty() }
+    if no_wine && is_windows(g.path) {
+        complain("${g.title} needs Wine", "Install Wine from your package manager, then check again from the Wine menu.", "")
+        return
+    }
+    if !engine(["play", g.id.clone()], Job.Play { id: g.id.clone(), title: g.title.clone() }) {
+        complain("${g.title} didn't start", MISSING, "")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.running.push(g.id.clone()) }
+    sync_cards()
+    sync_stage()
+}
+
+priv fn reset_filters() needs { Gtk } {
+    let u = ui()
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.query = ""
+        s.favorites = false
+    }
+    Gtk.entry_set(u.search, c"")
+    Gtk.toggle_set(u.filter_all, 1)
+}
+
+priv fn go_to(tab: u32) needs { Gtk } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.tab = tab }
+    sync_page()
+    let u = ui()
+    let shelf_up = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && !s.order.is_empty() }
+    let _ = Gtk.focus(if shelf_up { u.grid } else if tab == 1 { u.tab_install } else { u.tab_library })
+    if tab == 2 { look_focus() }
+}
+
+pub fn show_install() needs { Gtk, Cb } {
+    go_to(1)
+    sync_install()
+    let list_up = std.hot.with_box_mut<S, bool>(st()) { mut s => s.setup.is_empty() && !s.found.is_empty() }
+    if list_up { enter_list(ui().scan_list) }
+    scan_again()
+}
+
+pub fn show_look() needs { Gtk } { go_to(2) }
+
+priv fn enter_results() -> i32 needs { Gtk } {
+    let (some, at) = std.hot.with_box_mut<S, (bool, u32)>(st()) { mut s => (!s.found_games.is_empty(), s.found_at.to_u32()) }
+    if !some { return 0 }
+    let _ = Gtk.focus(ui().look.grid)
+    Gtk.grid_scroll(ui().look.grid, at, 1, 0)
+    1
+}
+
+priv fn look_focus() needs { Gtk } {
+    if enter_results() == 0 { let _ = Gtk.focus(look_entry()) }
+}
+
+priv fn show_favorites(want: bool) needs { Gtk, Cb } {
+    let u = ui()
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.favorites = want }
+    Gtk.toggle_set(if want { u.filter_fav } else { u.filter_all }, 1)
+    sync_shelf()
+}
+
+priv fn ask_remove() needs { Gtk, Cb } {
+    let .Some(g) = selected() else { return }
+    if is_held(g.id) { return }
+    if is_running(g.id) {
+        toast("Quit ${g.title} before removing it")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.removing = g.id.clone() }
+    provide { std.mem.Arena } {
+        let d = Gtk.alert(cs("Remove ${g.title}?"), c"It leaves your library along with its playtime. The game's files stay on disk.")
+        Gtk.alert_response(d, c"keep", c"Keep it")
+        Gtk.alert_response(d, c"remove", c"Remove")
+        Gtk.alert_look(d, c"remove", 2)
+        Gtk.alert_default(d, c"keep")
+        Gtk.alert_close(d, c"keep")
+        on(d, c"response", Cb.response(), 0)
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+priv fn open_folder() needs { Gtk } {
+    let .Some(g) = selected() else { return }
+    if !is_file(g.path) {
+        toast("${g.title}'s file isn't at ${short(g.path)} any more")
+        return
+    }
+    provide { std.mem.Arena } {
+        let f = Gtk.g_file(cs(g.path))
+        let l = Gtk.launcher(f)
+        Gtk.launcher_folder(l, ui().win, 0, 0, 0)
+        Gtk.g_unref(l)
+        Gtk.g_unref(f)
+    }
+}
+
+priv fn pick(what: u64, title: std.ffi.CStr, start: str) needs { Gtk, Cb } {
+    let d = Gtk.chooser()
+    Gtk.chooser_title(d, title)
+    if !start.is_empty() && is_dir(start) {
+        provide { std.mem.Arena } {
+            let f = Gtk.g_file(cs(start))
+            Gtk.chooser_folder(d, f)
+            Gtk.g_unref(f)
+        }
+    }
+    if wants_folder(what) {
+        Gtk.chooser_dir(d, ui().win, 0, Cb.picked(), what)
+        Gtk.g_unref(d)
+        return
+    }
+    let all = Gtk.filter()
+    Gtk.filter_name(all, c"All files")
+    Gtk.filter_pattern(all, c"*")
+    let list = Gtk.g_store(Gtk.filter_type())
+    if what != P_D_PATH {
+        let f = Gtk.filter()
+        if what == P_D_COVER {
+            Gtk.filter_name(f, c"Images")
+            Gtk.filter_suffix(f, c"png")
+            Gtk.filter_suffix(f, c"jpg")
+            Gtk.filter_suffix(f, c"jpeg")
+            Gtk.filter_suffix(f, c"webp")
+        } else {
+            Gtk.filter_name(f, c"Windows programs")
+            Gtk.filter_suffix(f, c"exe")
+        }
+        Gtk.g_store_append(list, f)
+        Gtk.g_unref(f)
+    }
+    Gtk.g_store_append(list, all)
+    Gtk.g_unref(all)
+    Gtk.chooser_filters(d, list)
+    Gtk.g_unref(list)
+    Gtk.chooser_open(d, ui().win, 0, Cb.picked(), what)
+    Gtk.g_unref(d)
+}
+
+@c_fn("naz_picked")
+pub fn on_picked(d: u64, res: u64, what: u64) needs { Gtk, Cb } {
+    let folder_wanted = wants_folder(what)
+    let f = if folder_wanted { Gtk.chooser_dired(d, res, 0) } else { Gtk.chooser_opened(d, res, 0) }
+    if f == 0 { return }
+    let path = take_str(Gtk.g_file_path(f))
+    Gtk.g_unref(f)
+    if is_closed() { return }
+    if path.is_empty() {
+        toast("That file isn't on this computer")
+        return
+    }
+    let w = dlg()
+    match what {
+        P_SETUP => choose_setup(path),
+        P_SCAN => scan(path),
+        P_DESTINATION => change_destination(path),
+        P_INSTALLED => {
+            add_installed(path)
+        },
+        P_PREFIX => type_in(ui().prefix, path),
+        P_D_PATH => if w.win != 0 { type_in(w.path, path) },
+        P_D_CWD => if w.win != 0 { type_in(w.cwd, path) },
+        P_D_COVER => if w.win != 0 { type_in(w.cover, path) },
+        _ => if w.win != 0 { type_in(w.prefix, path) },
+    }
+}
+
+priv fn run_setup() needs { Gtk, Cb } {
+    let u = ui()
+    let (setup, already) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.setup.clone(), s.installing) }
+    if setup.is_empty() || already { return }
+    if !is_file(setup) {
+        complain("The installer has moved", "There's no file at ${short(setup)} any more. Choose it again.", "")
+        return
+    }
+    let prefix = long(typed(u.prefix))
+    if !engine(["install", setup, prefix.clone()], Job.Install) {
+        complain("The installer didn't start", MISSING, "")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.installing = true
+        s.installed = false
+        s.exes = []
+        s.install_prefix = prefix.clone()
+    }
+    let _ = Gtk.focus(u.tab_install)
+    sync_install()
+}
+
+
+pub fn open_dialog(old: Option<Game>, path: str, prefix: str) needs { Gtk, Cb } {
+    if dlg().win != 0 { return }
+    if old is .Some(g) { if is_held(g.id) { return } }
+    let editing = old.is_some()
+    let d = game_dialog(editing)
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dlg = d
+        s.dlg_id = if old is .Some(g) { g.id.clone() } else { "" }
+        s.dlg_guess = ""
+        s.dlg_setup = false
+    }
+    on(d.path, c"changed", Cb.event(), E_D_PATH)
+    on(d.title, c"changed", Cb.event(), E_D_TITLE)
+    on(d.cover, c"changed", Cb.event(), E_D_COVER)
+    on(d.options, c"notify::expanded", Cb.notify(), N_FITS)
+    on(d.cwd, c"changed", Cb.event(), E_D_CWD)
+    on(d.win, c"closed", Cb.event(), E_D_CLOSED)
+    let shared = std.hot.with_box_mut<S, str>(st()) { mut s => s.shared_prefix.clone() }
+    provide { std.mem.Arena } { Gtk.entry_hint(d.prefix, cs(short(shared))) }
+    if old is .Some(g) {
+        type_in(d.title, g.title)
+        type_in(d.path, g.path)
+        type_in(d.cover, g.cover)
+        type_in(d.prefix, g.prefix)
+        type_in(d.launch, g.launch)
+        type_in(d.cwd, g.cwd)
+        Gtk.expander_set(d.options, if g.launch.is_empty() && g.cwd.is_empty() { 0 } else { 1 })
+        start_at(d.title)
+    } else {
+        type_in(d.prefix, prefix)
+        type_in(d.path, path)
+        Gtk.dlg_focus(d.win, if path.is_empty() { d.path } else { d.title })
+    }
+    path_changed()
+    Gtk.dlg_present(d.win, ui().win)
+}
+
+priv fn start_at(field: u64) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.dlg.start = field }
+    Gtk.dlg_focus(dlg().win, field)
+    let _ = Gtk.g_timeout(30, Cb.timer(), 4)
+}
+
+priv fn settle_focus() needs { Gtk } {
+    let d = dlg()
+    if d.win == 0 || d.start == 0 { return }
+    let now = Gtk.focused(ui().win)
+    if now == 0 || Gtk.parent(now) != d.start { Gtk.dlg_focus(d.win, d.start) }
+}
+
+priv fn fit_dialog() needs { Gtk } {
+    let d = dlg()
+    if d.win == 0 { return }
+    let least: i32 = 0
+    let best: i32 = 0
+    Gtk.measure(d.body, 1, DLG_PX, mut least, mut best, 0, 0)
+    Gtk.dlg_height(d.win, best)
+}
+
+priv fn open_options() needs { Gtk, Cb } {
+    let .Some(g) = selected() else { return }
+    open_dialog(Option<Game>.Some(g.clone()), "", "")
+    let d = dlg()
+    if d.win == 0 { return }
+    Gtk.expander_set(d.options, 1)
+    start_at(d.launch)
+}
+
+priv fn cwd_changed() needs { Gtk } {
+    let d = dlg()
+    if d.win == 0 { return }
+    swap_class(d.cwd_note, c"bad", false)
+    put(d.cwd_note, "")
+    show(d.cwd_note, false)
+}
+
+priv fn close_dialog() needs { Gtk } {
+    let d = dlg()
+    if d.win != 0 { let _ = Gtk.dlg_close(d.win) }
+}
+
+priv fn dialog_failed(why: str) needs { Gtk } {
+    let d = dlg()
+    if d.win == 0 {
+        complain("That wasn't saved", "Your library is as it was.", why)
+        return
+    }
+    enable(d.save, true)
+    if !typed(d.launch).is_empty() || !typed(d.cwd).is_empty() { Gtk.expander_set(d.options, 1) }
+    put(d.note, last_lines(why, 240))
+}
+
+priv fn path_changed() needs { Gtk } {
+    let d = dlg()
+    if d.win == 0 { return }
+    let path = long(typed(d.path))
+    show(d.prefix_row, path.is_empty() || is_windows(path))
+    swap_class(d.path_note, c"bad", false)
+    put(d.path_note, "")
+    show(d.path_note, false)
+    let beside = folder(path)
+    provide { std.mem.Arena } { Gtk.entry_hint(d.cwd, cs(if beside.is_empty() { "The game's folder" } else { short(beside) })) }
+    let (adding, guess) = std.hot.with_box_mut<S, (bool, str)>(st()) { mut s => (s.dlg_id.is_empty(), s.dlg_guess.clone()) }
+    if !adding { return }
+    let now = typed(d.title)
+    if now.is_empty() || now == guess {
+        let next = if path.contains("/") { guess_title(path) } else { "" }
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.dlg_guess = next.clone() }
+        type_in(d.title, next)
+    }
+}
+
+priv fn dialog_cover() needs { Gtk, Cb } {
+    let d = dlg()
+    if d.win == 0 { return }
+    let path = long(typed(d.cover))
+    let t = if is_file(path) { cover_for(path) } else { 0 }
+    Gtk.picture_set(d.pic, t)
+    show(d.pic, t != 0)
+    swap_class(d.cover_note, c"bad", false)
+    put(d.cover_note, "")
+    show(d.cover_note, false)
+}
+
+priv fn save_dialog() needs { Gtk, Cb } {
+    let d = dlg()
+    if d.win == 0 { return }
+    let path = long(typed(d.path))
+    let title: str = typed(d.title).trim().clone()
+    let cover = keep_cover(long(typed(d.cover)))
+    let prefix = if is_windows(path) { long(typed(d.prefix)) } else { "" }
+    let launch: str = typed(d.launch).trim().clone()
+    let cwd = long(typed(d.cwd))
+    let bad_path = if path.is_empty() { "Choose the file that starts the game." } else if !is_file(path) { "There's no file at that path." } else { "" }
+    if !bad_path.is_empty() {
+        put(d.path_note, bad_path)
+        show(d.path_note, true)
+        Gtk.css(d.path_note, c"bad")
+        let _ = Gtk.focus(d.path)
+        return
+    }
+    if !cover.is_empty() && !is_file(cover) {
+        put(d.cover_note, "There's no image at that path.")
+        show(d.cover_note, true)
+        Gtk.css(d.cover_note, c"bad")
+        let _ = Gtk.focus(d.cover)
+        return
+    }
+    if !cwd.is_empty() && !is_dir(cwd) {
+        put(d.cwd_note, "There's no folder at that path.")
+        show(d.cwd_note, true)
+        Gtk.css(d.cwd_note, c"bad")
+        Gtk.expander_set(d.options, 1)
+        let _ = Gtk.focus(d.cwd)
+        return
+    }
+    let id = std.hot.with_box_mut<S, str>(st()) { mut s => s.dlg_id.clone() }
+    put(d.note, "")
+    let ok = if id.is_empty() {
+        engine(["add", path, title.clone(), prefix, cover, launch, cwd], Job.Add { title: title.clone() })
+    } else { engine(["edit", id, path, title, prefix, cover, launch, cwd], Job.Edit) }
+    if ok { enable(d.save, false) } else { put(d.note, MISSING) }
+}
+
+
+@c_fn("naz_action")
+pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
+    if is_closed() { return }
+    let u = ui()
+    let open = dlg().win != 0
+    if open && (code < A_D_PATH || code == A_OPTIONS || code == A_UNINSTALL) && code != A_QUIT { return }
+    let on_library = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.loaded && !s.games.is_empty() }
+    match code {
+        A_PLAY => play(),
+        A_FAV => {
+            if !on_library { return }
+            if selected() is .Some(g) { if is_held(g.id) { return }
+                let _ = engine(["favorite", g.id], Job.Favorite) }
+        },
+        A_EDIT => if on_library { if selected() is .Some(g) { open_dialog(Option<Game>.Some(g.clone()), "", "") } },
+        A_OPTIONS => if on_library { open_options() },
+        A_UNINSTALL => if on_library { ask_uninstall() },
+        A_REMOVE => if on_library { ask_remove() },
+        A_FOLDER => open_folder(),
+        A_ADD => open_dialog(Option<Game>.None, "", ""),
+        A_FIND => {
+            let looking = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 2 }
+            if looking {
+                let _ = Gtk.focus(look_entry())
+                Gtk.entry_select(look_entry(), 0, -1)
+                return
+            }
+            go_to(0)
+            let _ = Gtk.focus(u.search)
+            Gtk.entry_select(u.search, 0, -1)
+        },
+        A_REFRESH => {
+            if (std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 2 }) {
+                browse_page(0)
+                return
+            }
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                let gone: Vec<str> = []
+                for g in s.games { if (s.covers.lookup(g.cover) ?? 1) == 0 { gone.push(g.cover.clone()) } }
+                for c in gone { let _ = s.covers.remove(c) }
+            }
+            refresh()
+            check_wine()
+            scan_again()
+        },
+        A_LOOK => {
+            go_to(2)
+            sync_look()
+        },
+        A_LOOK_STEAM => select_source(true),
+        A_LOOK_REPACKS => select_source(false),
+        A_LOOK_PREV => browse_page(-1),
+        A_LOOK_NEXT => browse_page(1),
+        A_LOOK_TORRENT => ask_torrent(),
+        A_SHOW_DOWNLOAD => show_download(),
+        A_DESTINATION => {
+            let path = std.hot.with_box_mut<S, str>(st()) { mut s => if s.confirming is .Some(t) { folder(t.dir) } else { "" } }
+            if !path.is_empty() { pick(P_DESTINATION, c"Choose a download folder", if is_dir(path) { path.clone() } else { folder(path) }) }
+        },
+        A_TRANSFER => transfer_action(),
+        A_DISMISS => dismiss_transfer(),
+        A_LOOK_GO => {
+            let q = typed(look_entry())
+            if q.trim().is_empty() { let _ = Gtk.focus(look_entry()) } else { look_up(q) }
+        },
+        A_LOOK_POPULAR => {
+            Gtk.entry_set(u.look.entry, c"")
+            look_up("")
+        },
+        A_LOOK_AGAIN => browse_page(0),
+        A_LOOK_USE => use_found(),
+        A_LOOK_STORE => open_store(),
+        A_LOOK_GAME => {
+            if !on_library { return }
+            let .Some(g) = selected() else { return }
+            if is_held(g.id) { return }
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                s.look_for = g.id.clone()
+                s.look_setup = ""
+            }
+            go_to(2)
+            select_source(true)
+            type_in(look_entry(), g.title)
+            look_up(g.title)
+        },
+        A_LOOK_FREE => {
+            std.hot.with_box_mut<S, ()>(st()) { mut s =>
+                s.look_for = ""
+                s.look_setup = ""
+            }
+            sync_look()
+            look_focus()
+        },
+        A_LIBRARY => go_to(0),
+        A_INSTALL => show_install(),
+        A_LOOK_CARRY => carry_found(),
+        A_SETUP_BACK => leave_setup(),
+        A_SETUP_LOOK => dress_setup(),
+        A_SETUP_FREE => drop_carried(),
+        A_SCAN_DOWNLOADS => {
+            let dir = downloads()
+            if !dir.is_empty() { scan(dir) }
+        },
+        A_ALL => show_favorites(false),
+        A_FAVORITES => show_favorites(true),
+        A_CLEAR => {
+            reset_filters()
+            sync_shelf()
+        },
+        A_SETUP => {
+            go_to(1)
+            let held = std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing }
+            if !held { pick(P_SETUP, c"Choose an installer", "") }
+        },
+        A_SCAN => pick(P_SCAN, c"Choose a folder to look through", std.hot.with_box_mut<S, str>(st()) { mut s => s.scan_dir.clone() }),
+        A_RUN => run_setup(),
+        A_INSTALLED => {
+            let (own, shared) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.install_prefix.clone(), s.shared_prefix.clone()) }
+            let root = if own.is_empty() { shared } else { own }
+            pick(P_INSTALLED, c"Choose the game's file", "$root/drive_c")
+        },
+        A_PREFIX => pick(P_PREFIX, c"Choose a Wine prefix", long(typed(u.prefix))),
+        A_DOCTOR => check_wine(),
+        A_QUIT => Gtk.win_close(u.win),
+        A_D_PATH => pick(P_D_PATH, c"Choose the game's file", folder(long(typed(dlg().path)))),
+        A_D_COVER => pick(P_D_COVER, c"Choose a cover image", folder(long(typed(dlg().cover)))),
+        A_D_CWD => {
+            let now = long(typed(dlg().cwd))
+            pick(P_D_CWD, c"Choose a working directory", if is_dir(now) { now.clone() } else { folder(long(typed(dlg().path))) })
+        },
+        A_D_PREFIX => pick(P_D_PREFIX, c"Choose a Wine prefix", long(typed(dlg().prefix))),
+        A_D_SAVE => save_dialog(),
+        A_D_CANCEL => close_dialog(),
+        _ => {},
+    }
+}
+
+@c_fn("naz_event")
+pub fn on_event(o: u64, code: u64) needs { Gtk, Cb } {
+    if is_closed() { return }
+    match code {
+        E_SEARCH => {
+            let q = typed(o)
+            let same = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+                let was = s.query == q
+                s.query = q.clone()
+                was
+            }
+            if !same { sync_shelf() }
+        },
+        E_SEARCH_STOP => {
+            Gtk.entry_set(o, c"")
+            std.hot.with_box_mut<S, ()>(st()) { mut s => s.query = "" }
+            sync_shelf()
+            let _ = Gtk.focus(ui().grid)
+        },
+        E_SEARCH_START => {
+            let _ = Gtk.focus(o)
+            Gtk.entry_caret(o, -1)
+        },
+        E_LOOK => {
+            let q = typed(o)
+            let answered = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.asking && !s.found_games.is_empty() && (s.asked.clone() ?? "") == q.trim() }
+            if answered { let _ = enter_results() } else if !q.trim().is_empty() { look_up(q) }
+        },
+        E_LOOK_STOP => {
+            Gtk.entry_set(o, c"")
+            look_focus()
+        },
+        E_NARROW => fold_window(true, false, false),
+        E_SHORT => fold_window(false, true, false),
+        E_SMALL => fold_window(true, true, false),
+        E_TIGHT => fold_window(true, false, true),
+        E_TIGHT_SHORT => fold_window(true, true, true),
+        E_ROOMY => fold_window(false, false, false),
+        E_D_PATH => path_changed(),
+        E_D_TITLE => Gtk.draw_again(dlg().art),
+        E_D_COVER => dialog_cover(),
+        E_D_CWD => cwd_changed(),
+        E_D_CLOSED => std.hot.with_box_mut<S, ()>(st()) { mut s => s.dlg = Dlg {} },
+        E_MENU_CLOSED => { let _ = Gtk.g_timeout(400, Cb.timer(), o) },
+        _ => {},
+    }
+}
+
+priv fn fold_window(narrow: bool, low: bool, tight: bool) needs { Gtk, Cb } {
+    let u = ui()
+    hold_focus()
+    show(u.wine_label, !tight)
+    show(u.add_label, !tight)
+    show(u.wordmark, !narrow)
+    show(u.shown, !narrow)
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.low = low
+        s.narrow = narrow
+    }
+    show(u.stage_kind, !low)
+    show(u.stage_cover, !low)
+    fold_install(low)
+    fold_look(narrow)
+    Gtk.size_req(u.stage_art, -1, if low { 172 } else { 306 })
+    let px = if low { 168 } else if narrow { 240 } else { SCENE_PX }
+    for art in u.scenes { Gtk.size_req(art, px, px) }
+    sync_stage()
+    Gtk.size_req(u.search, if tight { 120 } else if narrow { 170 } else { 220 }, -1)
+    Gtk.hexpand(u.search, if narrow { 1 } else { 0 })
+    let _ = Gtk.g_timeout(120, Cb.timer(), 2)
+}
+
+@c_fn("naz_notify")
+pub fn on_notify(o: u64, _p: u64, code: u64) needs { Gtk, Cb } {
+    if is_closed() { return }
+    match code {
+        N_SELECTED => {
+            let at = Gtk.single_get(o).to_u64()
+            let moved = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+                if s.syncing || at >= s.order.len() || s.selected == s.order[at] { false } else {
+                    s.selected = s.order[at].clone()
+                    true
+                }
+            }
+            if moved { sync_stage() }
+        },
+        N_FOUND => {
+            let at = Gtk.single_get(o).to_u64()
+            let moved = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+                if s.syncing || at >= s.found_games.len() || at == s.found_at { false } else {
+                    s.found_at = at
+                    true
+                }
+            }
+            if moved { sync_found_one() }
+        },
+        N_DARK => {
+            let dark = Gtk.adw_style_dark(o) != 0
+            std.hot.with_box_mut<S, ()>(st()) { mut s => s.dark = dark }
+            swap_class(ui().win, c"night", dark)
+            sync_cards()
+            Gtk.draw_again(ui().win)
+        },
+        N_FITS => fit_dialog(),
+        N_SORT => {
+            let how = Gtk.dropdown_get(o)
+            let ready = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+                s.sort = how
+                s.loaded
+            }
+            if ready { sync_shelf() }
+        },
+        _ => {},
+    }
+}
+
+@c_fn("naz_close")
+pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
+    pause_download()
+    if !busy() {
+        mark_closed()
+        return 0
+    }
+    Gtk.visible(w, 0)
+    1
+}
+
+@c_fn("naz_timer")
+pub fn on_timer(what: u64) -> i32 needs { Gtk } {
+    if is_closed() { return 0 }
+    if what == 3 { return transfer_tick() }
+    if what == 4 {
+        settle_focus()
+        return 0
+    }
+    if what == 1 {
+        let slow = std.hot.with_box_mut<S, bool>(st()) { mut s => !s.loaded && s.fail.is_empty() && s.tab == 0 }
+        if slow { Gtk.stack_show(ui().pages, c"wait") }
+    } else if what == 2 {
+        let u = ui()
+        Gtk.draw_again(u.win)
+        let (home_tab, asking) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.tab == 0 && s.loaded && !s.games.is_empty() && s.dlg.win == 0, !s.query.is_empty()) }
+        if home_tab && asking {
+            let _ = Gtk.focus(u.search)
+            Gtk.entry_caret(u.search, -1)
+        } else if home_tab { let _ = Gtk.focus(u.grid) }
+        else {
+            let looking = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 2 && s.dlg.win == 0 }
+            if looking { look_focus() } else { return_focus() }
+        }
+    } else { Gtk.unparent(what) }
+    0
+}
+
+@c_fn("naz_response")
+pub fn on_response(_d: u64, said: u64, _x: u64) needs { Gtk, Cb } {
+    if _x == A_LOOK_TORRENT {
+        let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
+        confirm_torrent(answer == "open")
+        return
+    }
+    if _x == A_UNINSTALL {
+        let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
+        confirm_uninstall(answer == "uninstall")
+        return
+    }
+    let yes = if Gtk.g_same(said, c"", 32) is .Some(c) { (c.to_str() ?? "") == "remove" } else { false }
+    let id = std.hot.with_box_mut<S, str>(st()) { mut s => std.mem.take(mut s.removing) }
+    if !yes || id.is_empty() { return }
+    let .Some(g) = game(id) else { return }
+    if !engine(["remove", id], Job.Remove { title: g.title.clone() }) { complain("${g.title} wasn't removed", MISSING, "") }
+}
+
+@c_fn("naz_play_at")
+pub fn on_play_at(_g: u64, at: u32, what: u64) needs { Gtk, Cb } {
+    let i = at.to_u64()
+    if what == DRAW_FOUND {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.found_at = i }
+        use_found()
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => if i < s.order.len() { s.selected = s.order[i].clone() } }
+    play()
+}
+
+@c_fn("naz_key")
+pub fn on_key(_c: u64, key: u32, _code: u32, mods: u32, what: u64) -> i32 needs { Gtk, Cb } {
+    if mods & 12 != 0 { return 0 }
+    if what == DRAW_FOUND { return if key == 0xFF54 { enter_results() } else { 0 } }
+    if key == 0xFFFF {
+        ask_remove()
+        return 1
+    }
+    if key == 0xFFBF {
+        if selected() is .Some(g) { open_dialog(Option<Game>.Some(g.clone()), "", "") }
+        return 1
+    }
+    if key == 0xFF67 || (key == 0xFFC7 && mods & 1 != 0) {
+        let card = std.hot.with_box_mut<S, u64>(st()) { mut s => s.cards.lookup(s.selected) ?? 0 }
+        if card != 0 { menu_at(card, 75, 100) }
+        return 1
+    }
+    0
+}
+
+priv fn menu_at(card: u64, x: i32, y: i32) needs { Gtk, Cb } {
+    let m = game_menu()
+    let p = Gtk.popover_menu(m)
+    Gtk.g_unref(m)
+    Gtk.set_parent(p, card)
+    let r: [i32; 4] = [x, y, 1, 1]
+    Gtk.popover_at(p, r)
+    Gtk.popover_arrow(p, 0)
+    on(p, c"closed", Cb.event(), E_MENU_CLOSED)
+    Gtk.popup(p)
+}
+
+@c_fn("naz_card_menu")
+pub fn on_card_menu(g: u64, _n: i32, x: f64, y: f64, _d: u64) needs { Gtk, Cb } {
+    let card = Gtk.event_widget(g)
+    let at = std.hot.with_box_mut<S, Option<u32>>(st()) { mut s =>
+        for i in 0..s.order.len() {
+            if (s.cards.lookup(s.order[i]) ?? 0) == card { return .Some(i.to_u32()) }
+        }
+        .None
+    }
+    let .Some(i) = at else { return }
+    Gtk.single_set(ui().sel, i)
+    menu_at(card, x.to_i32(), y.to_i32())
+}
+
+@c_fn("naz_card_setup")
+pub fn on_card_setup(_f: u64, item: u64, what: u64) needs { Gtk, Cb } { card(item, what) }
+
+priv fn item_id(item: u64) -> str needs { Gtk } {
+    if Gtk.string_of(Gtk.item_get(item)) is .Some(c) { c.to_str() ?? "" } else { "" }
+}
+
+@c_fn("naz_card_bind")
+pub fn on_card_bind(_f: u64, item: u64, what: u64) needs { Gtk, Cb } {
+    let id = item_id(item)
+    let c = Gtk.item_child(item)
+    if what == DRAW_FOUND {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.found_cards.insert(id.clone(), c) }
+        let .Some(f) = found(id) else { return }
+        dress_found(c, f)
+        provide { std.mem.Arena } { Gtk.item_a11y(item, cs(f.title)) }
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.cards.insert(id.clone(), c) }
+    let .Some(g) = game(id) else { return }
+    dress(c, g)
+    provide { std.mem.Arena } { Gtk.item_a11y(item, cs(if g.favorite { "${g.title}, favorite" } else { g.title.clone() })) }
+}
+
+@c_fn("naz_card_unbind")
+pub fn on_card_unbind(_f: u64, item: u64, what: u64) needs { Gtk } {
+    let id = item_id(item)
+    let c = Gtk.item_child(item)
+    if what == DRAW_FOUND {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => if (s.found_cards.lookup(id) ?? 0) == c { let _ = s.found_cards.remove(id) } }
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => if (s.cards.lookup(id) ?? 0) == c { let _ = s.cards.remove(id) } }
+}
+
+@c_fn("naz_cover")
+pub fn on_cover(_o: u64, res: u64, job: u64) needs { Gtk, Cb } {
+    let path = std.hot.with_box_mut<S, str>(st()) { mut s => s.cover_jobs.remove(job) ?? "" }
+    let pix = Gtk.pix_done(res, 0)
+    if path.starts_with("scene:") && !is_closed() {
+        for i in 0..3 { if path == "scene:$i" { scene_ready(i, pix) } }
+        return
+    }
+    if pix == 0 { return }
+    if path.is_empty() || is_closed() {
+        Gtk.g_unref(pix)
+        return
+    }
+    let wash = wash_of(pix)
+    let t = cover_texture(pix)
+    let (old, faded) = std.hot.with_box_mut<S, (u64, u64)>(st()) { mut s =>
+        let _ = s.covers.shift_remove(path)
+        s.covers.insert(path.clone(), t)
+        let before = s.washes.remove(path) ?? 0
+        s.washes.insert(path.clone(), wash)
+        if s.covers.len() <= 160 { return (0, before) }
+        let first = s.covers.keys_view()[0].clone()
+        (s.covers.shift_remove(first) ?? 0, s.washes.remove(first) ?? 0)
+    }
+    if old != 0 { Gtk.g_unref(old) }
+    if faded != 0 { Gtk.g_unref(faded) }
+    let users = std.hot.with_box_mut<S, Vec<u64>>(st()) { mut s =>
+        let out: Vec<u64> = []
+        for g in s.games {
+            if g.cover == path { if s.cards.lookup(g.id) is .Some(c) { out.push(c) } }
+        }
+        out
+    }
+    let steam = if path.starts_with("${art_dir()}/") { base_name(path) } else { "" }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        for f in s.found_games {
+            if f.art == path || (!steam.is_empty() && !is_repack(f.id) && art_file(f) == steam) {
+                if s.found_cards.lookup(f.id) is .Some(card) { users.push(card) }
+            }
+        }
+    }
+    for c in users {
+        let pic = Gtk.g_get(c, c"pic")
+        Gtk.picture_set(pic, t)
+        show(pic, true)
+    }
+    if found_chosen() is .Some(f) { if art_path(f) == path { sync_found_one() } }
+    if selected() is .Some(g) {
+        if g.cover == path {
+            Gtk.picture_set(ui().stage_pic, t)
+            show(ui().stage_pic, true)
+            Gtk.draw_again(ui().stage_art)
+        }
+    }
+    sync_setup_art()
+    dialog_cover()
+}
+
+@c_fn("naz_drop")
+pub fn on_drop(_t: u64, value: u64, _x: f64, _y: f64, _d: u64) -> i32 needs { Gtk, Cb } {
+    let f = Gtk.g_value_get_object(value)
+    if f == 0 { return 0 }
+    let path = take_str(Gtk.g_file_path(f))
+    if path.is_empty() || dlg().win != 0 { return 0 }
+    let (tab, busy_now) = std.hot.with_box_mut<S, (u32, bool)>(st()) { mut s => (s.tab, s.installing) }
+    let setup = fold(base_name(path)).starts_with("setup") && is_windows(path)
+    if is_dir(path) {
+        if busy_now { return 0 }
+        go_to(1)
+        scan(path)
+    } else if tab == 1 || setup {
+        if busy_now { return 0 }
+        if !is_windows(path) {
+            toast("Installers end in .exe")
+            return 0
+        }
+        go_to(1)
+        choose_setup(path)
+    } else { open_dialog(Option<Game>.None, path, "") }
+    1
+}
+
+@c_fn("naz_draw")
+pub fn on_draw(area: u64, cr: u64, wi: i32, hi: i32, what: u64) needs { Gtk } {
+    let w = wi.to_f64()
+    let h = hi.to_f64()
+    let dark = is_dark()
+    match what {
+        DRAW_MARK => mark(cr, w, dark),
+        DRAW_CARD => {
+            let card = Gtk.parent(Gtk.parent(area))
+            let title = std.hot.with_box_mut<S, str>(st()) { mut s =>
+                for g in s.games { if (s.cards.lookup(g.id) ?? 0) == card { return g.title.clone() } }
+                ""
+            }
+            blank_cover(cr, w, h, title)
+        },
+        DRAW_FOUND => {
+            let card = Gtk.parent(Gtk.parent(area))
+            let title = std.hot.with_box_mut<S, str>(st()) { mut s =>
+                for f in s.found_games { if (s.found_cards.lookup(f.id) ?? 0) == card { return f.title.clone() } }
+                ""
+            }
+            blank_cover(cr, w, h, title)
+        },
+        DRAW_LOOK => if found_chosen() is .Some(f) { blank_cover(cr, w, h, f.title) },
+        DRAW_CELL => if selected() is .Some(g) { blank_cover(cr, w, h, g.title) },
+        DRAW_SETUP => draw_setup(cr, w, h),
+        DRAW_DLG => blank_cover(cr, w, h, typed(dlg().title)),
+        DRAW_STAGE => if selected() is .Some(g) {
+            let wash = std.hot.with_box_mut<S, u64>(st()) { mut s => s.washes.lookup(g.cover) ?? 0 }
+            stage(cr, w, h, g.title, wash, dark)
+        },
+        _ => {
+            let pix = std.hot.with_box_mut<S, u64>(st()) { mut s => s.scenes[what - DRAW_SCENE] }
+            scene(cr, w, h, pix, dark)
+        },
+    }
+}
+
+const SCENES: [str; 3] = ["cartridge", "disc", "lens"]
+
+priv fn load_scenes(dir: str) needs { Gtk, Cb } {
+    for i in 0..3 {
+        let stream = provide { std.mem.Arena } {
+            let f = Gtk.g_file(cs("$dir/art/${SCENES[i]}.png"))
+            let opened = Gtk.g_file_read(f, 0, 0)
+            Gtk.g_unref(f)
+            opened
+        }
+        if stream == 0 {
+            scene_ready(i, 0)
+            continue
+        }
+        let job = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+            s.next += 1
+            s.cover_jobs.insert(s.next, "scene:$i")
+            s.next
+        }
+        Gtk.pix_load(stream, 640, 640, 1, 0, Cb.cover(), job)
+        Gtk.g_unref(stream)
+    }
+}
+
+priv fn scene_ready(i: u64, pix: u64) needs { Gtk } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.scenes[i] = pix }
+    let art = ui().scenes[i]
+    Gtk.css(art, c"in")
+    Gtk.draw_again(art)
+}
+
+@c_fn("naz_activate")
+pub fn on_activate(app: u64, _d: u64) needs { Gtk, Cb } {
+    if st() != 0 {
+        Gtk.present(ui().win)
+        return
+    }
+    let dir = folder(take_str(Gtk.g_link(c"/proc/self/exe", 0)))
+    let sheet = Gtk.css_new()
+    provide { std.mem.Arena } { Gtk.css_load(sheet, cs(CSS)) }
+    Gtk.css_use(Gtk.display(), sheet, 700)
+    Gtk.g_unref(sheet)
+    Gtk.win_icon(c"io.github.nazorashi.Nazorashi")
+    let style = Gtk.adw_style()
+    let dark = Gtk.adw_style_dark(style) != 0
+    Gtk.g_set(app, c"naz", std.hot.box_new<S>(S { dir: dir.clone(), dark }))
+    actions(app)
+    let u = build(app)
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.ui = u }
+    swap_class(u.win, c"night", dark)
+    on(style, c"notify::dark", Cb.notify(), N_DARK)
+    load_scenes(dir)
+    sync_install()
+    Gtk.present(u.win)
+    let _ = Gtk.g_timeout(400, Cb.timer(), 1)
+    refresh()
+    check_wine()
+    recall_folder()
+    recall_download()
+}

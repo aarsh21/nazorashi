@@ -1,0 +1,72 @@
+namespace naz
+
+test "a search is one encoded address on Steam" {
+    let u = lookup_url("  Baldur's \"Gate\" & more ")
+    assert u.starts_with("https://api.steampowered.com/IStoreQueryService/SearchSuggestions/v1/?input_json=%7B")
+    assert u.contains("Baldur%27s%20%5C%22Gate%5C%22%20%26%20more%22")
+    assert !u[60..].contains("&") && !u.contains(" ")
+    assert lookup_url(" ").contains("/Query/v1/")
+}
+
+test "answers keep what the window shows" {
+    let f = parse_found("{\"response\":{\"metadata\":{},\"store_items\":[{\"appid\":7,\"name\":\"A &amp; B\\n\",\"visible\":true,\"basic_info\":{\"short_description\":\"x\",\"developers\":[{\"name\":\"One\"},{\"name\":\"Two\"}]},\"release\":{\"steam_release_date\":9},\"assets\":{\"library_capsule\":\"ab/library_capsule.jpg\"}}]}}")?
+    assert f.len() == 1 && f[0].title == "A & B" && f[0].by == "One, Two" && f[0].released == 9
+    assert art_url(f[0]) == "https://shared.steamstatic.com/store_item_assets/steam/apps/7/ab/library_capsule.jpg"
+    assert store_url(f[0].id) == "https://store.steampowered.com/app/7/"
+}
+
+test "bare, hidden, adults-only and odd entries are handled" {
+    let f = parse_found("{\"response\":{\"metadata\":{},\"store_items\":[{\"appid\":1,\"name\":\"Bare\"},{\"appid\":2,\"name\":\"Hidden\",\"visible\":false},{\"appid\":3,\"name\":\"Adult\",\"content_descriptorids\":[1,3]},{\"appid\":\"x\",\"name\":\"Odd\"},{\"name\":\"No number\"},{\"appid\":4,\"name\":\"Mature\",\"content_descriptorids\":[2,5]}]}}")?
+    assert f.len() == 2 && f[0].title == "Bare" && f[0].art.is_empty() && f[1].title == "Mature"
+}
+
+test "no matches differ from no answer" {
+    assert parse_found("{\"response\":{\"metadata\":{\"count\":0}}}")?.is_empty()
+    assert (try parse_found("{}")).is_err()
+    assert (try parse_found("<html>")).is_err()
+}
+
+test "artwork stays inside the app's own folder" {
+    for bad in ["../../x.jpg", "/x.jpg", "x.jpg?u=1", "https://e.example/x.jpg", "x.svg", "a b.jpg"] {
+        let f = parse_found("{\"response\":{\"metadata\":{},\"store_items\":[{\"appid\":1,\"name\":\"n\",\"assets\":{\"library_capsule\":\"$bad\"}}]}}")?
+        assert f[0].art.is_empty()
+    }
+}
+
+test "a game without artwork has no cover file" {
+    let f = parse_found("{\"response\":{\"metadata\":{},\"store_items\":[{\"appid\":1,\"name\":\"Bare\"},{\"appid\":2,\"name\":\"Dressed\",\"assets\":{\"library_capsule\":\"ab/c.png\"}}]}}")?
+    assert art_file(f[0]) == "" && art_file(f[1]) == "2.png"
+}
+
+test "titles match across marks and case" {
+    assert same_title("HELLDIVERS™ 2", "Helldivers 2") && same_title("Baldur’s Gate 3", "baldur's gate 3")
+    assert !same_title("Portal", "Portal 2") && !same_title("™", "®")
+}
+
+test "repack matches keep the version separate from the game title" {
+    let (title, detail) = release_title("Summit – v1.2 + 4 DLCs")
+    assert title == "Summit" && detail == "v1.2 + 4 DLCs"
+    let (game, _) = release_title("Lights, Camera – Build 123")
+    assert game == "Lights, Camera"
+    let (name, _) = release_title("Tales – Voyage")
+    assert name == "Tales – Voyage"
+}
+
+test "catalog results accept only listing addresses and local cover keys" {
+    let root = "https://fitgirl-repacks.site"
+    let key = "0123456789abcdef0123456789abcdef.jpg"
+    let path = "/cache/nazorashi/covers/$key"
+    let found = parse_repacks("[{\"title\":\"Summit, v1.2\",\"url\":\"$root/summit/\",\"cover\":\"$path\",\"date\":\"2026-02-20\"},{\"title\":\"Valley\",\"url\":\"$root/valley/\",\"cover\":\"/tmp/$key\",\"date\":\"no\"}]", "/cache")?
+    assert found.len() == 2 && found[0].title == "Summit" && found[0].art == path && found[0].by == "2026-02-20"
+    assert found[1].art.is_empty() && found[1].by.is_empty()
+    for url in ["$root.attacker.example/title/", "$root/../", "$root/a/b/", "$root/", "$root/title?x/"] {
+        assert !is_repack(url)
+    }
+    assert (try parse_repacks("{}", "/cache")).is_err()
+}
+
+test "downloads accept the exact magnet returned by the catalog" {
+    let uri = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+    assert valid_magnet(uri)
+    assert !valid_magnet("$uri&x.pe=127.0.0.1") && !valid_magnet("$uri/") && !valid_magnet("/tmp/file")
+}

@@ -1,0 +1,333 @@
+namespace naz
+
+@derive(Copy, Default)
+pub struct Tray {
+    pub row: u64 = 0
+    pub title: u64 = 0
+    pub status: u64 = 0
+    pub bar: u64 = 0
+    pub action: u64 = 0
+    pub dismiss: u64 = 0
+    pub files: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Transfer {
+    pub title: str
+    pub url: str
+    pub cover: str
+    pub dir: str
+    pub magnet: str
+    pub complete: bool
+}
+
+@derive(std.Json)
+priv struct Progress {
+    phase: str
+    done: u64
+    total: u64
+    rate: u64
+    peers: u32
+    ppm: u32
+}
+
+pub fn transfer_view(mut u: Ui) -> u64 needs { Gtk } {
+    let row = hbox(14, c"transfer")
+    pad(row, 10, 24, 14, 28)
+    let left = vbox(3, c"transfer-text")
+    let title = line(c"strong", 3)
+    let status = line(c"small", 3)
+    let bar = Gtk.progress()
+    Gtk.append(left, title)
+    Gtk.append(left, status)
+    Gtk.append(row, grow(left))
+    Gtk.valign(bar, CENTER)
+    Gtk.size_req(bar, 148, -1)
+    Gtk.append(row, bar)
+    let files = icon_button(c"folder-open-symbolic", c"Show downloaded files", c"app.show-download")
+    Gtk.valign(files, CENTER)
+    Gtk.append(row, files)
+    let action = button(c"Pause", c"line", c"app.transfer")
+    let dismiss = icon_button(c"window-close-symbolic", c"Dismiss and keep the files", c"app.dismiss")
+    Gtk.valign(action, CENTER)
+    Gtk.valign(dismiss, CENTER)
+    Gtk.append(row, action)
+    Gtk.append(row, dismiss)
+    Gtk.visible(row, 0)
+    u.tray = Tray { row, title, status, bar, action, dismiss, files }
+    row
+}
+
+priv fn data_folder() -> str needs { Gtk } { "${user_dir(Gtk.g_data_dir())}/nazorashi" }
+priv fn progress_path() -> str needs { Gtk } { "${data_folder()}/progress.json" }
+priv fn record_path() -> str needs { Gtk } { "${data_folder()}/download.json" }
+
+priv fn record(path: str, body: str) -> bool needs { Gtk } {
+    provide { std.mem.Arena } {
+        Gtk.g_mkdirs(cs(folder(path)), 448) == 0 && Gtk.g_file_put(cs(path), cs(body), body.len().to_i64(), 0) != 0
+    }
+}
+
+priv fn read_note(path: str) -> str needs { Gtk } {
+    let at: u64 = 0
+    let got = provide { std.mem.Arena } { Gtk.g_file_take(cs(path), mut at, 0, 0) }
+    if got == 0 { "" } else { take_str(at) }
+}
+
+priv fn forget(path: str) needs { Gtk } {
+    provide { std.mem.Arena } { let _ = Gtk.g_unlink(cs(path)) }
+}
+
+pub fn valid_magnet(uri: str) -> bool {
+    let base = "magnet:?xt=urn:btih:"
+    if uri.len() != base.len() + 40 || !uri.starts_with(base) { return false }
+    for i in base.len()..uri.len() { if !std.text.is_ascii_hexdigit(uri.byte(i)) { return false } }
+    true
+}
+
+priv fn destination(url: str) -> str needs { Gtk } {
+    let dir = downloads()
+    if dir.is_empty() { dir = "${home()}/Downloads" }
+    let slug = base_name(url)
+    "$dir/Nazorashi/$slug"
+}
+
+pub fn change_destination(path: str) needs { Gtk } {
+    let (label, dir) = std.hot.with_box_mut<S, (u64, str)>(st()) { mut s =>
+        let .Some(t) = s.confirming.clone() else { return (0, "") }
+        let dir = std.path.join(path, base_name(t.url))
+        t.dir = dir.clone()
+        s.confirming = .Some(t.clone())
+        (s.download_label, dir)
+    }
+    if label == 0 { return }
+    put(label, short(dir))
+    hint(label, dir)
+}
+
+pub fn ask_torrent() needs { Gtk, Cb } {
+    let .Some(f) = found_chosen() else { return }
+    if !is_repack(f.id) { return }
+    let dir = destination(f.id)
+    let allowed = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if s.asking || s.tab != 2 || s.transfer.is_some() || s.resolving || s.confirming.is_some() { return false }
+        s.confirming = .Some(Transfer { title: f.title.clone(), url: f.id.clone(), cover: f.art.clone(), dir: dir.clone(), magnet: "", complete: false })
+        true
+    }
+    if !allowed { return }
+    provide { std.mem.Arena } {
+        let d = Gtk.alert(cs("Download ${f.title}?"), c"BitTorrent shares your IP address and pieces of the download with peers. Only download files you have permission to use.")
+        let row = hbox(8, c"destination")
+        let label = prose(c"", c"small")
+        Gtk.label_lines(label, 3)
+        Gtk.label_ellipsize(label, 2)
+        Gtk.label_width(label, 12)
+        Gtk.label_max(label, 28)
+        put(label, short(dir))
+        hint(label, dir)
+        Gtk.append(row, grow(label))
+        Gtk.append(row, icon_button(c"folder-open-symbolic", c"Change download folder", c"app.destination"))
+        Gtk.alert_extra(d, row)
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.download_label = label }
+        Gtk.alert_response(d, c"cancel", c"Cancel")
+        Gtk.alert_response(d, c"open", c"Download")
+        Gtk.alert_look(d, c"open", 1)
+        Gtk.alert_default(d, c"cancel")
+        Gtk.alert_close(d, c"cancel")
+        on(d, c"response", Cb.response(), A_LOOK_TORRENT)
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+pub fn confirm_torrent(ok: bool) needs { Gtk, Cb } {
+    let wanted = std.hot.with_box_mut<S, Option<Transfer>>(st()) { mut s => s.download_label = 0; std.mem.take(mut s.confirming) }
+    if !ok || is_closed() { return }
+    let .Some(t) = wanted else { return }
+    let dir = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        s.transfer = .Some(t.clone())
+        s.resolving = true
+        s.dir.clone()
+    }
+    sync_found_one()
+    sync_transfer("Looking for the magnet link…")
+    if !talk(["$dir/nazorashi-catalog", "resolve", t.url.clone()], Job.Magnet) {
+        magnet_ready(false, "", "The catalog client is missing. Reinstall Nazorashi.")
+    }
+}
+
+pub fn open_listing(url: str) needs { Gtk, Cb } {
+    if !is_repack(url) { return }
+    let dir = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        if s.opening { return "" }
+        s.opening = true
+        s.dir.clone()
+    }
+    if dir.is_empty() { return }
+    sync_found_one()
+    if !talk(["$dir/nazorashi-catalog", "open", url.clone()], Job.ListingOpened) {
+        listing_opened(false, "The catalog client is missing. Reinstall Nazorashi.")
+    }
+}
+
+pub fn listing_opened(ok: bool, wrong: str) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.opening = false }
+    sync_found_one()
+    if !ok { complain("The listing didn't open", last_lines(wrong, 300), "") }
+}
+
+pub fn magnet_ready(ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.resolving = false }
+    if Gtk.is_visible(ui().win) == 0 { dismiss_transfer(); return }
+    if !ok || !valid_magnet(said.trim()) {
+        dismiss_transfer()
+        complain("Download unavailable", if ok { "The listing has no valid magnet link." } else { last_lines(wrong, 300) }, "")
+        return
+    }
+    let .Some(t) = current_transfer() else { return }
+    t.magnet = said.trim().clone()
+    begin_transfer(t)
+}
+
+priv fn current_transfer() -> Option<Transfer> needs { Gtk } {
+    std.hot.with_box_mut<S, Option<Transfer>>(st()) { mut s => s.transfer.clone() }
+}
+
+priv fn begin_transfer(t: Transfer) needs { Gtk, Cb } {
+    if !valid_magnet(t.magnet) || t.complete { return }
+    if !record(record_path(), std.json.encode(t)) {
+        dismiss_transfer()
+        complain("The download couldn't start", "Check that your data folder is writable.", "")
+        return
+    }
+    let path = progress_path()
+    forget("$path.stop")
+    forget(path)
+    let dir = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        s.transfer = .Some(t.clone())
+        s.downloading = true
+        s.stopping = false
+        s.dir.clone()
+    }
+    sync_transfer("Connecting to peers…")
+    sync_found_one()
+    if !talk(["$dir/nazorashi-transfer", t.magnet.clone(), t.dir.clone(), path], Job.TransferDone) {
+        transfer_done(false, "The transfer client is missing. Reinstall Nazorashi.")
+        return
+    }
+    let tick = Gtk.g_timeout(650, Cb.timer(), 3)
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.tick = tick }
+}
+
+pub fn recall_download() needs { Gtk } {
+    let t = std.json.decode<Transfer>(read_note(record_path())) catch { std.json.Bad { .. } => return }
+    if !is_repack(t.url) || !valid_magnet(t.magnet) || !t.dir.starts_with("/") || base_name(t.dir) != base_name(t.url) || t.title.is_empty() { return }
+    t.cover = release_cover(t.cover, user_dir(Gtk.g_cache_dir()))
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.transfer = .Some(t.clone()) }
+    sync_transfer(if t.complete { "Download complete" } else { "Paused" })
+}
+
+priv fn sync_transfer(status: str) needs { Gtk } {
+    let u = ui().tray
+    let .Some(t) = current_transfer() else { show(u.row, false); return }
+    let (active, stopping) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.downloading, s.stopping) }
+    show(u.row, true)
+    put(u.title, t.title)
+    hint(u.title, t.dir)
+    put(u.status, status)
+    hint(u.status, status)
+    show(u.files, !t.magnet.is_empty() && is_dir(t.dir))
+    show(u.dismiss, !active && !t.magnet.is_empty())
+    show(u.action, !t.magnet.is_empty())
+    enable(u.action, !stopping)
+    Gtk.button_label(u.action, if t.complete { c"Review installer" } else if active { c"Pause" } else { c"Resume" })
+    show(u.bar, false)
+}
+
+pub fn transfer_tick() -> i32 needs { Gtk } {
+    let (active, stopping) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.downloading, s.stopping) }
+    if !active { return 0 }
+    if stopping { return 1 }
+    let p = std.json.decode<Progress>(read_note(progress_path())) catch { std.json.Bad { .. } => return 1 }
+    let u = ui().tray
+    let peers = count(p.peers.to_u64(), "peer", "peers")
+    let text = if p.total == 0 { "${p.phase} · $peers" }
+        else { "${p.phase} ${p.ppm / 10000}% · ${size_text(p.done)} of ${size_text(p.total)} · ${size_text(p.rate)}/s · $peers" }
+    put(u.status, text)
+    hint(u.status, text)
+    show(u.files, true)
+    show(u.bar, p.total > 0)
+    Gtk.fraction(u.bar, p.ppm.to_f64() / 1000000.0)
+    1
+}
+
+pub fn pause_download() needs { Gtk } {
+    let running = std.hot.with_box_mut<S, bool>(st()) { mut s => s.downloading && !s.stopping }
+    if !running { return }
+    if !record("${progress_path()}.stop", "stop") {
+        toast("Couldn't pause the download. Check the data folder.")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.stopping = true }
+    sync_transfer("Pausing…")
+}
+
+pub fn transfer_done(ok: bool, wrong: str) needs { Gtk, Cb } {
+    let (tick, paused) = std.hot.with_box_mut<S, (u32, bool)>(st()) { mut s =>
+        s.downloading = false
+        (std.mem.take(mut s.tick), std.mem.take(mut s.stopping))
+    }
+    if tick != 0 { let _ = Gtk.g_source_remove(tick) }
+    let .Some(t) = current_transfer() else { return }
+    if ok {
+        t.complete = true
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.transfer = .Some(t.clone()) }
+        let _ = record(record_path(), std.json.encode(t))
+        sync_transfer("Download complete")
+    } else if paused { sync_transfer("Paused · Files kept on disk") }
+    else {
+        sync_transfer("Download interrupted")
+        complain("The download stopped", last_lines(wrong, 300), "")
+    }
+    sync_found_one()
+}
+
+pub fn show_download() needs { Gtk } {
+    let .Some(t) = current_transfer() else { return }
+    if !is_dir(t.dir) { toast("The download folder has moved"); return }
+    provide { std.mem.Arena } {
+        let f = Gtk.g_file(cs(t.dir))
+        let l = Gtk.launcher(f)
+        Gtk.launch_file(l, ui().win, 0, 0, 0)
+        Gtk.g_unref(l)
+        Gtk.g_unref(f)
+    }
+}
+
+pub fn transfer_action() needs { Gtk, Cb } {
+    let .Some(t) = current_transfer() else { return }
+    let (active, busy) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.downloading, s.installing) }
+    if active { pause_download(); return }
+    if !t.complete { begin_transfer(t); return }
+    if busy { toast("Wait for the current installer to finish"); return }
+    if !is_dir(t.dir) { toast("The download folder has moved"); return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.carried = .Some(Match { title: t.title.clone(), cover: t.cover.clone() })
+    }
+    dismiss_transfer()
+    show_install()
+    scan(t.dir)
+}
+
+pub fn dismiss_transfer() needs { Gtk, Cb } {
+    let allowed = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if s.downloading || s.resolving || s.transfer.is_none() { return false }
+        s.transfer = .None
+        true
+    }
+    if !allowed { return }
+    forget(record_path())
+    forget(progress_path())
+    forget("${progress_path()}.stop")
+    sync_transfer("")
+    sync_found_one()
+}

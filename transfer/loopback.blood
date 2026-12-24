@@ -1,0 +1,50 @@
+namespace loopback
+
+priv const PENDING: u32 = 256
+
+priv fn settings() -> btorrent.Settings {
+    btorrent.Settings { listen_interfaces: "127.0.0.1:0", enable_dht: false, enable_lsd: false, enable_upnp: false, enable_natpmp: false }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.len() != 3 { return 2 }
+    provide { std.tasks.PoolTasks, btorrent.device.System } {
+        try {
+            let root = std.sys.Env.var("HOME") ?? ""
+            let made = btorrent.create_torrent("$root/Summit", btorrent.CreateOptions {}, btorrent.CreateProgress.new())?.write()?
+            let (seed, lanes) = btorrent.start(btorrent.Config { settings: settings(), lanes: 1 })?
+            defer lanes.close()
+            scope {
+                let worker = fork { lanes.run() }
+                defer worker.join_ok()
+                defer seed.stop()
+                let torrent = seed.add(btorrent.AddTorrent.from_torrent(made, root)?)?.torrent
+                while !(seed.status(torrent)?.state is .Seeding) { let _ = seed.wait_alerts(100_000_000)? }
+                let source = btorrent.AddTorrent.from_torrent(made, args[1])?
+                let params = btorrent.AddTorrent.from_magnet(source.to_magnet(), args[1])?
+                params.peers = [std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, seed.listen_port())]
+                params.download_limit = 524288
+                let status = std.sync.Atomic.new(PENDING)
+                scope {
+                    let task = fork {
+                        let code = transfer.run(params.clone(), args[2], settings()) catch {
+                            btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); 1 }
+                        }
+                        status.store(code.to_u32(), .Release)
+                    }
+                    defer task.join_ok()
+                    while status.load(.Acquire) == PENDING {
+                        let _ = seed.wait_alerts(100_000_000) catch {
+                            btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); std.sys.Process.exit(1); return 1 }
+                        }
+                    }
+                }
+                return status.load(.Acquire).to_u8()
+            }
+        } catch {
+            btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+            btorrent.Fault { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+        }
+    }
+}

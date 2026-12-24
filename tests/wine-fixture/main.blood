@@ -1,0 +1,14 @@
+namespace fixture
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        if std.sys.Fs.exists("data.bin")? {
+            std.sys.Fs.make_dir_all("C:/Test Game")?
+            let _ = std.sys.Fs.copy_file("data.bin", "C:/Test Game/play.exe")?
+        } else if std.sys.Fs.exists("unins000.exe")? && std.sys.Fs.exists("play.exe")? {
+            std.sys.Fs.remove("play.exe")?
+        } else {
+            std.sys.write_text("played.txt", "ok")?
+        }
+    }
+}

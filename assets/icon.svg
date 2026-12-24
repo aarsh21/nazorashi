@@ -1,4 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#4f46e5"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">N</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Nazorashi">
+  <defs>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ec5039"/><stop offset="1" stop-color="#c62e1c"/></linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5f7699"/><stop offset="1" stop-color="#d9cbb5"/></linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#243a62"/><stop offset="1" stop-color="#14223d"/></linearGradient>
+    <clipPath id="tile"><rect x="8" y="8" width="112" height="112" rx="27"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <path fill="#efe1ca" d="M8 8h112v112H8z"/>
+    <circle cx="64" cy="55" r="31" fill="url(#sun)"/>
+    <path fill="url(#far)" d="M8 88 28 70l12 9 20-15 18 14 14-10 28 20v32H8z"/>
+    <path fill="url(#near)" d="M8 110 50 72l19 18 13-11 38 28v13H8z"/>
+    <path fill="#f7efe2" d="m50 72 9.500 9-4.500-1-4 4.500-4-4-6.500 1z"/>
+  </g>
+  <rect x="8.500" y="8.500" width="111" height="111" rx="26.500" fill="none" stroke="#1d1408" stroke-opacity=".12"/>
 </svg>

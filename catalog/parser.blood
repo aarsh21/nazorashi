@@ -1,0 +1,99 @@
+namespace catalog
+
+@derive(std.Json)
+struct Listing {
+    title: str
+    url: str
+    cover: str
+    date: str
+}
+
+fn between(s: str, left: str, right: str) -> str {
+    let start = (s.find(left) catch { NotFound => return "" }) + left.len()
+    let end = s.find_from(right, start) catch { NotFound => return "" }
+    s[start..end].clone()
+}
+
+fn slug(url: str) -> str {
+    let base = "https://fitgirl-repacks.site/"
+    if !url.starts_with(base) || !url.ends_with("/") || url.len() <= base.len() + 1 || url.len() > 230 {
+        return ""
+    }
+    for i in base.len()..(url.len() - 1) {
+        let b = url.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return "" }
+    }
+    url[base.len()..(url.len() - 1)].clone()
+}
+
+fn entities(input: str) -> str {
+    let s = input.replace("&amp;", "&").replace("&quot;", "\"").replace("&nbsp;", " ").replace("&hellip;", "…").replace("&apos;", "'")
+    let out = ""
+    let cursor: u64 = 0
+    while cursor < s.len() {
+        let start = s.find_from("&#", cursor) catch { NotFound => break }
+        out.push(s[cursor..start])
+        cursor = start + 2
+        let end = s.find_from(";", cursor) catch { NotFound => { out.push("&#"); break } }
+        if end - cursor <= 7 {
+            let code = std.num.parse_u64(s[cursor..end]) ?? 0
+            if code >= 32 && code <= 1114111 && (code < 55296 || code > 57343) {
+                out.push(std.text.from_scalar(code.to_u32()))
+                cursor = end + 1
+                continue
+            }
+        }
+        out.push("&#")
+    }
+    out.push(s[cursor..s.len()])
+    out
+}
+
+fn rss_date(value: str) -> str {
+    let fields = value.split(" ")
+    if fields.len() != 6 { return "" }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    for i in 0..months.len() {
+        if fields[2] == months[i] {
+            let mm = if i < 9 { "0${i+1}" } else { "${i+1}" }
+            let date = std.time.parse_date("${fields[3]}-$mm-${fields[1]}") catch { std.Malformed => return "" }
+            return std.time.format_date(date)
+        }
+    }
+    ""
+}
+
+fn listings(page: str) -> Vec<Listing> {
+    let rows: Vec<Listing> = []
+    let feed = page.contains("<rss ")
+    let parts = page.split(if feed { "<item>" } else { "<article " })
+    for i in 1..parts.len() {
+        if rows.len() >= 20 { break }
+        let part = parts[i].clone()
+        if feed {
+            if !part.contains("[CDATA[Lossless Repack]]") || part.contains("[CDATA[Adult]]") { continue }
+        } else if !part.contains("category-lossless-repack") || part.contains(" tag-adult") { continue }
+        let heading = between(part, "class=\"entry-title\">", "</h1>")
+        let url = if feed { between(part, "<link>", "</link>") } else { between(heading, "href=\"", "\"") }
+        let raw = if feed { between(part, "<title>", "</title>") } else { between(heading, ">", "</a>") }
+        if slug(url).is_empty() || raw.is_empty() || raw.len() > 1024 { continue }
+        let title = entities(raw).trim()
+        if title.is_empty() || title.len() > 512 { continue }
+        let date = if feed { rss_date(between(part, "<pubDate>", "</pubDate>")) } else { between(part, "datetime=\"", "T") }
+        let img = between(part, "class=\"alignleft\"", ">")
+        let cover = between(img, "src=\"", "\"")
+        rows.push(Listing { title: move title, url: move url, cover: move cover, date: if date.len() == 10 { date.clone() } else { "" } })
+    }
+    move rows
+}
+
+fn magnet(page: str) -> str {
+    let article = between(page, "<article ", "</article>")
+    let value = between(article, "href=\"magnet:?xt=urn:btih:", "\"")
+    let hash = value.split("&")[0].clone()
+    if hash.len() != 40 { return "" }
+    for i in 0..hash.len() {
+        if !std.text.is_ascii_hexdigit(hash.byte(i)) { return "" }
+    }
+    "magnet:?xt=urn:btih:$hash"
+}

@@ -1,0 +1,25 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "btorrent"
+      url: "https://github.com/nexxeln/btorrent.git"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "d442a5ce63c1868b9a41815b7b968781b19eb6c7"
+      hash: "blake3:929db2fba87567a9aa8d6c71a7ccd4c1263d4f364d371eb1d3aaa4a85c70e374"
+      deps: ["tls"]
+      caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+      allow_ffi: true
+    }
+    LockedDep {
+      name: "tls"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:f06aba0b3034235ea78c944cfdff9bde10d9b826d486ea9fab8526b195b26ad3"
+      path: "pkg/tls"
+      caps: [.Fs]
+    }
+  ]
+}

@@ -1,0 +1,199 @@
+namespace engine
+
+@derive(std.Json)
+struct UninstallPlan {
+    kind: str
+    path: str
+    reason: str
+    token: str
+}
+
+priv fn unavailable(reason: str) -> UninstallPlan {
+    UninstallPlan { kind: "none", path: "", reason: reason.clone(), token: "" }
+}
+
+priv fn acquire(storage: Storage, name: str, mode: std.os.FlockMode) -> std.os.Fd needs { std.sys.Fs } fails { EngineError } {
+    ensure_private_dir(storage.root)?
+    let path = std.path.join(storage.root, "$name.lock")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, 384u32) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "The library lock couldn't be opened." }
+    }
+    let info = std.sys.Fs.stat_fd(fd) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail EngineError { text: "The library lock couldn't be checked." }
+        }
+    }
+    if !(info.kind is .File) {
+        std.sys.Fs.close_quiet(move fd)
+        fail EngineError { text: "The library lock isn't a regular file." }
+    }
+    std.sys.Fs.lock(fd, mode) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail EngineError { text: "A game, installer or uninstaller is still running. Wait for it to finish and try again." }
+        }
+    }
+    move fd
+}
+
+priv fn game_lock(storage: Storage, path: str) -> std.os.Fd needs { std.sys.Fs } fails { EngineError } {
+    let name = std.enc.hex_32(std.hash.blake3(path))
+    acquire(storage, "game-$name", .ExclusiveNonBlocking)?
+}
+
+priv fn within(path: str, dir: str) -> bool {
+    path == dir || path.starts_with("$dir/")
+}
+
+priv fn protected_path(path: str) -> bool {
+    if !std.path.is_abs(path) || path == "/" || path != std.path.normalize(path) || has_nul(path) { return true }
+    for root in ["/bin", "/dev", "/etc", "/proc", "/root", "/sbin", "/sys", "/usr", "/lib", "/lib64", "/boot", "/var/lib"] {
+        if within(path, root) { return true }
+    }
+    for c in path.chars() {
+        if c < 32 || c == 127 || (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297) { return true }
+    }
+    false
+}
+
+priv fn reserved_directory(dir: str, storage: Storage, game: Game) -> bool needs { std.sys.Env } {
+    if protected_path(dir) || parent_dir(dir) == "/" || within(storage.root, dir) { return true }
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if !home.is_empty() && (within(home, dir) || dir == "$home/.local/share" || dir == "$home/.local/bin") { return true }
+    if !game.prefix.is_empty() && within(game.prefix, dir) { return true }
+    let name = base_name(dir)
+    if name.starts_with(".") || skip_candidate_dir(name) { return true }
+    for reserved in ["home", "users", "desktop", "documents", "downloads", "music", "videos", "pictures", "public", "templates", "games", "steamapps", "common", "program files", "program files (x86)", "drive_c", "applications", "bin", "tmp", "lib", "share", "data"] {
+        if ascii_equals(name, reserved) { return true }
+    }
+    false
+}
+
+priv fn known_uninstaller(name: str, windows: bool) -> bool {
+    if !windows {
+        return name == "uninstall.sh" || name == "uninstall" || name == "uninstall-game.sh"
+    }
+    if !is_windows_path(name) { return false }
+    let stem = stem_of(name)
+    if ascii_equals(stem, "uninstall") || ascii_equals(stem, "uninst") || ascii_equals(stem, "unwise") { return true }
+    if !ascii_starts_with(stem, "unins") || stem.len() != 8 { return false }
+    for i in 5..8 { if !std.text.is_ascii_digit(stem.byte(i)) { return false } }
+    true
+}
+
+priv fn matches_install(dir: str, g: Game) -> bool {
+    let parent = base_name(parent_dir(dir))
+    let name = base_name(dir)
+    let in_library = ascii_equals(parent, "Games") || ascii_equals(parent, "Program Files") || ascii_equals(parent, "Program Files (x86)") || ascii_equals(parent, "drive_c")
+    let titled = ascii_equals(name, g.title) || ascii_equals(name, stem_of(base_name(g.path)))
+    in_library && titled
+}
+
+priv fn game_root(g: Game) -> str {
+    let dir = parent_dir(g.path)
+    for _ in 0..3 {
+        let name = base_name(dir)
+        let nested = false
+        for sub in ["bin", "bin64", "binaries", "win32", "win64", "x86", "x64", "x86_64"] {
+            if ascii_equals(name, sub) { nested = true; break }
+        }
+        if !nested { break }
+        dir = parent_dir(dir)
+    }
+    dir
+}
+
+priv fn removal_target(g: Game, kind: str, path: str, file: std.sys.Stat) -> UninstallPlan needs { std.sys.Fs } {
+    let resolved = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return unavailable("The uninstall target is missing.") }
+    if path != resolved || protected_path(path) { return unavailable("This path is protected or points to a different location.") }
+    let target = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return unavailable("The uninstall target can't be read.") }
+    if kind == "folder" {
+        if !(target.kind is .Dir) { return unavailable("The game folder changed.") }
+    } else if !(target.kind is .File) { return unavailable("The selected program isn't a regular file.") }
+    if kind == "native" && (target.mode & 73u16) == 0 { return unavailable("The game's uninstaller isn't executable.") }
+    let spec = "${std.json.encode(g)}${std.json.encode(kind)}${std.json.encode(path)}"
+    let identity = "$spec|${file.dev}:${file.inode}:${file.changed.ns}|${target.dev}:${target.inode}:${target.changed.ns}"
+    UninstallPlan { kind: kind.clone(), path: path.clone(), reason: "", token: std.enc.hex_32(std.hash.blake3(identity)) }
+}
+
+priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> UninstallPlan needs { std.sys.Fs, std.sys.Env } {
+    if protected_path(g.path) { return unavailable("This program is in a protected location. Use its package manager or remove the library entry.") }
+    let resolved = std.sys.Fs.resolve(g.path) catch { std.sys.IoError { .. } => return unavailable("The game file is missing. You can remove the library entry.") }
+    if resolved != g.path { return unavailable("The game file now points to a different location.") }
+    let file = std.sys.Fs.stat(g.path) catch { std.sys.IoError { .. } => return unavailable("The game file can't be read.") }
+    if !(file.kind is .File) { return unavailable("The game file is no longer a regular file.") }
+    let standalone = ascii_ends_with(g.path, ".appimage")
+    let root = if standalone { g.path.clone() } else { game_root(g) }
+    if !standalone && reserved_directory(root, storage, g) {
+        return unavailable("The game is in a shared or protected folder. Use its own uninstaller or remove the library entry.")
+    }
+    for other in games {
+        if other.id == g.id { continue }
+        if within(other.path, root) || within(other.prefix, root) || within(other.cwd, root) || within(other.cover, root) {
+            return unavailable("This location is also used by ${other.title}. No files have been changed.")
+        }
+    }
+    if standalone { return removal_target(g, "trash", g.path, file) }
+    let windows = is_windows_path(g.path)
+    let entries = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => return unavailable("The game folder can't be read.") }
+    let uninstaller = ""
+    for entry in entries {
+        if !known_uninstaller(entry.name, windows) { continue }
+        if !(entry.kind is .File) || !uninstaller.is_empty() {
+            return unavailable("There isn't a single uninstaller we can identify. Check the game folder.")
+        }
+        uninstaller = std.path.join(root, entry.name)
+    }
+    if !uninstaller.is_empty() {
+        if uninstaller == g.path { return unavailable("The library entry already points to an uninstaller.") }
+        if windows && find_wine().is_none() { return unavailable("Install Wine to run this game's uninstaller.") }
+        return removal_target(g, if windows { "wine" } else { "native" }, uninstaller, file)
+    }
+    if matches_install(root, g) {
+        return removal_target(g, "folder", root, file)
+    }
+    unavailable("No uninstaller or dedicated game folder was found. Check the game folder or remove just the library entry.")
+}
+
+priv fn execute_uninstall(plan: UninstallPlan, g: Game, storage: Storage) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { EngineError } {
+    let dir = parent_dir(plan.path)
+    let cmd = if plan.kind == "wine" {
+        let prefix = if g.prefix.is_empty() { storage.prefix.clone() } else { g.prefix.clone() }
+        let st = std.sys.Fs.stat(prefix) catch { std.sys.IoError { .. } => fail EngineError { text: "The Wine prefix is missing." } }
+        if !(st.kind is .Dir) { fail EngineError { text: "The Wine prefix isn't a folder." } }
+        wine_command(prefix, plan.path, dir)?
+    } else if plan.kind == "native" {
+        native_command(plan.path, dir)
+    } else {
+        let trash = std.sys.command("/usr/bin/gio")
+        for arg in ["trash", "--", plan.path.clone()] { std.sys.arg(mut trash, arg) }
+        trash
+    }
+    let output = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "The uninstall action couldn't start. The library entry was kept." }
+    }
+    if !(output.status is .Code(0)) {
+        if plan.kind == "trash" || plan.kind == "folder" {
+            fail EngineError { text: "This location couldn't be moved to Trash. The library entry was kept." }
+        }
+        fail EngineError { text: "The game's uninstaller didn't finish. The library entry was kept." }
+    }
+    let remains = std.sys.Fs.exists(g.path) catch { std.sys.IoError { .. } => fail EngineError { text: "Couldn't verify removal. The library entry was kept." } }
+    if remains { fail EngineError { text: "The game file is still present. The library entry was kept." } }
+}
+
+priv fn uninstall(id: str, token: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
+    let storage = storage_paths()?
+    let gate = acquire(storage, "maintenance", .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    let games = load_games(storage)?
+    let g = games[require_game(games, id)?].clone()
+    let lock = game_lock(storage, g.path)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let plan = uninstall_plan(storage, games, g)
+    if plan.kind == "none" { fail EngineError { text: plan.reason } }
+    if plan.token != token { fail EngineError { text: "The uninstall target changed. Review it again before continuing." } }
+    execute_uninstall(plan, g, storage)?
+    update_library(id, .Remove)?
+}

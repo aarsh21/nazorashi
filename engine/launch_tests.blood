@@ -1,0 +1,120 @@
+namespace engine
+
+priv fn launch_error(launch: str) -> str {
+    let result: Result<(), EngineError> = try { validate_launch(launch)? }
+    match result {
+        .Ok(_) => "",
+        .Err(e) => e.text,
+    }
+}
+
+priv fn launch_words(launch: str) -> Vec<str> fails { EngineError } {
+    let out: Vec<str> = []
+    for word in split_launch(launch)? { out.push(word.text.clone()) }
+    out
+}
+
+priv fn count_entries(entries: Vec<str>, start: str) -> u64 {
+    let count = 0u64
+    for entry in entries {
+        if entry.starts_with(start) { count += 1u64 }
+    }
+    count
+}
+
+test "launch options split with quotes, escapes and literal punctuation" {
+    assert launch_words("")?.len() == 0u64
+    assert launch_words(" \t\r\n ")?.len() == 0u64
+    assert launch_words("  -a\t-b\n-c ")? == ["-a", "-b", "-c"]
+    assert launch_words("'two words' \"three more words\" jo'in 'ed")? == ["two words", "three more words", "join ed"]
+    assert launch_words("'' \"\"")? == ["", ""]
+    assert launch_words("a\\ b \\\" \\' \\\\")? == ["a b", "\"", "'", "\\"]
+    assert launch_words("\"C:\\Games\\x\" \"a\\\"b\" 'c\\d'")? == ["C:\\Games\\x", "a\"b", "c\\d"]
+    assert launch_words("; | && > $$HOME `id` * ~ #x")? == [";", "|", "&&", ">", "$$HOME", "`id`", "*", "~", "#x"]
+    assert launch_words("雪 '夜 の' \\é \"\\é\"")? == ["雪", "夜 の", "é", "\\é"]
+}
+
+test "launch options report invalid syntax" {
+    assert launch_error("") == ""
+    assert launch_error("gamemoderun %command% -windowed") == ""
+    assert launch_error("'open").contains("unclosed quote")
+    assert launch_error("\"open").contains("unclosed quote")
+    assert launch_error("end\\").contains("backslash")
+    assert launch_error("\"end\\").contains("backslash")
+    assert launch_error("%command% %command%").contains("only once")
+    assert launch_error("%command% '%command%'").contains("only once")
+    assert launch_error("sh -c 'exec %command%'").contains("spaces around")
+    assert launch_error("A=%command%").contains("spaces around")
+    assert launch_error("'' %command%").contains("empty")
+    assert launch_error("WINEPREFIX=/other %command%").contains("Wine prefix")
+    assert launch_error("a\0b").contains("not valid")
+    assert launch_error("a".repeat(LAUNCH_MAX_BYTES)) == ""
+    assert launch_error("a".repeat(LAUNCH_MAX_BYTES + 1u64)).contains("too long")
+}
+
+test "launch assignments are leading, unquoted names" {
+    let plan = parse_launch("A=1 _B2=\"two words\" C= D=x=y A=2 \"%command%\" E=5")?
+    assert plan.variables.len() == 5u64
+    assert plan.variables[1].name == "_B2" && plan.variables[1].value == "two words"
+    assert plan.variables[2].name == "C" && plan.variables[2].value == ""
+    assert plan.variables[3].name == "D" && plan.variables[3].value == "x=y"
+    assert plan.before.len() == 0u64
+    assert plan.after == ["E=5"]
+    let args = parse_launch("A=1 -x B=2")?
+    assert args.variables.len() == 1u64 && args.after == ["-x", "B=2"]
+    for literal in ["\"A=1\"", "A\\=1", "1A=1", "-a=1", "=1"] {
+        let plain = parse_launch(literal)?
+        assert plain.variables.len() == 0u64 && plain.after.len() == 1u64
+    }
+}
+
+test "game commands place wrappers, Wine and arguments" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-launch")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let bin = std.path.join(home, "bin")
+        let other = std.path.join(home, "other")
+        std.sys.Fs.make_dir_all(bin)?
+        std.sys.Fs.make_dir_all(other)?
+        let wine = std.path.join(bin, "wine")
+        let wrap = std.path.join(bin, "wrap")
+        let local = std.path.join(home, "local")
+        let hidden = std.path.join(other, "hidden")
+        for file in [wine.clone(), wrap.clone(), local, hidden.clone()] { write_exec(file, "#!/bin/sh\n")? }
+        std.sys.Env.Test.set("PATH", bin)
+        std.sys.Env.Test.set("KEEP", "yes")
+        std.sys.Env.Test.set("WINEPREFIX", "/ambient")
+
+        let plain = game_command("/g/run", "", home, "")?
+        assert plain == native_command("/g/run", home)
+        assert plain.env is .None
+
+        let native = game_command("/g/run", "", home, "KEEP=no MODE='a b' wrap -w %command% -windowed")?
+        assert native.program == wrap && native.cwd == home
+        assert native.args == ["-w", "/g/run", "-windowed"]
+        let entries = native.env ?? []
+        assert entries.contains("KEEP=no") && entries.contains("MODE=a b") && entries.contains("PATH=$bin")
+        assert count_entries(entries, "KEEP=") == 1u64
+
+        let windows = game_command("/g/Game.EXE", "/my prefix", home, "MODE=1 wrap %command% -dx11")?
+        assert windows.program == wrap
+        assert windows.args == [wine.clone(), "/g/Game.EXE", "-dx11"]
+        let wine_entries = windows.env ?? []
+        assert wine_entries.contains("WINEPREFIX=/my prefix") && wine_entries.contains("MODE=1")
+        assert count_entries(wine_entries, "WINEPREFIX=") == 1u64
+
+        let args_only = game_command("/g/Game.exe", "/p", home, "-a 'b c'")?
+        assert args_only.program == wine && args_only.args == ["/g/Game.exe", "-a", "b c"]
+
+        assert game_command("/g/run", "", home, "./local %command%")?.program == std.path.join(home, "./local")
+        assert game_command("/g/run", "", home, "PATH=$other hidden %command%")?.program == hidden
+        let missing: Result<std.sys.Command, EngineError> = try { game_command("/g/run", "", home, "hidden %command%")? }
+        match missing {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.text.contains("\"hidden\" was not found"),
+        }
+    }
+}

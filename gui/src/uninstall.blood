@@ -1,0 +1,145 @@
+namespace naz
+
+@derive(std.Json, Eq)
+pub struct Plan {
+    pub kind: str
+    pub path: str
+    pub reason: str
+    pub token: str
+}
+
+pub struct Leaving {
+    pub id: str
+    pub title: str
+    pub kind: str
+    pub token: str
+}
+
+pub fn parse_plan(s: str) -> Plan fails { std.json.Bad } { std.json.decode<Plan>(s)? }
+
+pub fn has_uninstaller(kind: str) -> bool { kind == "wine" || kind == "native" }
+
+pub fn can_uninstall(p: Plan) -> bool {
+    (has_uninstaller(p.kind) || p.kind == "trash" || p.kind == "folder") && !p.path.is_empty() && !p.token.is_empty()
+}
+
+pub fn uninstall_risk(kind: str) -> str {
+    match kind {
+        "folder" => "This whole folder moves to the Trash, including any saves inside it. The game also leaves your library, along with its playtime.",
+        "trash" => "This file moves to the Trash. Any other game files stay on disk. The game also leaves your library, along with its playtime.",
+        _ => "This runs the game's own uninstaller. It chooses what to delete, which can include saves, and that can't be undone here. If it succeeds, the game also leaves your library, along with its playtime.",
+    }
+}
+
+pub fn uninstall_verb(kind: str) -> str { if has_uninstaller(kind) { "Run uninstaller" } else { "Move to Trash" } }
+
+pub fn uninstall_trouble(kind: str) -> str {
+    if has_uninstaller(kind) { "It's still in your library. The uninstaller may have deleted some files before it stopped." } else { "It's still in your library." }
+}
+
+pub fn uninstall_success(kind: str, title: str) -> str {
+    if has_uninstaller(kind) { "Uninstalled $title" } else { "Moved $title to the Trash" }
+}
+
+pub fn one_line(path: str) -> str { path.replace("\n", "⏎").replace("\r", "⏎").replace("\t", "⇥") }
+
+pub fn ask_uninstall() needs { Gtk, Cb } {
+    let .Some(g) = selected() else { return }
+    if is_held(g.id) { return }
+    if is_running(g.id) {
+        toast("Quit ${g.title} before uninstalling it")
+        return
+    }
+    let free = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if !s.planning.is_empty() || !s.removing.is_empty() || s.leaving.is_some() { return false }
+        s.planning = g.id.clone()
+        true
+    }
+    if !free { return }
+    if !engine(["uninstall-plan", g.id.clone()], Job.Plan { id: g.id.clone(), title: g.title.clone() }) {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.planning = "" }
+        complain("${g.title} can't be uninstalled", MISSING, "")
+    }
+}
+
+priv fn still_wanted(id: str) -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.planning = ""
+        s.tab == 0 && s.selected == id && s.dlg.win == 0 && s.removing.is_empty() && !s.running.contains(id)
+    }
+}
+
+pub fn plan_ready(id: str, title: str, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    if !still_wanted(id) || Gtk.is_visible(ui().win) == 0 { return }
+    if !ok {
+        complain("$title can't be uninstalled", "Nothing was changed.", wrong)
+        return
+    }
+    let .Some(p) = (try parse_plan(said)).ok() else {
+        complain("$title can't be uninstalled", "The engine's answer couldn't be read. Nothing was changed.", "")
+        return
+    }
+    if p.kind == "none" {
+        let why = if p.reason.trim().is_empty() { "There's no safe way to tell which files belong to it." } else { p.reason.trim().clone() }
+        complain("$title can't be uninstalled here", "$why\n\nIts files were kept.", one_line(p.path))
+        return
+    }
+    if !can_uninstall(p) {
+        complain("$title can't be uninstalled", "The engine's answer couldn't be read. Nothing was changed.", "")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.leaving = .Some(Leaving { id: id.clone(), title: title.clone(), kind: p.kind.clone(), token: p.token.clone() })
+    }
+    provide { std.mem.Arena } {
+        let note = p.reason.trim()
+        let risk = uninstall_risk(p.kind)
+        let d = Gtk.alert(cs("Uninstall $title?"), cs(if note.is_empty() { risk } else { "$risk\n\n$note" }))
+        Gtk.alert_extra(d, log_box(one_line(p.path), 24))
+        Gtk.alert_response(d, c"cancel", c"Cancel")
+        Gtk.alert_response(d, c"uninstall", cs(uninstall_verb(p.kind)))
+        Gtk.alert_look(d, c"uninstall", 2)
+        Gtk.alert_default(d, c"cancel")
+        Gtk.alert_close(d, c"cancel")
+        on(d, c"response", Cb.response(), A_UNINSTALL)
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+pub fn confirm_uninstall(yes: bool) needs { Gtk, Cb } {
+    let wanted = std.hot.with_box_mut<S, Option<Leaving>>(st()) { mut s => std.mem.take(mut s.leaving) }
+    if !yes { return }
+    let .Some(l) = wanted else { return }
+    if is_running(l.id) || is_uninstalling(l.id) { return }
+    if !engine(["uninstall", l.id.clone(), l.token.clone()], Job.Uninstall { id: l.id.clone(), title: l.title.clone(), kind: l.kind.clone() }) {
+        complain("${l.title} wasn't uninstalled", MISSING, "")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.uninstalling.push(l.id.clone()) }
+    sync_cards()
+    sync_stage()
+}
+
+pub fn uninstall_done(id: str, title: str, kind: str, ok: bool, wrong: str) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        let left: Vec<str> = []
+        for u in s.uninstalling { if u != id { left.push(u.clone()) } }
+        s.uninstalling = move left
+        if ok {
+            let kept: Vec<Game> = []
+            for g in s.games { if g.id != id { kept.push(g.clone()) } }
+            s.games = move kept
+        }
+    }
+    if ok {
+        toast(uninstall_success(kind, title))
+        sync_page()
+        sync_shelf()
+    } else {
+        Gtk.present(ui().win)
+        complain("$title wasn't uninstalled", uninstall_trouble(kind), wrong)
+    }
+    sync_cards()
+    sync_stage()
+    refresh()
+}

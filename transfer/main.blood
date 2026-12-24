@@ -1,0 +1,75 @@
+namespace transfer
+
+@derive(std.Json)
+struct Progress {
+    phase: str
+    done: u64
+    total: u64
+    rate: u64
+    peers: u32
+    ppm: u32
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.len() != 3 || args[0].is_empty() || args[1].is_empty() || args[2].is_empty() {
+        std.sys.Stdio.eprintln("Expected a magnet or torrent file, destination and progress file.")
+        return 2
+    }
+    provide { std.tasks.PoolTasks, btorrent.device.System } {
+        try {
+            let params = if args[0].starts_with("magnet:") {
+                btorrent.AddTorrent.from_magnet(args[0], args[1])?
+            } else { btorrent.load_torrent(args[0], args[1], btorrent.TorrentLimits {})? }
+            let settings = btorrent.Settings { listen_interfaces: "0.0.0.0:0,[::]:0", enable_lsd: false, enable_natpmp: false, enable_upnp: false }
+            return run(move params, args[2], move settings)?
+        } catch {
+            btorrent.Error { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+            btorrent.Fault { message, .. } => { std.sys.Stdio.eprintln(message); return 1 },
+        }
+    }
+}
+
+fn stopped(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.stat("$path.stop") catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+fn parent() -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("/proc/self/status") catch { _ => return "" }
+    for line in text.lines() { if line.starts_with("PPid:") { return line.clone() } }
+    ""
+}
+
+pub fn run(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
+    let owner = parent()
+    if stopped(path) { return 3 }
+    std.sys.Fs.make_dir_all(params.save_path) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not create the download folder."); return 1 }
+    }
+    let (session, lanes) = btorrent.start(btorrent.Config { settings, lanes: 2 })?
+    defer lanes.close()
+    scope {
+        let work = fork { lanes.run() }
+        defer work.join_ok()
+        defer session.stop()
+        let torrent = session.add(move params)?.torrent
+        loop {
+            let _ = session.wait_alerts(500_000_000)?
+            if stopped(path) || parent() != owner { return 3 }
+            let now = session.status(torrent)?
+            if now.error is .Some(e) { std.sys.Stdio.eprintln(e.message); return 1 }
+            let phase = match now.state {
+                .CheckingFiles | .CheckingResumeData => "Checking files",
+                .DownloadingMetadata => "Finding metadata",
+                .Downloading => "Downloading",
+                .Finished | .Seeding => "Complete",
+            }
+            let update = Progress { phase, done: now.total_wanted_done, total: now.total_wanted, rate: now.payload_download_rate, peers: now.peers, ppm: now.progress_ppm }
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(update))) catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Could not save transfer progress."); return 1 }
+            }
+            if now.state is .Finished | .Seeding { return 0 }
+        }
+    }
+}

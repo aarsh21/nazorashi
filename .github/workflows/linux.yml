@@ -1,0 +1,23 @@
+name: Linux
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - name: Install build and test dependencies
+        run: pacman -Syu --noconfirm --needed git clang lld gtk4 libadwaita curl xdg-utils desktop-file-utils jq dbus ttf-dejavu xorg-server-xvfb xorg-xauth xdotool
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh -o /tmp/blood-install.sh
+          echo '1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd  /tmp/blood-install.sh' | sha256sum -c -
+          sh /tmp/blood-install.sh --version 0.0.22
+          sh /tmp/blood-install.sh --version 0.0.19 --no-default
+      - name: Check, test and build
+        run: make check test smoke window-test package
+      - name: Verify staged installation
+        run: sh tests/package.sh && sh tests/installed-window.sh

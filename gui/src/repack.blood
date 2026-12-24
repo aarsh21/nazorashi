@@ -1,0 +1,67 @@
+namespace naz
+
+@derive(std.Json)
+priv struct Release {
+    title: str
+    url: str
+    cover: str
+    date: str
+}
+
+pub fn is_repack(id: str) -> bool {
+    let root = "https://fitgirl-repacks.site/"
+    if !id.starts_with(root) || !id.ends_with("/") || id.len() <= root.len() + 1 || id.len() > 230 { return false }
+    for i in root.len()..(id.len() - 1) {
+        let c = id.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { return false }
+    }
+    true
+}
+
+pub fn release_cover(path: str, cache: str) -> str {
+    let prefix = "$cache/nazorashi/covers/"
+    if !cache.starts_with("/") || !path.starts_with(prefix) || !path.ends_with(".jpg") || path.len() != prefix.len() + 36 { return "" }
+    for i in prefix.len()..(path.len() - 4) {
+        if !std.text.is_ascii_hexdigit(path.byte(i)) { return "" }
+    }
+    path.clone()
+}
+
+pub fn release_title(title: str) -> (str, str) {
+    let start = title.len()
+    let end = start
+    for sep in [" – ", ", ", " - ", " + "] {
+        let pos = title.find(sep) catch { NotFound => continue }
+        if pos == 0 || pos >= start { continue }
+        let tail = title[pos + sep.len()..]
+        let version = tail.len() > 1 && (tail.starts_with("v") || tail.starts_with("V")) && std.text.is_ascii_digit(tail.byte(1))
+        if version || tail.starts_with("Build ") || tail.starts_with("Update ") || (sep == " + " && tail.contains("DLC")) {
+            start = pos
+            end = pos + sep.len()
+        }
+    }
+    (title[0..start].trim().clone(), title[end..].trim().clone())
+}
+
+pub fn posted_date(iso: str) -> str {
+    if iso.len() != 10 { return "" }
+    let month = std.num.parse_u64(iso[5..7]) ?? 0
+    let day = std.num.parse_u64(iso[8..10]) ?? 0
+    if month == 0 || month > 12 || day == 0 || day > 31 { return "" }
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    "$day ${names[month - 1]} ${iso[0..4]}"
+}
+
+pub fn parse_repacks(s: str, cache: str) -> Vec<Found> fails { std.json.Bad } {
+    let rows = std.json.decode<Vec<Release>>(s)?
+    let out: Vec<Found> = []
+    for r in rows {
+        if !is_repack(r.url) || r.title.len() > 512 || out.len() >= 20 { continue }
+        let (title, info) = release_title(plain(r.title))
+        if title.is_empty() { continue }
+        let date = (try std.time.parse_date(r.date)).ok()
+        let day = if date is .Some(d) { std.time.format_date(d) } else { "" }
+        out.push(Found { id: r.url.clone(), title, by: day, about: info, released: 0, coming: false, art: release_cover(r.cover, cache) })
+    }
+    out
+}

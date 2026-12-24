@@ -1,0 +1,41 @@
+namespace naz
+
+test "an installer summary decodes and ignores additions" {
+    let p = parse_pack("{\"title\":\"Hollow Garden\",\"bytes\":42100000000,\"bins\":9,\"incomplete\":true,\"later\":[1]}")?
+    assert p.title == "Hollow Garden" && p.bins == 9 && p.incomplete
+    assert pack_text(p) == "42.1 GB with 9 data files"
+    assert (try parse_pack("Unknown command")).is_err() && (try parse_pack("{}")).is_err()
+}
+
+test "sizes use one steady unit" {
+    assert size_text(0) == "0 bytes" && size_text(1) == "1 byte" && size_text(999) == "999 bytes"
+    assert size_text(1000) == "1 kB" && size_text(1_550_000) == "1.5 MB"
+    assert size_text(120_400_000) == "120 MB" && size_text(999_999_999) == "999 MB"
+    assert size_text(3_000_000_000_000) == "3 TB" && size_text(4_200_000_000_000_000) == "4,200 TB"
+}
+
+test "installer titles drop tags and versions" {
+    assert clean_title("Hollow Garden (v1.2.3 + 2 DLCs, MULTi9) [Some Repack]") == "Hollow Garden"
+    assert clean_title("Hollow.Garden.v1.2") == "Hollow Garden"
+    assert clean_title("Tide – v2.0 [x]") == "Tide" && clean_title("V Rising") == "V Rising"
+    assert clean_title("[only tags]") == "" && clean_title("Ōkami HD") == "Ōkami HD"
+}
+
+test "an installer is named by itself, then its folder, but never by the shared folder" {
+    let roots: Vec<str> = ["/home/u/Downloads"]
+    assert pack_title("/home/u/Downloads/Hollow_Garden [x]/setup.exe", roots) == "Hollow Garden"
+    assert pack_title("/home/u/Downloads/setup.exe", roots) == ""
+    assert pack_title("/home/u/Downloads/setup_tetra_(64bit).exe", roots) == "tetra"
+}
+
+test "a title picks its installer only when one fits" {
+    let paths: Vec<str> = ["/a/setup.exe", "/b/setup.exe", "/c/setup.exe"]
+    assert best_match(paths, ["Portal", "Tide", "Portal"], "TIDE™") == "/b/setup.exe"
+    assert best_match(paths, ["Portal", "Tide", "Portal"], "Portal") == ""
+    assert best_match(paths, ["Portal", "Tide", ""], "Rain") == ""
+}
+
+test "game files read from the Windows drive" {
+    assert inside_drive("/p/drive_c/Games/Tide/tide.exe") == "Games/Tide/tide.exe"
+    assert inside_drive("/x/tide.exe") == "/x/tide.exe"
+}

@@ -1,0 +1,203 @@
+namespace engine
+
+const LAUNCH_MAX_BYTES: u64 = 8192
+const LAUNCH_PLACEHOLDER: str = "%command%"
+
+@derive(Eq, Copy)
+enum Quote {
+    Plain
+    Single
+    Double
+}
+
+struct LaunchWord {
+    text: str
+    name_len: u64
+}
+
+struct LaunchVariable {
+    name: str
+    value: str
+}
+
+struct LaunchPlan {
+    variables: Vec<LaunchVariable>
+    before: Vec<str>
+    after: Vec<str>
+}
+
+priv fn is_launch_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+priv fn char_end(text: str, start: u64) -> u64 {
+    let end = start + 1u64
+    while end < text.len() && !text.is_char_boundary(end) { end += 1u64 }
+    end
+}
+
+priv fn is_variable_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = ascii_lower(name.byte(i))
+        let letter = (b >= 'a' && b <= 'z') || b == '_'
+        let digit = b >= '0' && b <= '9'
+        if !letter && !(digit && i > 0u64) { return false }
+    }
+    true
+}
+
+priv fn is_double_quote_escape(b: u8) -> bool {
+    b == '"' || b == '\\' || b == '$' || b == '`'
+}
+
+priv fn split_launch(launch: str) -> Vec<LaunchWord> fails { EngineError } {
+    let words: Vec<LaunchWord> = []
+    let text = ""
+    let name_len = 0u64
+    let started = false
+    let literal_name = true
+    let quote = Quote.Plain
+    let i = 0u64
+    while i < launch.len() {
+        let b = launch.byte(i)
+        if quote == Quote.Plain && is_launch_space(b) {
+            if started { words.push(LaunchWord { text: text.clone(), name_len }) }
+            text = ""
+            name_len = 0u64
+            started = false
+            literal_name = true
+            i += 1u64
+            continue
+        }
+        started = true
+        let closes = (quote == Quote.Single && b == '\'') || (quote == Quote.Double && b == '"')
+        let opens = quote == Quote.Plain && (b == '\'' || b == '"')
+        if closes || opens {
+            quote = if closes { Quote.Plain } else if b == '"' { Quote.Double } else { Quote.Single }
+            literal_name = false
+            i += 1u64
+            continue
+        }
+        if b == '\\' && quote != Quote.Single {
+            if i + 1u64 >= launch.len() {
+                fail EngineError { text: "Launch options end with an unfinished backslash." }
+            }
+            literal_name = false
+            if quote == Quote.Plain || is_double_quote_escape(launch.byte(i + 1u64)) { i += 1u64 }
+        } else if b == '=' && literal_name && name_len == 0u64 {
+            name_len = text.len()
+        }
+        let end = char_end(launch, i)
+        text.push(launch[i..end])
+        i = end
+    }
+    if quote != Quote.Plain {
+        fail EngineError { text: "Launch options have an unclosed quote." }
+    }
+    if started { words.push(LaunchWord { text, name_len }) }
+    words
+}
+
+priv fn launch_variable(word: LaunchWord) -> Option<LaunchVariable> {
+    let name = word.text[0..word.name_len].clone()
+    if !is_variable_name(name) { return .None }
+    .Some(LaunchVariable { name, value: word.text[word.name_len + 1u64..word.text.len()].clone() })
+}
+
+priv fn parse_launch(launch: str) -> LaunchPlan fails { EngineError } {
+    if has_nul(launch) { fail EngineError { text: "Those launch options are not valid." } }
+    if launch.len() > LAUNCH_MAX_BYTES { fail EngineError { text: "Those launch options are too long." } }
+    let variables: Vec<LaunchVariable> = []
+    let before: Vec<str> = []
+    let after: Vec<str> = []
+    let leading = true
+    let placed = false
+    for word in split_launch(launch)? {
+        if word.text == LAUNCH_PLACEHOLDER {
+            if placed { fail EngineError { text: "Use %command% only once in launch options." } }
+            placed = true
+            leading = false
+            continue
+        }
+        if word.text.contains(LAUNCH_PLACEHOLDER) {
+            fail EngineError { text: "Put spaces around %command% in launch options." }
+        }
+        if leading {
+            if launch_variable(word) is .Some(variable) {
+                if variable.name == "WINEPREFIX" {
+                    fail EngineError { text: "Choose the Wine prefix in the game details, not in launch options." }
+                }
+                variables.push(variable)
+                continue
+            }
+            leading = false
+        }
+        if placed { after.push(word.text.clone()) } else { before.push(word.text.clone()) }
+    }
+    if !placed { return LaunchPlan { variables, before: [], after: before } }
+    if before.len() > 0u64 && before[0].is_empty() {
+        fail EngineError { text: "The launch wrapper before %command% is empty." }
+    }
+    LaunchPlan { variables, before, after }
+}
+
+fn validate_launch(launch: str) fails { EngineError } {
+    let _ = parse_launch(launch)?
+}
+
+priv fn launch_environment(base: Option<Vec<str>>, variables: Vec<LaunchVariable>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = match base {
+        .Some(entries) => entries.clone(),
+        .None => {
+            let inherited: Vec<str> = []
+            for pair in std.sys.Env.vars() { inherited.push("${pair.0}=${pair.1}") }
+            inherited
+        },
+    }
+    for variable in variables {
+        let start = "${variable.name}="
+        out.retain(|entry| !entry.starts_with(start))
+        out.push("$start${variable.value}")
+    }
+    out
+}
+
+priv fn find_wrapper(name: str, dir: str, variables: Vec<LaunchVariable>) -> str
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let program = if name.contains("/") && !std.path.is_abs(name) { std.path.join(dir, name) } else { name.clone() }
+    let patch = std.sys.EnvPatch.new()
+    for variable in variables {
+        if variable.name == "PATH" {
+            patch = patch.set("PATH", variable.value) catch {
+                std.Malformed { .. } => fail EngineError { text: "The PATH in launch options is not valid." },
+            }
+        }
+    }
+    let found = provide { std.sys.Env.Overlay(patch) } {
+        std.sys.which(program, std.sys.WhichMode.BinaryOnly)
+    }
+    let .Some(path) = found else {
+        fail EngineError { text: "The launch wrapper \"$name\" was not found or is not executable." }
+    }
+    path
+}
+
+fn game_command(path: str, prefix: str, dir: str, launch: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let plan = parse_launch(launch)?
+    let cmd = if is_windows_path(path) { wine_command(prefix, path, dir)? } else { native_command(path, dir) }
+    if plan.variables.len() > 0u64 {
+        cmd.env = Option.Some(launch_environment(cmd.env, plan.variables))
+    }
+    if plan.before.len() > 0u64 {
+        let args: Vec<str> = []
+        for i in 1u64..plan.before.len() { args.push(plan.before[i].clone()) }
+        args.push(cmd.program.clone())
+        for arg in cmd.args { args.push(arg.clone()) }
+        cmd.program = find_wrapper(plan.before[0], dir, plan.variables)?
+        cmd.args = args
+    }
+    for arg in plan.after { cmd.args.push(arg.clone()) }
+    cmd
+}
