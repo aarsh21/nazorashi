@@ -913,7 +913,7 @@ priv fn fold_window(narrow: bool, low: bool, tight: bool) needs { Gtk, Cb } {
     fold_install(low)
     fold_look(narrow)
     auto_fold(narrow)
-    Gtk.size_req(u.stage_art, -1, if low { 172 } else { 306 })
+    Gtk.size_req(u.stage_art, -1, if low { 250 } else { STAGE_PX })
     let px = if low { 168 } else if narrow { 240 } else { SCENE_PX }
     for art in u.scenes { Gtk.size_req(art, px, px) }
     sync_stage()
@@ -1260,10 +1260,6 @@ pub fn on_draw(area: u64, cr: u64, wi: i32, hi: i32, what: u64) needs { Gtk } {
         DRAW_SETUP => draw_setup(cr, w, h),
         DRAW_HERO => hero_draw(cr, w, h, area, dark),
         DRAW_DLG => blank_cover(cr, w, h, typed(dlg().title)),
-        DRAW_STAGE => if selected() is .Some(g) {
-            let wash = std.hot.with_box_mut<S, u64>(st()) { mut s => s.washes.lookup(g.cover) ?? 0 }
-            stage(cr, w, h, g.title, wash, dark)
-        },
         _ => {
             let pix = std.hot.with_box_mut<S, u64>(st()) { mut s => s.scenes[what - DRAW_SCENE] }
             scene(cr, w, h, pix, dark)

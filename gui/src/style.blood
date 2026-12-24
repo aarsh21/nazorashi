@@ -185,11 +185,14 @@ button.plain.rt-link { margin: 0 -12px; min-height: 40px; }
 .wine-dot.ok { background: #3E9B6C; }
 .wine-dot.off { background: var(--trace); }
 
-.hero.on {
+headerbar.clear { background: none; }
+headerbar.over { background: linear-gradient(to bottom, rgba(16,13,10,.62), rgba(16,13,10,0)); }
+.hero.on, headerbar.over {
   --ink: #FFFFFF; --soft: rgba(255,255,255,.84); --trace-ink: #FF8E7B; --focus: #A9C6F5;
   --hover: rgba(255,255,255,.13); --press: rgba(255,255,255,.2);
-  background: #15120F; color: var(--ink);
+  color: var(--ink);
 }
+.hero.on { background: #15120F; }
 .hero-pic { opacity: 0; }
 .hero-pic.in { opacity: 1; transition: opacity 180ms ease-out; }
 .hero-veil { opacity: 0; }
