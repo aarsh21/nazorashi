@@ -129,6 +129,11 @@ package: all
 clean:
 	rm -rf build dist
 
+export WGPU_NATIVE
+.PHONY: desk
+desk: build/nazorashi-engine build/nazorashi-catalog
+	cd desk && BLOOD_TOOLCHAIN=0.0.22 BLOOD_CC="$(CURDIR)/desk/wgpu-cc" "$(BLOOD)" build desk.main -o ../build/nazorashi-desk
+
 .PHONY: window-test
 window-test: all
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/window.sh

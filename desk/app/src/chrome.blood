@@ -38,7 +38,7 @@ priv fn tab(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, to: Tab,
 
 pub fn bar(s: S, mut v: ui.View<Msg>, c: Ink) {
     if s.scrolled {
-        let back = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(c.paper, 0.96)), fade_enter: true, fade_exit: true, transition: .Curve(ui.motion.SWIFT.enter) })
+        let back = v.style(ui.Style { bg: .Some(c.paper), fade_enter: true, fade_exit: true, transition: .Curve(ui.motion.SWIFT.enter) })
         v.rect("bar-back", ui.Box { h: .Fixed(BAR), style: back })
     }
     v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 6.0, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
