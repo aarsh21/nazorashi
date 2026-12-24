@@ -1,6 +1,9 @@
 namespace transfer
 
 pub const METADATA_TIMEOUT: u64 = 60_000_000_000
+const METADATA_BYTES: i64 = 10_000_000
+const METADATA_SAVE_PATH: str = "/proc/nazorashi-transfer-metadata"
+const MAX_DUPLICATES: u32 = 500
 
 @derive(std.Json)
 pub struct Options {
@@ -18,6 +21,30 @@ pub struct Listing {
 
 pub fn parse_options(text: str) -> Options fails { std.json.Bad } {
     std.json.decode<Options>(text)?
+}
+
+fn capped(value: i64, most: i64) -> i64 {
+    if value > most { most } else { value }
+}
+
+pub fn secure_settings(settings: btorrent.Settings) -> btorrent.Settings {
+    let out = settings.clone()
+    out.follow_links = false
+    out.max_metadata_size = capped(out.max_metadata_size, METADATA_BYTES)
+    out.max_piece_count = capped(out.max_piece_count, 2_097_152)
+    out.metadata_token_limit = capped(out.metadata_token_limit, 2_500_000)
+    out
+}
+
+pub fn safe_layout(layout: btorrent.FileLayout) -> bool {
+    for f in layout.files {
+        if !f.pad && btorrent.disk.safe_parts(f.path).is_none() { return false }
+        if f.symlink is .Some(target) && btorrent.disk.safe_parts(target).is_none() { return false }
+    }
+    match (try layout.duplicates(MAX_DUPLICATES)) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
 }
 
 fn limit(bytes: u64) -> i32 {
@@ -50,17 +77,27 @@ fn listings(layout: btorrent.FileLayout) -> Vec<Listing> {
 }
 
 pub fn inspect_files(source: str, timeout: u64, move settings: btorrent.Settings) -> Vec<Listing> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error, btorrent.Fault } {
-    if !source.starts_with("magnet:") {
-        let params = btorrent.load_torrent(source, ".", btorrent.TorrentLimits {})?
-        let .Some(m) = params.metainfo else { fail btorrent.Fault.of(.NoMetadata) }
-        return listings(m.layout)
+    match inspect_files_until(source, timeout, move settings, .None, "")? {
+        .Some(rows) => rows,
+        .None => [],
     }
-    let params = btorrent.AddTorrent.from_magnet(source, ".")?
+}
+
+pub fn inspect_files_until(source: str, timeout: u64, move settings: btorrent.Settings, stop: Option<str>, owner: str) -> Option<Vec<Listing>> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error, btorrent.Fault } {
+    if !source.starts_with("magnet:") {
+        let params = btorrent.load_torrent(source, METADATA_SAVE_PATH, btorrent.TorrentLimits {})?
+        let .Some(m) = params.metainfo else { fail btorrent.Fault.of(.NoMetadata) }
+        if cancel_requested(stop, owner) { return .None }
+        if !safe_layout(m.layout) { fail btorrent.Fault.of(.TorrentInvalidName) }
+        return .Some(listings(m.layout))
+    }
+    let params = btorrent.AddTorrent.from_magnet(source, METADATA_SAVE_PATH)?
     params.flags.paused = false
     params.flags.auto_managed = false
     params.flags.default_dont_download = true
-    params.file_priorities = Vec.filled(100, btorrent.Priority.SKIP)
-    let (session, lanes) = btorrent.start(btorrent.Config { settings, lanes: 1 })?
+    params.file_priorities = []
+    if cancel_requested(stop, owner) { return .None }
+    let (session, lanes) = btorrent.start(btorrent.Config { settings: secure_settings(settings), lanes: 1 })?
     defer lanes.close()
     scope {
         let work = fork { lanes.run() }
@@ -70,11 +107,13 @@ pub fn inspect_files(source: str, timeout: u64, move settings: btorrent.Settings
         let began = std.sys.Clock.now()
         loop {
             let _ = session.wait_alerts(100_000_000)?
+            if cancel_requested(stop, owner) { return .None }
             let now = session.status(torrent)?
             if now.error is .Some(e) { fail btorrent.Error.native(e) }
             if now.has_metadata {
                 let layout = session.layout(torrent)?
-                return listings(layout)
+                if !safe_layout(layout) { fail btorrent.Fault.of(.TorrentInvalidName) }
+                return .Some(listings(layout))
             }
             if std.sys.Clock.now() - began >= timeout { fail btorrent.Fault.of(.TimedOut) }
         }
