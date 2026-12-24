@@ -62,7 +62,8 @@ The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_D
 | Action | Shortcut |
 | --- | --- |
 | Library, Add games, Settings | Ctrl+1, Ctrl+2, Ctrl+, |
-| Search | Start typing in the library |
+| Search games and actions | Ctrl+K |
+| Show or hide the sidebar | Ctrl+B |
 | Select and play | Arrow keys, then Enter |
 | Open the selected game | Ctrl+I |
 | Toggle favorite | Ctrl+D |
