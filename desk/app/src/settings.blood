@@ -476,6 +476,7 @@ pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
         }
         shelf_list(s, mut v, c)
     }
+    if s.command.open { return }
     v.key(.Up, ui.Mods {}, .Settings { msg: .Step { by: 0 - 1 } })
     v.key(.Down, ui.Mods {}, .Settings { msg: .Step { by: 1 } })
 }

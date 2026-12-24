@@ -398,7 +398,7 @@ priv fn tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
     }
 }
 
-priv fn thumb(s: S, f: Find, mut v: ui.View<Msg>) {
+priv fn find_cover(s: S, f: Find, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { radius: 4.0, clip_children: true, ..wash(sky_of(f.title), ground_of(f.title), true) })
     v.stack("thumb", ui.Box { w: .Fixed(28.0), h: .Fixed(42.0), style: look }) { mut v =>
         let image = s.picture("find-${f.path}")
@@ -419,7 +419,7 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink) {
     v.row(f.path, ui.Box { h: .Fixed(FIND_ROW), gap: 14.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Install { msg: .Tick { path: f.path.clone() } })
         tick(mut v, c, on)
-        thumb(s, f, mut v)
+        find_cover(s, f, mut v)
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
             let name = v.style(words(13.5, MEDIUM, if on { c.ink } else { c.soft }))
             v.text_box("name", f.title, .Fill, .Fixed(19.0), name)

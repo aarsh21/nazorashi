@@ -28,6 +28,7 @@ pub struct Settings {
     pub mangohud: bool = false
     pub gamescope: bool = false
     pub own_prefix: bool = true
+    pub sort: str = "recent"
 }
 
 @derive(std.Json, Eq)
@@ -66,14 +67,18 @@ pub fn matches(title: str, query: str) -> bool {
     true
 }
 
-pub fn shelf(games: Vec<Game>, query: str, favorites: bool) -> Vec<u64> {
+pub fn shelf(games: Vec<Game>, query: str, favorites: bool, sort: str) -> Vec<u64> {
     let out: Vec<u64> = []
     for i in 0..games.len() {
         if favorites && !games[i].favorite { continue }
         if matches(games[i].title, query) { out.push(i) }
     }
     out.sort_by { a, b =>
-        let first = games[b].last_played.cmp(games[a].last_played)
+        let first: Ordering = match sort {
+            "title" => .Equal,
+            "played" => games[b].play_seconds.cmp(games[a].play_seconds),
+            _ => games[b].last_played.cmp(games[a].last_played),
+        }
         if first is .Equal { fold(games[a].title).cmp(fold(games[b].title)) } else { first }
     }
     out
@@ -87,6 +92,15 @@ pub fn played(secs: u64) -> str {
     if h == 0 { return "$m min played" }
     if h >= 100 || m % 60 == 0 { return "$h h played" }
     "$h h ${m % 60} min played"
+}
+
+pub fn clock(secs: u64) -> str {
+    let m = secs / 60
+    if m == 0 { return "<1m" }
+    let h = m / 60
+    if h == 0 { return "${m}m" }
+    if h >= 100 || m % 60 == 0 { return "${h}h" }
+    "${h}h ${m % 60}m"
 }
 
 pub fn count(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
@@ -114,13 +128,15 @@ pub fn tint(title: str) -> u64 {
 }
 
 test "the shelf puts recent games first and searches by every word" {
-    let one = Game { id: "1", title: "Dead Cells", path: "", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" }
+    let one = Game { id: "1", title: "Dead Cells", path: "", prefix: "", favorite: false, last_played: 0, play_seconds: 60, cover: "" }
     let two = Game { id: "2", title: "Celeste", path: "", prefix: "", favorite: true, last_played: 0, play_seconds: 0, cover: "" }
     let three = Game { id: "3", title: "Hades", path: "", prefix: "", favorite: false, last_played: 9, play_seconds: 0, cover: "" }
     let all: Vec<Game> = [move one, move two, move three]
-    assert shelf(all, "", false) == [2, 1, 0]
-    assert shelf(all, "cells DEAD", false) == [0]
-    assert shelf(all, "", true) == [1]
+    assert shelf(all, "", false, "recent") == [2, 1, 0]
+    assert shelf(all, "", false, "title") == [1, 0, 2]
+    assert shelf(all, "", false, "played") == [0, 1, 2]
+    assert shelf(all, "cells DEAD", false, "recent") == [0]
+    assert shelf(all, "", true, "recent") == [1]
 }
 
 test "playtime reads naturally at its boundaries" {
