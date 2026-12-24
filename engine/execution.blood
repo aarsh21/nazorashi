@@ -28,6 +28,7 @@ struct SetupOptions {
     vcredist: bool = false
     arguments: str = ""
     runner: str = ""
+    title: str = ""
 }
 
 priv fn emulator_media(path: str) -> bool {
