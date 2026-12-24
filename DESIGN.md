@@ -40,6 +40,8 @@ Keep settings on one page with plain text categories and one column of rows. Put
 
 ## Library and installation
 
+Install runs the setup and the game is added by itself. Ask which program starts the game only when several could fit. Give each game its own prefix, and keep the choice of another one under Advanced. Say what is happening in honest words: getting Windows ready, following the setup window, then finishing.
+
 Show the estimated download size and available space together at confirmation. Refresh the comparison when the destination changes. Keep file selection available when a smaller download might fit.
 
 If a saved download list cannot be read, preserve the file and tell the user where to find it. Show any limit on saving changes in Downloads until it is resolved.
