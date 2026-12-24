@@ -191,16 +191,17 @@ priv fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high
 
 priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32, dark: bool) {
     v.stack("landscape", ui.Box { h: .Fixed(tall) }) { mut v =>
-        v.col("sky", ui.Box { h: .Fill, pad: ui.Insets { left: wide * 0.66, top: tall * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("sky", ui.Box { h: .Fill, pad: ui.Insets { left: wide * 0.70, top: tall * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
             let sun = v.style(ui.Style { corners: .Circle, bg: .Some(c.trace) })
             v.rect("sun", ui.Box { w: .Fixed(tall * 0.36), h: .Fixed(tall * 0.36), style: sun })
         }
         let far = sky_of(g.title)
         let near = ground_of(g.title)
         v.canvas_static("hills", ui.Size { w: wide, h: tall }) { mut p =>
-            peak(mut p, tall, wide * 0.42, wide * 0.66, wide * 0.92, tall * 0.42, far)
-            peak(mut p, tall, wide * 0.58, wide * 0.86, wide * 1.16, tall * 0.30, near)
+            peak(mut p, tall, wide * 0.50, wide * 0.71, wide * 0.95, tall * 0.42, far)
+            peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, near)
         }
+        veil(mut v, "side", wide * 0.8, 0.92, false, dark, c, false)
         v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.6, 1.0, true, dark, c, true) }
     }
 }
@@ -253,7 +254,8 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
             return
         }
         page_lead(s, g, mut v, c, if s.tall > 1000.0 { 520.0 } else { 420.0 })
-        v.col("sheet", ui.Box { gap: 28.0, pad: ui.Insets { left: GUTTER, top: 12.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
+        if mine { v.col("tools", ui.Box { pad: ui.Insets { left: GUTTER - 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => manage_row(s, g, mut v, c) } }
+        v.col("sheet", ui.Box { gap: 28.0, pad: ui.Insets { left: GUTTER, top: 18.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
             let known = own_facts(s, g)
             if info is .Some(d) { for f in steam_facts(d) { known.push(f.clone()) } }
             let expecting = mine && (s.page.waiting || info.is_some())
@@ -271,7 +273,6 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
             }
             let all = if mine { page_shots(s) } else { Vec<str>.new() }
             if !all.is_empty() { shots(s, mut v, c, all, wide) } else if mine && s.page.waiting { v.spacer("shots-room", .Fill, .Fixed(shots_height(wide, 2))) }
-            if mine { manage_row(s, g, mut v, c) }
         }
     }
 }
