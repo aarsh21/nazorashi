@@ -1,0 +1,185 @@
+namespace desk
+
+@derive(Copy, Eq)
+pub enum FitScreen { Browse, Detail, Peer, Files, Download, Done }
+
+@derive(Copy, Eq)
+pub enum FitJobState { None, Starting, Downloading, Paused, Complete, Failed }
+
+@derive(std.Json, Eq)
+pub struct FitListing {
+    pub title: str
+    pub url: str
+    pub cover: str
+    pub date: str
+    pub genre: str
+    pub packed: u64
+    pub original: u64
+}
+
+@derive(std.Json, Eq)
+pub struct FitSearchPage {
+    pub rows: Vec<FitListing>
+    pub has_rows: bool
+}
+
+@derive(std.Json, Eq)
+pub struct FitDetails {
+    pub description: str
+    pub genre: str
+    pub packed: u64
+    pub original: u64
+    pub screens: Vec<str>
+}
+
+@derive(std.Json, Eq)
+pub struct FitFile {
+    pub index: u64
+    pub path: str
+    pub bytes: u64
+}
+
+@derive(std.Json, Eq)
+pub struct FitChoice {
+    pub index: u64
+    pub path: str
+    pub bytes: u64
+    pub optional: bool = false
+    pub selected: bool = true
+}
+
+@derive(std.Json, Eq)
+pub struct FitProgress {
+    pub phase: str = ""
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub rate: u64 = 0
+    pub peers: u32 = 0
+    pub ppm: u32 = 0
+}
+
+@derive(std.Json, Eq)
+pub struct FitOptions {
+    pub download: u64 = 0
+    pub upload: u64 = 0
+    pub skip: Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct FitSaved {
+    pub title: str = ""
+    pub url: str = ""
+    pub magnet: str = ""
+    pub destination: str = ""
+    pub folder: str = ""
+    pub cap: u64 = 0
+    pub files: Vec<FitChoice> = []
+    pub state: str = ""
+    pub progress: FitProgress = FitProgress {}
+    pub setup: str = ""
+    pub fail: str = ""
+}
+
+pub struct FitState {
+    pub screen: FitScreen = .Browse
+    pub query: str = ""
+    pub active: str = ""
+    pub page: u64 = 1
+    pub listings: Vec<FitListing> = []
+    pub covers: Vec<str> = []
+    pub has_rows: bool = false
+    pub listing_at: u64 = 0
+    pub selected: str = ""
+    pub title: str = ""
+    pub browsing: bool = false
+    pub detail: Option<FitDetails> = .None
+    pub detail_loading: bool = false
+    pub shot: u64 = 0
+    pub magnet: str = ""
+    pub resolving: bool = false
+    pub agree: bool = false
+    pub finding: bool = false
+    pub files: Vec<FitChoice> = []
+    pub file_at: u64 = 0
+    pub chosen_bytes: u64 = 0
+    pub destination: str = ""
+    pub cap: u64 = 0
+    pub job: FitJobState = .None
+    pub progress: FitProgress = FitProgress {}
+    pub pausing: bool = false
+    pub folder: str = ""
+    pub setup: str = ""
+    pub fail: str = ""
+    pub confirm_reset: bool = false
+    pub store: str = ""
+    pub home: str = ""
+    pub session: u64 = 0
+    pub owns_job: bool = false
+    pub browse_place: f32 = 0.0
+    pub browse_serial: u64 = 0
+    pub cover_serial: u64 = 0
+    pub detail_serial: u64 = 0
+    pub resolve_serial: u64 = 0
+    pub files_serial: u64 = 0
+    pub job_token: u64 = 0
+    pub finding_stop: str = ""
+    pub job_stop: str = ""
+    pub job_progress: str = ""
+    pub contact_wait: bool = false
+}
+
+pub enum FitMsg {
+    Query { text: str }
+    FocusSearch
+    FocusKeep
+    Search
+    Latest
+    Page { by: i64 }
+    Pick { at: u64 }
+    Open { at: u64 }
+    OpenHere
+    Shot { at: u64 }
+    Turn { by: i64 }
+    Peer
+    Back
+    Agree
+    Contact
+    File { index: u64 }
+    FileStep { by: i64 }
+    FileHere
+    Destination { text: str }
+    Cap { kib: u64 }
+    Start
+    Pause
+    Resume
+    Retry
+    Cancel
+    Install
+    AskReset
+    KeepJob
+    Reset
+}
+
+pub enum FitTag {
+    Browse { serial: u64 }
+    Covers { serial: u64 }
+    Detail { serial: u64, url: str }
+    Resolve { serial: u64, url: str }
+    Files { serial: u64, url: str }
+    Stop { token: u64, path: str }
+    Saved
+}
+
+pub fn fit_cover_key(url: str) -> str { "fit-cover-$url" }
+
+pub fn fit_shot_key(path: str) -> str { "fit-shot-$path" }
+
+pub fn fit_shot_big_key(path: str) -> str { "fit-shot-big-$path" }
+
+pub fn fit_cap_label(kib: u64) -> str {
+    if kib == 0 { return "Unlimited" }
+    if kib % 1024 == 0 { return "${kib / 1024} MB/s" }
+    "$kib kB/s"
+}
+
+pub fn FitState.installable(s: FitState) -> bool { s.job == .Complete && !s.setup.is_empty() }

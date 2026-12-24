@@ -28,6 +28,7 @@ pub enum Msg {
     Flag { name: str }
     Page { msg: PageMsg }
     Install { msg: InstallMsg }
+    Fit { msg: FitMsg }
     Settings { msg: SetMsg }
     Command { msg: CommandMsg }
 }
@@ -39,6 +40,7 @@ pub enum Tag {
     Quiet { why: str }
     Page { tag: PageTag }
     Install { tag: InstallTag }
+    Fit { tag: FitTag }
     Settings { tag: SetTag }
 }
 
@@ -51,6 +53,10 @@ pub enum Req {
     Hunt { id: str, title: str, appid: str }
     Details { appid: str, online: bool }
     Shot { name: str, large: bool, online: bool }
+    FitFiles { tag: Tag, source: str, stop: str }
+    FitJob { token: u64, source: str, folder: str, progress: str, stop: str, options: str, expect: str, resume: bool }
+    FitStop { path: str, token: u64 }
+    FitSave { text: str }
 }
 
 pub enum Rep {
@@ -58,6 +64,8 @@ pub enum Rep {
     Said { tag: Tag, ok: bool, out: str, wrong: str }
     Saved { ok: bool }
     Art { id: str, cover: str, hero: str, appid: str }
+    FitProgress { token: u64, progress: FitProgress }
+    FitDone { token: u64, code: u8, out: str, wrong: str }
 }
 
 pub struct S {
@@ -96,6 +104,7 @@ pub struct S {
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
+    pub fit: FitState = FitState {}
     pub prefs: PrefState = PrefState {}
     pub command: CommandState = CommandState {}
 }

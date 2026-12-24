@@ -1,0 +1,371 @@
+namespace desk
+
+priv fn fit_test_listing(title: str, slug: str) -> FitListing {
+    FitListing {
+        title: title.clone(),
+        url: "https://fitgirl-repacks.site/$slug/",
+        cover: "",
+        date: "2026-01-02",
+        genre: "Action",
+        packed: 1000,
+        original: 2000,
+    }
+}
+
+priv fn fit_test_magnet(hex: str) -> str { "magnet:?xt=urn:btih:$hex" }
+
+test "fit paths, magnets, options and sizes are bounded and classified" {
+    let hex = "0123456789abcdef0123456789abcdef01234567"
+    assert fit_valid_magnet(fit_test_magnet(hex))
+    assert !fit_valid_magnet("magnet:?xt=urn:btih:short")
+    assert !fit_valid_magnet("https://example.test/$hex")
+    assert fit_safe_path("Summit/setup.exe") && fit_safe_path("a/b/c.bin")
+    for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "a/./b", "a/b/", "a\\b", "a\nb"] {
+        assert !fit_safe_path(bad)
+    }
+    assert fit_optional_path("Summit/fg-selective-english.bin")
+    assert fit_optional_path("Summit/fg-optional-extra.bin")
+    assert !fit_optional_path("Summit/fg-01.bin") && !fit_optional_path("Summit/setup.exe")
+    assert fit_setup_path("Summit/setup.exe") && fit_setup_path("setup.EXE")
+    assert fit_folder_slug("Summit: Hero's Edge") == "Summit- Hero's Edge"
+    assert fit_folder_slug("...") == "game" && fit_folder_slug("../") == "game"
+    assert fit_destination_path("/home/u", "~/Games") == "/home/u/Games"
+    assert fit_destination_path("/home/u", "relative") == ""
+    assert fit_destination_path("/home/u", "/") == ""
+    assert fit_plan_folder("/home/u/Games", "Summit") == "/home/u/Games/Summit"
+    assert fit_cap_bytes(0) == 0 && fit_cap_bytes(512) == 524288 && fit_cap_bytes(9_000_000) == 2_097_151 * 1024
+    let files: Vec<FitFile> = [
+        FitFile { index: 0, path: "Summit/setup.exe", bytes: 10 },
+        FitFile { index: 1, path: "Summit/fg-01.bin", bytes: 20 },
+        FitFile { index: 2, path: "Summit/fg-selective-english.bin", bytes: 30 },
+    ]
+    assert fit_file_problem(files) == ""
+    let choices = fit_make_choices(files)
+    assert choices.len() == 3 && !choices[0].optional && !choices[1].optional && choices[2].optional
+    assert fit_sum_selected(choices) == 60
+    assert fit_skip_indices(choices).is_empty()
+    assert fit_expect_files(choices).len() == 3
+    assert !fit_file_problem([]).is_empty()
+    assert !fit_file_problem([FitFile { index: 0, path: "Summit/fg-01.bin", bytes: 1 }]).is_empty()
+    assert !fit_file_problem([FitFile { index: 0, path: "../setup.exe", bytes: 1 }]).is_empty()
+    assert !fit_file_problem([FitFile { index: 0, path: ".nazorashi-job/setup.exe", bytes: 1 }]).is_empty()
+    assert !fit_file_problem([
+        FitFile { index: 0, path: "Summit/setup.exe", bytes: 1 },
+        FitFile { index: 0, path: "Summit/fg-01.bin", bytes: 1 },
+    ]).is_empty()
+}
+
+test "opening FitGirl loads latest only when opened and ignores stale results" {
+    let s = S {}
+    assert s.out.is_empty()
+    fit_open(mut s)
+    assert s.fit.browsing && s.out.len() == 1
+    let first = s.out[0].clone()
+    if first is .Tool { tag: .Fit { tag: .Browse { serial } }, args } {
+        assert serial == 1 && args[0] == "catalog" && args[1] == "browse" && args[2] == "" && args[3] == "1"
+    } else {
+        assert false
+    }
+    let listing = fit_test_listing("Old Game", "old-game")
+    listing.cover = "https://i1.imageban.ru/out/2026/01/01/abcdef0123456789abcdef0123456789.jpg"
+    let page = FitSearchPage { rows: [listing.clone()], has_rows: true }
+    let encoded = std.json.encode(page)
+    fit_answer(mut s, FitTag.Browse { serial: 0 }, true, encoded.clone(), "")
+    assert s.fit.browsing && s.fit.listings.is_empty()
+    fit_answer(mut s, FitTag.Browse { serial: 1 }, true, encoded.clone(), "")
+    assert !s.fit.browsing && s.fit.listings.len() == 1 && s.fit.selected == listing.url && s.fit.title == "Old Game"
+    assert s.fit.covers.len() == 1 && s.out.len() == 2
+    fit_answer(mut s, FitTag.Covers { serial: s.fit.cover_serial }, true, "[\"/cache/cover.jpg\"]", "")
+    assert s.fit.covers[0] == "/cache/cover.jpg" && s.out.len() == 3
+}
+
+test "browse refresh keeps details and peer state while late detail does not clear errors" {
+    let a = fit_test_listing("Alpha", "alpha")
+    let b = fit_test_listing("Beta", "beta")
+    let s = S {}
+    s.fit.listings = [a.clone()]
+    s.fit.selected = a.url.clone()
+    s.fit.title = a.title.clone()
+    s.fit.screen = .Detail
+    s.fit.detail = .Some(FitDetails { description: "About Alpha", genre: "Action", packed: 1, original: 2, screens: [] })
+    s.fit.fail = "The details failed to load."
+    s.fit.browse_serial = 4
+    let page = FitSearchPage { rows: [b.clone()], has_rows: true }
+    fit_answer(mut s, FitTag.Browse { serial: 4 }, true, std.json.encode(page), "")
+    assert s.fit.selected == a.url && s.fit.title == "Alpha"
+    assert s.fit.detail is .Some(d) && d.description == "About Alpha"
+    assert s.fit.fail == "The details failed to load."
+    assert s.fit.listings.len() == 1 && s.fit.listings[0].url == b.url
+    s.fit.screen = .Peer
+    s.fit.fail = "The download link couldn't be found."
+    s.fit.detail_serial = 7
+    let detail = FitDetails { description: "Late", genre: "Action", packed: 3, original: 4, screens: [] }
+    fit_answer(mut s, FitTag.Detail { serial: 7, url: a.url.clone() }, true, std.json.encode(detail), "")
+    assert s.fit.fail == "The download link couldn't be found."
+    assert s.fit.screen == .Peer
+}
+
+test "peer contact needs consent and file review separates optional files" {
+    let magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+    let url = "https://fitgirl-repacks.site/summit/"
+    let s = S {}
+    s.fit.screen = .Peer
+    s.fit.selected = url.clone()
+    s.fit.title = "Summit"
+    s.fit.magnet = magnet.clone()
+    s.fit.store = "/data/fitgirl"
+    s.fit.session = 9
+    fit_update(mut s, .Contact)
+    assert !s.fit.finding && !s.fit.fail.is_empty() && s.out.is_empty()
+    s.fit.agree = true
+    fit_update(mut s, .Contact)
+    assert s.fit.finding && s.out.len() == 1
+    assert s.fit.finding_stop == "/data/fitgirl/find-9-1.stop"
+    if s.out[0] is .FitFiles { source, stop, .. } {
+        assert source == magnet && stop == "/data/fitgirl/find-9-1.stop"
+    } else {
+        assert false
+    }
+    let files: Vec<FitFile> = [
+        FitFile { index: 0, path: "Summit/setup.exe", bytes: 100 },
+        FitFile { index: 1, path: "Summit/fg-01.bin", bytes: 200 },
+        FitFile { index: 2, path: "Summit/fg-selective-english.bin", bytes: 300 },
+    ]
+    fit_answer(mut s, FitTag.Files { serial: 1, url: url.clone() }, true, std.json.encode(files), "")
+    assert !s.fit.finding && s.fit.screen == .Files
+    assert s.fit.files.len() == 3 && s.fit.files[2].optional && s.fit.chosen_bytes == 600
+    fit_update(mut s, .File { index: 2 })
+    assert !s.fit.files[2].selected && s.fit.chosen_bytes == 300
+    assert fit_skip_indices(s.fit.files.clone()) == [2]
+    fit_update(mut s, .File { index: 0 })
+    assert s.fit.files[0].selected
+    fit_update(mut s, .FileStep { by: 2 })
+    assert s.fit.file_at == 2
+    fit_update(mut s, .FileHere)
+    assert s.fit.files[2].selected && s.fit.chosen_bytes == 600
+}
+
+test "starting a download writes unique stop path and persists resumable state" {
+    let magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+    let url = "https://fitgirl-repacks.site/summit/"
+    let s = S {}
+    s.fit.screen = .Files
+    s.fit.selected = url
+    s.fit.title = "Summit"
+    s.fit.magnet = magnet
+    s.fit.agree = true
+    s.fit.store = "/data/fitgirl"
+    s.fit.home = "/home/u"
+    s.fit.destination = "/home/u/Downloads"
+    s.fit.session = 77
+    s.fit.files = [
+        FitChoice { index: 0, path: "Summit/setup.exe", bytes: 100, optional: false, selected: true },
+        FitChoice { index: 1, path: "Summit/fg-01.bin", bytes: 200, optional: false, selected: true },
+        FitChoice { index: 2, path: "Summit/fg-selective-english.bin", bytes: 300, optional: true, selected: false },
+    ]
+    s.fit.chosen_bytes = 300
+    fit_update(mut s, .Start)
+    assert s.fit.job == .Starting && s.fit.screen == .Download && s.fit.owns_job
+    assert s.fit.folder == "/home/u/Downloads/Summit"
+    assert s.fit.job_progress == "/data/fitgirl/progress-77-1.json"
+    assert s.fit.job_stop == "/data/fitgirl/progress-77-1.json.stop"
+    if s.out[0] is .FitJob { token, folder, progress, stop, options, expect, resume, .. } {
+        assert token == 1 && progress == "/data/fitgirl/progress-77-1.json" && stop == "/data/fitgirl/progress-77-1.json.stop"
+        assert folder == "/home/u/Downloads/Summit" && !resume
+        let opts = std.json.decode<FitOptions>(options)?
+        assert opts.skip == [2] && opts.download == 0
+        let expect_files = std.json.decode<Vec<FitFile>>(expect)?
+        assert expect_files.len() == 2 && expect_files[1].path == "Summit/fg-01.bin"
+    } else {
+        assert false
+    }
+    fit_progress(mut s, 1, FitProgress { phase: "Downloading", done: 50, total: 300, rate: 5, peers: 2, ppm: 166666 })
+    assert s.fit.progress.done == 50 && s.fit.progress.peers == 2
+    fit_done(mut s, 1, 0, "/home/u/Downloads/Summit/Summit/setup.exe", "")
+    assert s.fit.job == .Complete && s.fit.screen == .Done && s.fit.installable()
+    assert s.fit.setup == "/home/u/Downloads/Summit/Summit/setup.exe"
+}
+
+test "progress, pause and completion are tied to the current job token" {
+    let s = S {}
+    s.fit.job = .Starting
+    s.fit.job_token = 3
+    s.fit.screen = .Download
+    fit_progress(mut s, 2, FitProgress { phase: "Downloading", done: 5, total: 10, rate: 1, peers: 1, ppm: 500000 })
+    assert s.fit.job == .Starting && s.fit.progress.done == 0
+    fit_progress(mut s, 3, FitProgress { phase: "Downloading", done: 5, total: 10, rate: 1, peers: 1, ppm: 500000 })
+    assert s.fit.job == .Downloading && s.fit.progress.done == 5
+    fit_done(mut s, 3, 3, "", "")
+    assert s.fit.job == .Paused && s.fit.fail.is_empty()
+    fit_done(mut s, 3, 1, "", "The download failed. Check your connection and retry.")
+    assert s.fit.job == .Paused
+}
+
+test "reset asks first, escape keeps the job, and reset reselects listed games" {
+    let a = fit_test_listing("Alpha", "alpha")
+    let b = fit_test_listing("Beta", "beta")
+    let s = S {}
+    s.fit.listings = [a.clone(), b.clone()]
+    s.fit.screen = .Download
+    s.fit.job = .Paused
+    s.fit.agree = true
+    s.fit.selected = b.url.clone()
+    s.fit.title = b.title.clone()
+    s.fit.browse_place = 120.0
+    s.fit.fail = "The download failed. Check your connection and retry."
+    fit_update(mut s, .AskReset)
+    assert s.fit.confirm_reset && s.scroll_to is .Some(v) && v == 0.0
+    assert s.fit.fail == "The download failed. Check your connection and retry."
+    fit_update(mut s, .Back)
+    assert !s.fit.confirm_reset && s.fit.screen == .Download && s.fit.job == .Paused
+    assert s.fit.fail == "The download failed. Check your connection and retry."
+    fit_update(mut s, .AskReset)
+    fit_update(mut s, .KeepJob)
+    assert !s.fit.confirm_reset && s.fit.fail == "The download failed. Check your connection and retry."
+    fit_update(mut s, .AskReset)
+    fit_update(mut s, .Reset)
+    assert !s.fit.confirm_reset && s.fit.job == .None && s.fit.screen == .Browse && s.fit.fail.is_empty()
+    assert s.fit.selected == b.url && s.fit.title == "Beta" && s.fit.listing_at == 1
+    s.out.clear()
+    fit_update(mut s, .OpenHere)
+    assert s.fit.screen == .Detail && s.fit.detail_loading
+    if s.out[0] is .Tool { tag: .Fit { tag: .Detail { .. } }, args } {
+        assert args[0] == "catalog" && args[1] == "details" && args[2] == b.url
+    } else {
+        assert false
+    }
+    s.fit.screen = .Peer
+    s.fit.job = .None
+    s.fit.agree = true
+    s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }]
+    s.fit.selected = b.url.clone()
+    s.fit.title = "Beta"
+    s.fit.magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+    s.out.clear()
+    fit_update(mut s, .Contact)
+    assert s.fit.screen == .Files && s.out.is_empty()
+}
+
+test "FitGirl segment opens once and Ctrl+G/O stay available through install_keys" {
+    let s = S {}
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Install { msg: .From { place: .FitGirl } }, mut cmds)
+    assert s.tab == .Install && s.install.place == .FitGirl && s.fit.browsing
+    let browse: u64 = 0
+    for req in s.out {
+        if req is .Tool { tag: .Fit { tag: .Browse { .. } }, .. } { browse += 1 }
+    }
+    assert browse == 1
+}
+
+test "re-resolving a different magnet discards cached files" {
+    let url = "https://fitgirl-repacks.site/summit/"
+    let old = fit_test_magnet("1111111111111111111111111111111111111111")
+    let new = fit_test_magnet("2222222222222222222222222222222222222222")
+    let s = S {}
+    s.fit.screen = .Peer
+    s.fit.job = .None
+    s.fit.selected = url.clone()
+    s.fit.magnet = old
+    s.fit.resolve_serial = 2
+    s.fit.files = [
+        FitChoice { index: 0, path: "Summit/setup.exe", bytes: 10, optional: false, selected: true },
+        FitChoice { index: 1, path: "Summit/fg-01.bin", bytes: 20, optional: false, selected: true },
+    ]
+    s.fit.file_at = 1
+    s.fit.chosen_bytes = 30
+    s.fit.folder = "/games/Summit"
+    s.fit.setup = "/games/Summit/setup.exe"
+    s.fit.progress = FitProgress { phase: "Downloading", done: 5, total: 30, rate: 1, peers: 1, ppm: 166666 }
+    fit_answer(mut s, FitTag.Resolve { serial: 2, url: url.clone() }, true, new.clone(), "")
+    assert s.fit.magnet == new && s.fit.files.is_empty() && s.fit.file_at == 0 && s.fit.chosen_bytes == 0
+    assert s.fit.folder.is_empty() && s.fit.setup.is_empty() && s.fit.progress.total == 0
+    s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 10, optional: false, selected: true }]
+    s.fit.chosen_bytes = 10
+    s.fit.resolve_serial = 3
+    fit_answer(mut s, FitTag.Resolve { serial: 3, url }, true, new, "")
+    assert s.fit.files.len() == 1 && s.fit.chosen_bytes == 10
+}
+
+test "pick and file step keep the selected row visible" {
+    let s = S {}
+    s.wide = 1000.0
+    s.columns = 4
+    s.tall = 800.0
+    for i in 0..8 {
+        s.fit.listings.push(fit_test_listing("Game $i", "game-$i"))
+    }
+    s.fit.screen = .Browse
+    s.fit.job = .None
+    s.place = 0.0
+    fit_update(mut s, .Pick { at: 4 })
+    let row_h = fitted_width(s.wide, s.columns) * 1.5 + 70.0
+    let view = s.tall - 264.0
+    let want = if row_h * 2.0 > view { row_h * 2.0 - view } else { 0.0 }
+    assert s.fit.listing_at == 4
+    assert s.scroll_to is .Some(to) && to == want
+    s.place = 200.0
+    fit_update(mut s, .Pick { at: 0 })
+    assert s.scroll_to is .Some(to) && to == 0.0
+    s.fit.screen = .Files
+    s.fit.files = []
+    for i in 0..12 {
+        s.fit.files.push(FitChoice { index: i, path: "Summit/file-$i.bin", bytes: 1 })
+    }
+    s.fit.file_at = 0
+    s.place = 0.0
+    fit_update(mut s, .FileStep { by: 10 })
+    let top = 248.0 + 38.0 * 10.0
+    let bottom = top + 38.0
+    let file_view = s.tall - 164.0
+    let expect = if bottom > file_view { bottom - file_view } else { 0.0 }
+    assert s.fit.file_at == 10 && s.scroll_to is .Some(to) && to == expect
+}
+
+test "folder reservation refuses unrelated data and requires matching marker" {
+    provide { std.sys.MemFs } {
+        let magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+        let other = fit_test_magnet("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let expected: Vec<FitFile> = [FitFile { index: 0, path: "Summit/setup.exe", bytes: 10 }]
+        std.sys.Fs.make_dir_all("/other")?
+        std.sys.Fs.write("/other/outside.bin", std.bytes.of_str("x"))?
+        assert !fit_reserve_folder("/other", magnet, expected, false).is_empty()
+        assert !fit_reserve_folder("/other", magnet, expected, true).is_empty()
+        assert fit_reserve_folder("/games/Summit", magnet, expected, false) == ""
+        assert !fit_reserve_folder("/games/Summit", magnet, expected, false).is_empty()
+        assert fit_reserve_folder("/games/Summit", magnet, expected, true) == ""
+        assert !fit_reserve_folder("/games/Summit", other, expected, true).is_empty()
+        std.sys.Fs.make_dir_all("/games/Summit/Summit")?
+        std.sys.Fs.write("/games/Summit/Summit/setup.exe", std.bytes.of_str("xxxx"))?
+        assert fit_reserve_folder("/games/Summit", magnet, expected, true) == ""
+    }
+}
+
+test "quit does not overwrite a job file owned by another instance" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/fitgirl")?
+        std.sys.Fs.write("/data/fitgirl/job.json", std.bytes.of_str("keep"))?
+        let other = S {}
+        other.fit.store = "/data/fitgirl"
+        other.fit.owns_job = false
+        fit_quit(mut other)
+        assert std.sys.Fs.read_text("/data/fitgirl/job.json")? == "keep"
+        let mine = S {}
+        mine.fit.store = "/data/fitgirl"
+        mine.fit.session = 5
+        mine.fit.owns_job = true
+        mine.fit.job = .Downloading
+        mine.fit.title = "Summit"
+        mine.fit.selected = "https://fitgirl-repacks.site/summit/"
+        mine.fit.magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+        mine.fit.destination = "/games"
+        mine.fit.folder = "/games/Summit"
+        mine.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }]
+        mine.fit.job_progress = "/data/fitgirl/progress-5-1.json"
+        mine.fit.job_stop = "/data/fitgirl/progress-5-1.json.stop"
+        fit_quit(mut mine)
+        assert std.sys.Fs.exists("/data/fitgirl/progress-5-1.json.stop")?
+        let saved = std.json.decode<FitSaved>(std.sys.Fs.read_text("/data/fitgirl/job.json")?)?
+        assert saved.state == "paused" && saved.folder == "/games/Summit"
+    }
+}

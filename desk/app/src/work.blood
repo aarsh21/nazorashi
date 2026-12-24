@@ -143,6 +143,10 @@ pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbo
             .Shot { name, large, online } => shot(cache, name, large, online),
             .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
             .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
+            .FitFiles { tag, source, stop } => fit_files_work(dir, home, move tag, source, stop),
+            .FitJob { token, source, folder, progress, stop, options, expect, resume } => fit_job_work(dir, home, token, move source, move folder, move progress, move stop, move options, move expect, resume, outbox),
+            .FitStop { path, token } => fit_stop_work(home, path, token),
+            .FitSave { text } => fit_save_work(home, text),
         }
         let _ = outbox.try_send(move rep)
     }

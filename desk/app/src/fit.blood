@@ -1,0 +1,1148 @@
+namespace desk
+
+const FIT_CAP_MAX: u64 = 2_097_151
+const FIT_FILES_MAX: u64 = 4096
+const FIT_INDEX_MAX: u64 = 1_000_000
+const FIT_PATH_MAX: u64 = 1024
+const FIT_STOP_GRACE_NS: u64 = 3_000_000_000
+const FIT_PROGRESS_STEP_NS: u64 = 250_000_000
+pub const FIT_MARKER: str = ".nazorashi-job"
+
+pub fn fit_valid_magnet(s: str) -> bool {
+    let prefix = "magnet:?xt=urn:btih:"
+    if !s.starts_with(prefix) { return false }
+    let hash = s[prefix.len()..s.len()]
+    if hash.len() != 40 { return false }
+    for i in 0..40 {
+        if !std.text.is_ascii_hexdigit(hash.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn fit_safe_path(path: str) -> bool {
+    if path.is_empty() || path.len() > FIT_PATH_MAX || path.starts_with("/") || path.contains("\\") { return false }
+    for c in path.chars() {
+        if c < 32 || c == 127 { return false }
+    }
+    let parts = path.split("/")
+    if parts.is_empty() { return false }
+    for part in parts {
+        if part.is_empty() || part == "." || part == ".." || part.len() > 255 { return false }
+    }
+    true
+}
+
+pub fn fit_optional_path(path: str) -> bool {
+    let name = fold(base_name(path))
+    if name == "setup.exe" { return false }
+    name.contains("selective") || name.contains("optional")
+}
+
+pub fn fit_setup_path(path: str) -> bool { fold(base_name(path)) == "setup.exe" }
+
+pub fn fit_abs_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 4096 || !path.starts_with("/") || path == "/" { return false }
+    for c in path.chars() {
+        if c < 32 || c == 127 || c == '\\' { return false }
+    }
+    std.path.normalize(path) == path
+}
+
+pub fn fit_folder_slug(title: str) -> str {
+    let out = ""
+    let dash = false
+    let used: u64 = 0
+    for c in title.chars() {
+        if used >= 72 { break }
+        let bad = c < 32 || c == 127 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        if bad {
+            if !out.is_empty() && !dash {
+                out.push("-")
+                used += 1
+                dash = true
+            }
+            continue
+        }
+        if out.is_empty() && (c == 46 || c == 32 || c == 45) { continue }
+        let piece = std.text.from_scalar(c)
+        out.push(piece)
+        used += piece.len()
+        dash = false
+    }
+    let clean = out.trim().clone()
+    while !clean.is_empty() && (clean.ends_with(".") || clean.ends_with("-") || clean.ends_with(" ")) {
+        clean = clean[0..clean.len() - 1].clone()
+    }
+    if clean.is_empty() || clean == "." || clean == ".." { "game" } else { clean }
+}
+
+pub fn fit_destination_path(home: str, raw: str) -> str {
+    let text = raw.trim().clone()
+    if text == "~" { text = home.clone() }
+    else if text.starts_with("~/") && !home.is_empty() { text = "${home}${text[1..text.len()]}" }
+    if !text.starts_with("/") { return "" }
+    for c in text.chars() {
+        if c < 32 || c == 127 || c == '\\' { return "" }
+    }
+    let clean = std.path.normalize(text)
+    if clean == "/" || !clean.starts_with("/") { "" } else { clean }
+}
+
+pub fn fit_plan_folder(destination: str, title: str) -> str {
+    if !fit_abs_path(destination) { return "" }
+    let slug = fit_folder_slug(title)
+    let path = std.path.normalize(std.path.join(destination, slug))
+    if fit_abs_path(path) && path.starts_with("$destination/") { path } else { "" }
+}
+
+pub fn fit_cap_bytes(kib: u64) -> u64 {
+    if kib == 0 { return 0 }
+    let capped = if kib > FIT_CAP_MAX { FIT_CAP_MAX } else { kib }
+    capped * 1024
+}
+
+pub fn fit_file_problem(all: Vec<FitFile>) -> str {
+    if all.is_empty() { return "The file list couldn't be read. Try again." }
+    if all.len() > FIT_FILES_MAX { return "This download lists too many files to review." }
+    let indices: Set<u64> = Set.new()
+    let paths: Set<str> = Set.new()
+    let setup = false
+    for f in all {
+        if !fit_safe_path(f.path) { return "This download has an unsafe file path, so it can't be used." }
+        if f.path.split("/")[0] == FIT_MARKER { return "This download has an unsafe file path, so it can't be used." }
+        if f.index > FIT_INDEX_MAX { return "This download has an invalid file index, so it can't be used." }
+        if !indices.insert(f.index) { return "This download lists a file twice, so it can't be used." }
+        if !paths.insert(fold(f.path)) { return "This download lists a file twice, so it can't be used." }
+        if fit_setup_path(f.path) { setup = true }
+    }
+    if !setup { return "This download has no setup.exe, so it can't be installed." }
+    ""
+}
+
+pub fn fit_make_choices(all: Vec<FitFile>) -> Vec<FitChoice> {
+    let out: Vec<FitChoice> = []
+    for f in all {
+        let optional = fit_optional_path(f.path)
+        out.push(FitChoice { index: f.index, path: f.path.clone(), bytes: f.bytes, optional, selected: true })
+    }
+    out
+}
+
+pub fn fit_sum_selected(files: Vec<FitChoice>) -> u64 {
+    let total: u64 = 0
+    for f in files {
+        if f.selected {
+            if total > std.u64.MAX - f.bytes { total = std.u64.MAX } else { total += f.bytes }
+        }
+    }
+    total
+}
+
+pub fn fit_skip_indices(files: Vec<FitChoice>) -> Vec<u64> {
+    let skip: Vec<u64> = []
+    for f in files {
+        if f.optional && !f.selected { skip.push(f.index) }
+    }
+    skip
+}
+
+pub fn fit_expect_files(files: Vec<FitChoice>) -> Vec<FitFile> {
+    let out: Vec<FitFile> = []
+    for f in files {
+        if f.selected { out.push(FitFile { index: f.index, path: f.path.clone(), bytes: f.bytes }) }
+    }
+    out
+}
+
+pub fn fit_search_id(s: S) -> ui.Id {
+    ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("install").child("search").child("query")
+}
+
+pub fn fit_keep_id(s: S) -> ui.Id {
+    ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("install").child("fit").child("body").child("choices").child("keep")
+}
+
+priv fn fit_local(path: str) -> bool {
+    if path.is_empty() || path.len() > 4096 || !path.starts_with("/") { return false }
+    for c in path.chars() {
+        if c < 32 || c == 127 { return false }
+    }
+    true
+}
+
+priv fn fit_catalog_url(url: str) -> bool {
+    if !url.starts_with("https://") || url.len() > 512 { return false }
+    for c in url.chars() {
+        if c < 32 || c == 127 { return false }
+    }
+    true
+}
+
+priv fn fit_why(wrong: str, fallback: str) -> str {
+    let said = last_line(wrong)
+    if said.is_empty() { fallback.clone() } else { said }
+}
+
+priv fn fit_keep_row(mut s: S, top: f32, height: f32, view: f32) {
+    let visible = if view > height { view } else { height }
+    let here = s.place
+    if top < here {
+        s.scroll_to = .Some(if top > 0.0 { top } else { 0.0 })
+    } else if top + height > here + visible {
+        let to = top + height - visible
+        s.scroll_to = .Some(if to > 0.0 { to } else { 0.0 })
+    }
+}
+
+priv fn fit_pick(mut s: S, at: u64) {
+    if at >= s.fit.listings.len() { return }
+    let same = s.fit.selected == s.fit.listings[at].url
+    s.fit.listing_at = at
+    s.fit.selected = s.fit.listings[at].url.clone()
+    s.fit.title = s.fit.listings[at].title.clone()
+    if !same {
+        s.fit.detail = Option<FitDetails>.None
+        s.fit.detail_loading = false
+        s.fit.shot = 0
+        s.fit.magnet = ""
+        s.fit.resolving = false
+        s.fit.agree = false
+        s.fit.files = []
+        s.fit.file_at = 0
+        s.fit.chosen_bytes = 0
+        s.fit.fail = ""
+    }
+    let columns = if s.columns == 0 { 1 } else { s.columns }
+    let row = s.fit.listing_at / columns
+    let height = fitted_width(s.wide, columns) * 1.5 + 70.0
+    fit_keep_row(mut s, row.to_f32() * height, height, s.tall - 264.0)
+}
+
+priv fn fit_detail_load(mut s: S) {
+    if s.fit.selected.is_empty() { return }
+    s.fit.detail_serial += 1
+    let serial = s.fit.detail_serial
+    s.fit.detail_loading = true
+    s.fit.fail = ""
+    s.tool(.Fit { tag: .Detail { serial, url: s.fit.selected.clone() } }, ["catalog", "details", s.fit.selected.clone()])
+}
+
+priv fn fit_detail_start(mut s: S) {
+    if s.fit.job != .None || s.fit.selected.is_empty() { return }
+    s.fit.browse_place = s.place
+    s.fit.detail = Option<FitDetails>.None
+    s.fit.shot = 0
+    s.fit.screen = .Detail
+    s.fit.fail = ""
+    s.scroll_to = .Some(0.0)
+    fit_detail_load(mut s)
+}
+
+priv fn fit_show_shot(mut s: S, at: u64) {
+    let .Some(d) = s.fit.detail.clone() else { return }
+    if at >= d.screens.len() { return }
+    let path = d.screens[at].clone()
+    s.fit.shot = at
+    if fit_local(path) { s.want(fit_shot_big_key(path), path, 1280, 720) }
+}
+
+priv fn fit_browse(mut s: S) {
+    s.fit.browse_serial += 1
+    s.fit.browsing = true
+    s.fit.fail = ""
+    let serial = s.fit.browse_serial
+    let query = s.fit.active.clone()
+    let page = s.fit.page
+    s.tool(.Fit { tag: .Browse { serial } }, ["catalog", "browse", query, "$page"])
+}
+
+priv fn fit_request_covers(mut s: S) {
+    s.fit.cover_serial += 1
+    let serial = s.fit.cover_serial
+    let urls: Vec<str> = []
+    let any = false
+    let n = std.num.min(s.fit.listings.len(), 20)
+    for i in 0..n {
+        let cover = s.fit.listings[i].cover.clone()
+        if fit_catalog_url(cover) {
+            urls.push(cover)
+            any = true
+        } else {
+            urls.push("")
+        }
+    }
+    if !any { return }
+    let encoded = std.json.encode(urls)
+    s.tool(.Fit { tag: .Covers { serial } }, ["catalog", "covers", encoded])
+}
+
+priv fn fit_resolve(mut s: S, contact: bool) {
+    if s.fit.resolving || s.fit.selected.is_empty() { return }
+    s.fit.resolve_serial += 1
+    let serial = s.fit.resolve_serial
+    s.fit.resolving = true
+    s.fit.contact_wait = contact
+    s.fit.fail = ""
+    s.tool(.Fit { tag: .Resolve { serial, url: s.fit.selected.clone() } }, ["catalog", "resolve", s.fit.selected.clone()])
+}
+
+priv fn fit_fetch_files(mut s: S) {
+    if s.fit.finding || s.fit.job != .None || s.fit.selected.is_empty() { return }
+    if !fit_valid_magnet(s.fit.magnet) {
+        s.fit.fail = "The download link is missing. Go back and try again."
+        return
+    }
+    if s.fit.store.is_empty() {
+        s.fit.fail = "The download folder isn't ready. Try again."
+        return
+    }
+    s.fit.files_serial += 1
+    let serial = s.fit.files_serial
+    s.fit.finding = true
+    s.fit.contact_wait = false
+    s.fit.fail = ""
+    s.fit.finding_stop = "${s.fit.store}/find-${s.fit.session}-$serial.stop"
+    s.ask(.FitFiles {
+        tag: .Fit { tag: .Files { serial, url: s.fit.selected.clone() } },
+        source: s.fit.magnet.clone(),
+        stop: s.fit.finding_stop.clone(),
+    })
+}
+
+priv fn fit_cancel_find(mut s: S) {
+    if !s.fit.finding { return }
+    s.fit.files_serial += 1
+    s.fit.finding = false
+    s.fit.contact_wait = false
+    let path = s.fit.finding_stop.clone()
+    if !path.is_empty() { s.ask(.FitStop { path, token: 0 }) }
+}
+
+pub fn fit_saved(s: S) -> FitSaved {
+    FitSaved {
+        title: s.fit.title.clone(),
+        url: s.fit.selected.clone(),
+        magnet: s.fit.magnet.clone(),
+        destination: s.fit.destination.clone(),
+        folder: s.fit.folder.clone(),
+        cap: s.fit.cap,
+        files: s.fit.files.clone(),
+        state: fit_job_word(s.fit.job),
+        progress: s.fit.progress.clone(),
+        setup: s.fit.setup.clone(),
+        fail: s.fit.fail.clone(),
+    }
+}
+
+pub fn fit_save(mut s: S) {
+    if s.fit.job == .None {
+        s.ask(.FitSave { text: "" })
+    } else {
+        s.ask(.FitSave { text: std.json.encode(fit_saved(s)) })
+    }
+}
+
+priv fn fit_job_word(job: FitJobState) -> str {
+    match job {
+        .None => "none",
+        .Starting => "starting",
+        .Downloading => "downloading",
+        .Paused => "paused",
+        .Complete => "complete",
+        .Failed => "failed",
+    }
+}
+
+priv fn fit_job_of(word: str) -> FitJobState {
+    match word {
+        "starting" => .Starting,
+        "downloading" => .Downloading,
+        "paused" => .Paused,
+        "complete" => .Complete,
+        "failed" => .Failed,
+        _ => .None,
+    }
+}
+
+pub fn fit_touch(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() {
+        let made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(parent)? }
+        if made.is_err() { return false }
+    }
+    let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(""))? }
+    wrote.is_ok()
+}
+
+pub fn fit_open(mut s: S) {
+    s.fit.confirm_reset = false
+    if s.fit.job == .Starting || s.fit.job == .Downloading {
+        s.fit.screen = .Download
+        return
+    }
+    if s.fit.job == .Complete {
+        s.fit.screen = .Done
+        return
+    }
+    if s.fit.job == .Paused || s.fit.job == .Failed {
+        if s.fit.agree && !s.fit.files.is_empty() {
+            s.fit.screen = .Download
+        } else {
+            s.fit.screen = .Peer
+            s.fit.agree = false
+        }
+        return
+    }
+    if s.fit.screen == .Browse && s.fit.listings.is_empty() && !s.fit.browsing && s.fit.fail.is_empty() {
+        fit_browse(mut s)
+    }
+}
+
+pub fn fit_init(mut s: S) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    s.fit.home = home.clone()
+    s.fit.store = "${data_dir()}/fitgirl"
+    let ticks = std.sys.Clock.wall().ns.to_u64()
+    s.fit.session = if ticks == 0 { 1 } else { ticks }
+    if s.fit.destination.is_empty() && home.starts_with("/") { s.fit.destination = "$home/Downloads" }
+    fit_load(mut s)
+}
+
+priv fn fit_setup_ready(setup: str, folder: str) -> bool needs { std.sys.Fs } {
+    if !fit_abs_path(setup) || !fit_abs_path(folder) || !setup.starts_with("$folder/") { return false }
+    let st = std.sys.Fs.lstat(setup) catch { std.sys.IoError { .. } => return false }
+    if !(st.kind is std.sys.FileKind.File) || st.len == 0 { return false }
+    let real = std.sys.Fs.resolve(setup) catch { std.sys.IoError { .. } => return false }
+    real == setup
+}
+
+pub fn fit_load(mut s: S) needs { std.sys.Fs } {
+    if s.fit.store.is_empty() { return }
+    let path = "${s.fit.store}/job.json"
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    if text.trim().is_empty() { return }
+    let got = (try std.json.decode<FitSaved>(text)).ok()
+    let .Some(rec) = move got else {
+        s.fit.fail = "The saved download couldn't be read. Start again."
+        return
+    }
+    let state = fit_job_of(rec.state)
+    if state == .None { return }
+    let valid = fit_valid_magnet(rec.magnet) && !rec.files.is_empty() && fit_abs_path(rec.folder) && !rec.title.is_empty()
+    let files_ok = true
+    if valid {
+        for f in rec.files.clone() {
+            if !fit_safe_path(f.path) || f.path.split("/")[0] == FIT_MARKER || f.index > FIT_INDEX_MAX { files_ok = false }
+        }
+    }
+    if !valid || !files_ok {
+        s.fit.fail = "The saved download couldn't be read. Start again."
+        return
+    }
+    s.fit.title = rec.title.clone()
+    s.fit.selected = rec.url.clone()
+    s.fit.magnet = rec.magnet.clone()
+    s.fit.destination = rec.destination.clone()
+    s.fit.folder = rec.folder.clone()
+    s.fit.cap = std.num.min(rec.cap, FIT_CAP_MAX)
+    s.fit.files = rec.files.clone()
+    s.fit.chosen_bytes = fit_sum_selected(rec.files)
+    s.fit.progress = rec.progress.clone()
+    s.fit.setup = rec.setup.clone()
+    s.fit.query = ""
+    s.fit.active = ""
+    s.fit.page = 1
+    s.fit.listings = []
+    s.fit.covers = []
+    s.fit.has_rows = false
+    s.fit.listing_at = 0
+    s.fit.detail = Option<FitDetails>.None
+    s.fit.detail_loading = false
+    s.fit.shot = 0
+    s.fit.resolving = false
+    s.fit.finding = false
+    s.fit.pausing = false
+    s.fit.contact_wait = false
+    s.fit.agree = false
+    s.fit.confirm_reset = false
+    s.fit.owns_job = false
+    if state == .Complete && fit_setup_ready(rec.setup, rec.folder) {
+        s.fit.job = .Complete
+        s.fit.screen = .Done
+        s.fit.fail = ""
+        return
+    }
+    if state == .Complete {
+        s.fit.job = .Failed
+        s.fit.screen = .Peer
+        s.fit.fail = "The finished setup file is missing. Resume or retry the download."
+        return
+    }
+    if state == .Starting || state == .Downloading {
+        s.fit.job = .Paused
+        s.fit.screen = .Peer
+        s.fit.fail = ""
+        return
+    }
+    s.fit.job = state
+    s.fit.screen = .Peer
+    s.fit.fail = if state == .Failed { rec.fail } else { "" }
+}
+
+pub fn fit_quit(mut s: S) needs { std.sys.Fs } {
+    if s.fit.finding && !s.fit.finding_stop.is_empty() {
+        let _ = fit_touch(s.fit.finding_stop)
+    }
+    if s.fit.job == .Starting || s.fit.job == .Downloading {
+        if !s.fit.job_stop.is_empty() { let _ = fit_touch(s.fit.job_stop) }
+        s.fit.job = .Paused
+        s.fit.pausing = false
+    }
+    if !s.fit.owns_job || s.fit.job == .None || s.fit.store.is_empty() { return }
+    let dir_made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(s.fit.store)? }
+    if dir_made.is_err() { return }
+    let path = "${s.fit.store}/job.json"
+    let text = std.json.encode(fit_saved(s))
+    let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? }
+    let _ = wrote
+}
+
+priv fn fit_launch(mut s: S, resume: bool) {
+    s.fit.confirm_reset = false
+    if !s.fit.agree {
+        s.fit.fail = "Confirm peer contact before downloading."
+        return
+    }
+    if !fit_valid_magnet(s.fit.magnet) {
+        s.fit.fail = "The download link is missing. Go back and try again."
+        return
+    }
+    if s.fit.files.is_empty() {
+        s.fit.fail = "Review the files before downloading."
+        return
+    }
+    if s.fit.store.is_empty() {
+        s.fit.fail = "The download folder isn't ready. Try again."
+        return
+    }
+    let previous = s.fit.job
+    let old_folder = s.fit.folder.clone()
+    let folder = if resume { old_folder.clone() } else { fit_plan_folder(fit_destination_path(s.fit.home.clone(), s.fit.destination.clone()), s.fit.title.clone()) }
+    if !fit_abs_path(folder) {
+        s.fit.fail = "Choose an absolute download folder."
+        return
+    }
+    if !resume { s.fit.destination = fit_destination_path(s.fit.home.clone(), s.fit.destination.clone()) }
+    let same = !old_folder.is_empty() && old_folder == folder && (previous == .Paused || previous == .Failed)
+    let allow_existing = resume || same
+    let skip = fit_skip_indices(s.fit.files.clone())
+    let options = FitOptions { download: fit_cap_bytes(s.fit.cap), upload: 0, skip }
+    let expect = fit_expect_files(s.fit.files.clone())
+    if expect.is_empty() {
+        s.fit.fail = "Keep at least one file to download."
+        return
+    }
+    s.fit.folder = folder.clone()
+    s.fit.setup = ""
+    s.fit.progress = FitProgress {}
+    s.fit.pausing = false
+    s.fit.fail = ""
+    s.fit.job_token += 1
+    let token = s.fit.job_token
+    s.fit.job_progress = "${s.fit.store}/progress-${s.fit.session}-$token.json"
+    s.fit.job_stop = "${s.fit.job_progress}.stop"
+    s.fit.job = .Starting
+    s.fit.owns_job = true
+    s.fit.screen = .Download
+    s.scroll_to = .Some(0.0)
+    s.ask(.FitJob {
+        token,
+        source: s.fit.magnet.clone(),
+        folder,
+        progress: s.fit.job_progress.clone(),
+        stop: s.fit.job_stop.clone(),
+        options: std.json.encode(options),
+        expect: std.json.encode(expect),
+        resume: allow_existing,
+    })
+    fit_save(mut s)
+}
+
+priv fn fit_toggle(mut s: S, at: u64) {
+    if at >= s.fit.files.len() { return }
+    if !s.fit.files[at].optional { return }
+    s.fit.files[at].selected = !s.fit.files[at].selected
+    let total = fit_sum_selected(s.fit.files)
+    s.fit.chosen_bytes = total
+    s.fit.fail = ""
+}
+
+priv fn fit_cancel(mut s: S) {
+    if s.fit.resolving {
+        s.fit.resolve_serial += 1
+        s.fit.resolving = false
+        s.fit.contact_wait = false
+        s.fit.fail = ""
+        return
+    }
+    if s.fit.finding {
+        fit_cancel_find(mut s)
+        s.fit.fail = ""
+    }
+}
+
+priv fn fit_clear_job(mut s: S) {
+    s.fit.job = .None
+    s.fit.progress = FitProgress {}
+    s.fit.pausing = false
+    s.fit.folder = ""
+    s.fit.setup = ""
+    s.fit.files = []
+    s.fit.file_at = 0
+    s.fit.chosen_bytes = 0
+    s.fit.magnet = ""
+    s.fit.agree = false
+    s.fit.confirm_reset = false
+    s.fit.finding = false
+    s.fit.resolving = false
+    s.fit.contact_wait = false
+    s.fit.detail = Option<FitDetails>.None
+    s.fit.detail_loading = false
+    s.fit.shot = 0
+    s.fit.title = ""
+    s.fit.selected = ""
+    s.fit.listing_at = 0
+    s.fit.fail = ""
+    s.fit.owns_job = false
+}
+
+pub fn fit_back(mut s: S) {
+    if s.fit.confirm_reset {
+        s.fit.confirm_reset = false
+        return
+    }
+    s.fit.confirm_reset = false
+    match s.fit.screen {
+        .Browse => s.tab = .Library,
+        .Detail => {
+            s.fit.screen = .Browse
+            s.fit.fail = ""
+            s.scroll_to = .Some(s.fit.browse_place)
+        },
+        .Peer => {
+            if s.fit.job == .Paused || s.fit.job == .Failed { s.tab = .Library; return }
+            if s.fit.job == .Complete { s.fit.screen = .Done; return }
+            if s.fit.job == .Starting || s.fit.job == .Downloading { s.fit.screen = .Download; return }
+            if s.fit.finding { fit_cancel_find(mut s) }
+            if s.fit.resolving {
+                s.fit.resolve_serial += 1
+                s.fit.resolving = false
+                s.fit.contact_wait = false
+            }
+            s.fit.agree = false
+            s.fit.fail = ""
+            s.fit.screen = if s.fit.detail.is_some() { .Detail } else { .Browse }
+            s.scroll_to = .Some(0.0)
+        },
+        .Files => {
+            s.fit.screen = .Peer
+            s.fit.fail = ""
+            s.fit.contact_wait = false
+            s.scroll_to = .Some(0.0)
+        },
+        .Download => {
+            if s.fit.job == .Starting || s.fit.job == .Downloading { return }
+            if s.fit.job == .Complete { s.fit.screen = .Done; return }
+            if s.fit.job == .Paused || s.fit.job == .Failed {
+                s.fit.screen = .Files
+                s.fit.fail = ""
+                s.scroll_to = .Some(0.0)
+                return
+            }
+            s.fit.screen = .Browse
+            s.scroll_to = .Some(0.0)
+        },
+        .Done => s.tab = .Library,
+    }
+}
+
+pub fn fit_update(mut s: S, move msg: FitMsg) {
+    match move msg {
+        .FocusSearch => {},
+        .FocusKeep => {},
+        .Query { text } => if s.fit.job == .None && s.fit.screen == .Browse { s.fit.query = text },
+        .Search => if s.fit.job == .None && s.fit.screen == .Browse {
+            s.fit.active = s.fit.query.trim().clone()
+            s.fit.page = 1
+            s.scroll_to = .Some(0.0)
+            fit_browse(mut s)
+        },
+        .Latest => if s.fit.job == .None && s.fit.screen == .Browse {
+            s.fit.query = ""
+            s.fit.active = ""
+            s.fit.page = 1
+            s.scroll_to = .Some(0.0)
+            fit_browse(mut s)
+        },
+        .Page { by } => if s.fit.job == .None && s.fit.screen == .Browse {
+            let target = s.fit.page.to_i64() + by
+            if target < 1 || target > 10000 { return }
+            if by > 0 && !s.fit.has_rows { return }
+            if target.to_u64() == s.fit.page { return }
+            s.fit.page = target.to_u64()
+            s.scroll_to = .Some(0.0)
+            fit_browse(mut s)
+        },
+        .Pick { at } => if s.fit.job == .None && s.fit.screen == .Browse {
+            fit_pick(mut s, at)
+        },
+        .Open { at } => if s.fit.job == .None && s.fit.screen == .Browse {
+            if at < s.fit.listings.len() {
+                fit_pick(mut s, at)
+                fit_detail_start(mut s)
+            }
+        },
+        .OpenHere => if s.fit.job == .None && s.fit.screen == .Browse {
+            if s.fit.listing_at < s.fit.listings.len() {
+                fit_pick(mut s, s.fit.listing_at)
+                fit_detail_start(mut s)
+            }
+        },
+        .Shot { at } => if s.fit.screen == .Detail { fit_show_shot(mut s, at) },
+        .Turn { by } => if s.fit.screen == .Detail {
+            let .Some(d) = s.fit.detail.clone() else { return }
+            let target = s.fit.shot.to_i64() + by
+            if target >= 0 && target.to_u64() < d.screens.len() {
+                s.by_key = true
+                fit_show_shot(mut s, target.to_u64())
+            }
+        },
+        .Peer => if s.fit.job == .None && s.fit.screen == .Detail && !s.fit.selected.is_empty() {
+            s.fit.screen = .Peer
+            s.fit.agree = false
+            s.fit.fail = ""
+            s.fit.contact_wait = false
+            s.scroll_to = .Some(0.0)
+            fit_resolve(mut s, false)
+        },
+        .Back => fit_back(mut s),
+        .Agree => if s.fit.screen == .Peer {
+            s.fit.agree = !s.fit.agree
+            if s.fit.agree { s.fit.fail = "" }
+        },
+        .Contact => {
+            if s.fit.screen != .Peer { return }
+            if s.fit.job == .Starting || s.fit.job == .Downloading { return }
+            if s.fit.job == .Complete { fit_open(mut s); return }
+            if s.fit.job == .Paused || s.fit.job == .Failed {
+                if !s.fit.agree {
+                    s.fit.fail = "Confirm peer contact before resuming."
+                    return
+                }
+                fit_launch(mut s, true)
+                return
+            }
+            if !s.fit.agree {
+                s.fit.fail = "Confirm that BitTorrent peers can see your IP address before connecting."
+                return
+            }
+            if !s.fit.files.is_empty() {
+                s.fit.screen = .Files
+                s.fit.fail = ""
+                s.scroll_to = .Some(0.0)
+                return
+            }
+            if s.fit.finding { return }
+            if s.fit.resolving { s.fit.contact_wait = true; return }
+            if s.fit.magnet.is_empty() || !fit_valid_magnet(s.fit.magnet) {
+                fit_resolve(mut s, true)
+                return
+            }
+            fit_fetch_files(mut s)
+        },
+        .File { index } => if s.fit.screen == .Files {
+            for i in 0..s.fit.files.len() {
+                if s.fit.files[i].index == index {
+                    s.fit.file_at = i
+                    fit_toggle(mut s, i)
+                    return
+                }
+            }
+        },
+        .FileStep { by } => if s.fit.screen == .Files && !s.fit.files.is_empty() {
+            let target = s.fit.file_at.to_i64() + by
+            if target >= 0 && target.to_u64() < s.fit.files.len() {
+                s.fit.file_at = target.to_u64()
+                s.by_key = true
+                let top = 248.0 + 38.0 * s.fit.file_at.to_f32()
+                fit_keep_row(mut s, top, 38.0, s.tall - 164.0)
+            }
+        },
+        .FileHere => if s.fit.screen == .Files { fit_toggle(mut s, s.fit.file_at) },
+        .Destination { text } => if s.fit.screen == .Files {
+            s.fit.destination = text
+            s.fit.fail = ""
+        },
+        .Cap { kib } => if s.fit.screen == .Files {
+            s.fit.cap = std.num.min(kib, FIT_CAP_MAX)
+            s.fit.fail = ""
+        },
+        .Start => if s.fit.screen == .Files {
+            s.fit.confirm_reset = false
+            if s.fit.job == .Complete || s.fit.job == .Starting || s.fit.job == .Downloading { return }
+            fit_launch(mut s, false)
+        },
+        .Pause => if s.fit.job == .Starting || s.fit.job == .Downloading {
+            if s.fit.pausing { return }
+            if s.fit.job_stop.is_empty() {
+                s.fit.fail = "The download couldn't be paused. Try again."
+                return
+            }
+            s.fit.pausing = true
+            s.fit.fail = ""
+            s.ask(.FitStop { path: s.fit.job_stop.clone(), token: s.fit.job_token })
+        },
+        .Resume => if (s.fit.screen == .Download || s.fit.screen == .Peer) && (s.fit.job == .Paused || s.fit.job == .Failed) {
+            s.fit.confirm_reset = false
+            if s.fit.pausing { return }
+            fit_launch(mut s, true)
+        },
+        .Retry => {
+            match s.fit.screen {
+                .Browse => if !s.fit.browsing { fit_browse(mut s) },
+                .Detail => if !s.fit.detail_loading && !s.fit.selected.is_empty() { fit_detail_load(mut s) },
+                .Peer => {
+                    if s.fit.job == .Paused || s.fit.job == .Failed {
+                        if !s.fit.agree {
+                            s.fit.fail = "Confirm peer contact before resuming."
+                            return
+                        }
+                        fit_launch(mut s, true)
+                    } else if s.fit.resolving || s.fit.finding {
+                    } else if s.fit.files.is_empty() {
+                        if fit_valid_magnet(s.fit.magnet) {
+                            if !s.fit.agree {
+                                s.fit.fail = "Confirm peer contact before connecting."
+                                return
+                            }
+                            fit_fetch_files(mut s)
+                        } else {
+                            fit_resolve(mut s, false)
+                        }
+                    } else {
+                        s.fit.screen = .Files
+                        s.fit.fail = ""
+                        s.scroll_to = .Some(0.0)
+                    }
+                },
+                .Files => if s.fit.job == .Failed || s.fit.job == .Paused {
+                    fit_launch(mut s, true)
+                } else if s.fit.job == .None {
+                    fit_launch(mut s, false)
+                },
+                .Download => if s.fit.job == .Failed {
+                    if !s.fit.agree {
+                        s.fit.fail = "Confirm peer contact before retrying."
+                        return
+                    }
+                    fit_launch(mut s, true)
+                },
+                .Done => {},
+            }
+        },
+        .Cancel => fit_cancel(mut s),
+        .AskReset => {
+            s.fit.confirm_reset = false
+            if s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.pausing {
+                s.fit.fail = "Pause or wait for the download before starting another."
+            } else {
+                s.fit.confirm_reset = true
+                s.scroll_to = .Some(0.0)
+            }
+        },
+        .KeepJob => {
+            s.fit.confirm_reset = false
+        },
+        .Install => if s.fit.screen == .Done {
+            if !s.fit.installable() {
+                s.fit.fail = "There is no completed setup file to install."
+                return
+            }
+            if !s.install.running.is_empty() || s.install.total > 0 {
+                s.fit.fail = "Finish the current setup first."
+                return
+            }
+            s.install.place = .Setup
+            s.install.programs = []
+            s.install.partial = ""
+            s.install.problem = ""
+            s.fit.fail = ""
+            s.scroll_to = .Some(0.0)
+            install_update(mut s, .Setup { path: s.fit.setup.clone() })
+        },
+        .Reset => {
+            s.fit.confirm_reset = false
+            if s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.pausing {
+                s.fit.fail = "Pause or wait for the download before starting another."
+                return
+            }
+            if s.fit.finding { fit_cancel_find(mut s) }
+            if s.fit.resolving {
+                s.fit.resolve_serial += 1
+                s.fit.resolving = false
+                s.fit.contact_wait = false
+            }
+            let keep_url = s.fit.selected.clone()
+            let keep_place = s.fit.browse_place
+            fit_clear_job(mut s)
+            s.fit.screen = .Browse
+            if !s.fit.listings.is_empty() {
+                let at: u64 = 0
+                for i in 0..s.fit.listings.len() {
+                    if s.fit.listings[i].url == keep_url { at = i; break }
+                }
+                s.fit.listing_at = at
+                s.fit.selected = s.fit.listings[at].url.clone()
+                s.fit.title = s.fit.listings[at].title.clone()
+                s.fit.browse_place = keep_place
+            }
+            s.scroll_to = .Some(0.0)
+            fit_save(mut s)
+            if s.fit.listings.is_empty() && !s.fit.browsing { fit_browse(mut s) }
+        },
+    }
+}
+
+pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
+    match move tag {
+        .Browse { serial } => {
+            if serial != s.fit.browse_serial { return }
+            s.fit.browsing = false
+            let browsing = s.fit.screen == .Browse && s.fit.job == .None
+            if !ok {
+                if browsing {
+                    s.fit.fail = fit_why(wrong, "The game list couldn't be loaded. Check your connection and try again.")
+                }
+                return
+            }
+            let got = (try std.json.decode<FitSearchPage>(out)).ok()
+            let .Some(page) = move got else {
+                if browsing { s.fit.fail = "The game list couldn't be read. Try again." }
+                return
+            }
+            let rows = page.rows
+            s.fit.has_rows = page.has_rows
+            let at: u64 = 0
+            let kept = false
+            for i in 0..rows.len() {
+                if rows[i].url == s.fit.selected {
+                    at = i
+                    kept = true
+                    break
+                }
+            }
+            if browsing {
+                s.fit.fail = ""
+                if kept {
+                    s.fit.listing_at = at
+                    s.fit.title = rows[at].title.clone()
+                } else if s.fit.detail.is_none() && s.fit.magnet.is_empty() {
+                    if !s.fit.selected.is_empty() {
+                        s.fit.files = []
+                        s.fit.file_at = 0
+                        s.fit.chosen_bytes = 0
+                        s.fit.agree = false
+                    }
+                    if rows.is_empty() {
+                        s.fit.listing_at = 0
+                        s.fit.selected = ""
+                        s.fit.title = ""
+                    } else {
+                        s.fit.listing_at = 0
+                        s.fit.selected = rows[0].url.clone()
+                        s.fit.title = rows[0].title.clone()
+                    }
+                } else if !rows.is_empty() {
+                    s.fit.listing_at = 0
+                }
+            } else if kept {
+                s.fit.listing_at = at
+            } else {
+                s.fit.listing_at = 0
+            }
+            s.fit.listings = rows
+            s.fit.covers = Vec.filled(s.fit.listings.len(), "")
+            fit_request_covers(mut s)
+        },
+        .Covers { serial } => {
+            if serial != s.fit.cover_serial || !ok { return }
+            let got = (try std.json.decode<Vec<str>>(out)).ok()
+            let .Some(paths) = move got else { return }
+            let n = std.num.min(std.num.min(paths.len(), s.fit.covers.len()), 20)
+            for i in 0..n {
+                let path = paths[i].clone()
+                if fit_local(path) {
+                    s.fit.covers[i] = path.clone()
+                    let url = s.fit.listings[i].url.clone()
+                    s.want(fit_cover_key(url), path, 300, 450)
+                }
+            }
+        },
+        .Detail { serial, url } => {
+            if serial != s.fit.detail_serial || s.fit.selected != url { return }
+            s.fit.detail_loading = false
+            if !ok {
+                if s.fit.screen == .Detail {
+                    s.fit.fail = fit_why(wrong, "The game details couldn't be loaded. Try again.")
+                }
+                return
+            }
+            let got = (try std.json.decode<FitDetails>(out)).ok()
+            let .Some(detail) = move got else {
+                if s.fit.screen == .Detail { s.fit.fail = "The game details couldn't be read. Try again." }
+                return
+            }
+            if s.fit.screen == .Detail { s.fit.fail = "" }
+            s.fit.detail = Option<FitDetails>.Some(detail.clone())
+            s.fit.shot = 0
+            let n = std.num.min(detail.screens.len(), 16)
+            for i in 0..n {
+                let path = detail.screens[i].clone()
+                if fit_local(path) { s.want(fit_shot_key(path), path, 320, 180) }
+            }
+            fit_show_shot(mut s, 0)
+        },
+        .Resolve { serial, url } => {
+            if serial != s.fit.resolve_serial || s.fit.selected != url { return }
+            s.fit.resolving = false
+            if !ok {
+                if s.fit.screen == .Peer && s.fit.job == .None {
+                    s.fit.fail = fit_why(wrong, "The download link couldn't be found. Check your connection and try again.")
+                }
+                s.fit.contact_wait = false
+                return
+            }
+            let magnet = out.trim().clone()
+            if !fit_valid_magnet(magnet) {
+                if s.fit.screen == .Peer && s.fit.job == .None {
+                    s.fit.fail = "The listing has no usable download link. Try another listing."
+                }
+                s.fit.contact_wait = false
+                return
+            }
+            let changed = !s.fit.magnet.is_empty() && s.fit.magnet != magnet
+            s.fit.magnet = magnet
+            if changed {
+                s.fit.files = []
+                s.fit.file_at = 0
+                s.fit.chosen_bytes = 0
+                s.fit.folder = ""
+                s.fit.setup = ""
+                s.fit.progress = FitProgress {}
+            }
+            if s.fit.screen == .Peer && s.fit.job == .None { s.fit.fail = "" }
+            if s.fit.contact_wait {
+                s.fit.contact_wait = false
+                if s.fit.agree && s.fit.screen == .Peer && s.fit.job == .None && s.fit.files.is_empty() {
+                    fit_fetch_files(mut s)
+                }
+            }
+        },
+        .Files { serial, url } => {
+            if serial != s.fit.files_serial || s.fit.selected != url { return }
+            s.fit.finding = false
+            s.fit.contact_wait = false
+            if !ok {
+                if s.fit.screen == .Peer && s.fit.job == .None {
+                    s.fit.fail = fit_why(wrong, "The file list couldn't be loaded. Check your connection and try again.")
+                }
+                return
+            }
+            let got = (try std.json.decode<Vec<FitFile>>(out)).ok()
+            let .Some(all) = move got else {
+                s.fit.fail = "The file list couldn't be read. Try again."
+                return
+            }
+            let problem = fit_file_problem(all)
+            if !problem.is_empty() {
+                s.fit.fail = problem
+                return
+            }
+            let choices = fit_make_choices(all)
+            s.fit.files = choices
+            s.fit.file_at = 0
+            s.fit.chosen_bytes = fit_sum_selected(s.fit.files.clone())
+            s.fit.fail = ""
+            s.fit.screen = .Files
+            s.scroll_to = .Some(0.0)
+            if s.fit.destination.is_empty() && s.fit.home.starts_with("/") { s.fit.destination = "${s.fit.home}/Downloads" }
+        },
+        .Stop { token, path } => {
+            if !ok {
+                let why = fit_why(wrong, "The request couldn't be written.")
+                if path == s.fit.job_stop && (s.fit.job == .Starting || s.fit.job == .Downloading) {
+                    s.fit.pausing = false
+                    s.fit.fail = "The download couldn't be paused. $why"
+                } else if path == s.fit.finding_stop && s.fit.finding {
+                    s.fit.fail = "The file list couldn't be cancelled. $why"
+                } else if token == 0 {
+                    s.say("The download couldn't be cancelled", true)
+                }
+            }
+        },
+        .Saved => if !ok { s.say("The download state couldn't be saved", true) },
+    }
+}
+
+pub fn fit_progress(mut s: S, token: u64, progress: FitProgress) {
+    if token != s.fit.job_token { return }
+    if s.fit.job != .Starting && s.fit.job != .Downloading { return }
+    s.fit.progress = progress.clone()
+    if s.fit.job == .Starting { s.fit.job = .Downloading }
+}
+
+pub fn fit_done(mut s: S, token: u64, code: u8, out: str, wrong: str) {
+    if token != s.fit.job_token { return }
+    if s.fit.job != .Starting && s.fit.job != .Downloading { return }
+    s.fit.pausing = false
+    if code == 0 {
+        let setup = out.trim().clone()
+        let good = fit_abs_path(setup) && (s.fit.folder.is_empty() || setup.starts_with("${s.fit.folder}/"))
+        if !good {
+            s.fit.job = .Failed
+            s.fit.fail = "The download finished without a usable setup file. Retry the download."
+            s.fit.screen = .Download
+            fit_save(mut s)
+            return
+        }
+        s.fit.setup = setup
+        s.fit.job = .Complete
+        s.fit.fail = ""
+        s.fit.progress.phase = "Complete"
+        s.fit.progress.ppm = 1_000_000
+        if s.fit.progress.total == 0 {
+            s.fit.progress.total = s.fit.chosen_bytes
+            s.fit.progress.done = s.fit.chosen_bytes
+        } else {
+            s.fit.progress.done = s.fit.progress.total
+        }
+        s.fit.screen = .Done
+        s.scroll_to = .Some(0.0)
+        fit_save(mut s)
+        return
+    }
+    if code == 3 {
+        s.fit.job = .Paused
+        s.fit.fail = ""
+        s.fit.screen = .Download
+        fit_save(mut s)
+        return
+    }
+    s.fit.job = .Failed
+    let why = fit_why(wrong, "The download failed. Check your connection and retry.")
+    s.fit.fail = if code == 2 && wrong.trim().is_empty() { "The transfer helper refused the download settings. Go back and check the files and destination." } else { why }
+    s.fit.screen = .Download
+    s.scroll_to = .Some(0.0)
+    fit_save(mut s)
+}

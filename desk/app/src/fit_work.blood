@@ -1,0 +1,355 @@
+namespace desk
+
+priv fn fit_store_dir(home: str) -> str { "$home/fitgirl" }
+
+priv fn fit_file_in_store(home: str, path: str) -> bool {
+    if home.is_empty() || !path.starts_with("/") { return false }
+    let base = "$home/fitgirl/"
+    if !path.starts_with(base) { return false }
+    let name = path[base.len()..path.len()]
+    if name.is_empty() || name.len() > 128 || name.contains("/") || name.contains("\\") || name.contains("..") { return false }
+    for c in name.chars() {
+        if c < 32 || c == 127 { return false }
+    }
+    true
+}
+
+priv fn fit_remove_quiet(path: str) needs { std.sys.Fs } {
+    let gone: Result<(), std.sys.IoError> = try { std.sys.Fs.remove(path)? }
+    let _ = gone
+}
+
+priv fn fit_ancestors_safe(path: str) -> bool needs { std.sys.Fs } {
+    let parts = path.split("/")
+    let at = ""
+    for i in 1..parts.len() {
+        at = if at.is_empty() { "/${parts[i]}" } else { "$at/${parts[i]}" }
+        let present = std.sys.Fs.exists(at) catch { std.sys.IoError { .. } => return false }
+        if !present { return true }
+        let st = std.sys.Fs.lstat(at) catch { std.sys.IoError { .. } => return false }
+        if st.kind is std.sys.FileKind.Symlink { return false }
+        if i + 1 < parts.len() && !(st.kind is std.sys.FileKind.Dir) { return false }
+    }
+    true
+}
+
+priv fn fit_existing_safe(folder: str, expected: Vec<FitFile>) -> str needs { std.sys.Fs } {
+    for f in expected {
+        if !fit_safe_path(f.path) { return "This download has an unsafe file path, so it can't be used." }
+        let parts = f.path.split("/")
+        let at = folder.clone()
+        for i in 0..parts.len() {
+            at = std.path.join(at, parts[i])
+            let present = std.sys.Fs.exists(at) catch { std.sys.IoError { .. } => return "The download folder can't be read. Choose another destination." }
+            if !present { break }
+            let st = std.sys.Fs.lstat(at) catch { std.sys.IoError { .. } => return "The download folder can't be read. Choose another destination." }
+            if i + 1 < parts.len() {
+                if !(st.kind is std.sys.FileKind.Dir) { return "The download folder contains an unsafe path. Choose another destination." }
+            } else if !(st.kind is std.sys.FileKind.File) {
+                return "The download folder contains a link or folder where a game file belongs. Choose another destination."
+            }
+        }
+    }
+    ""
+}
+
+pub fn fit_reserve_folder(folder: str, magnet: str, expected: Vec<FitFile>, resume: bool) -> str needs { std.sys.Fs } {
+    if !fit_abs_path(folder) || !fit_valid_magnet(magnet) {
+        return "Choose a safe download folder."
+    }
+    for f in expected.clone() {
+        if !fit_safe_path(f.path) || f.path.split("/")[0] == FIT_MARKER {
+            return "This download has an unsafe file path, so it can't be used."
+        }
+    }
+    if !fit_ancestors_safe(folder) {
+        return "Choose a download folder without symbolic links."
+    }
+    let existed = std.sys.Fs.exists(folder) catch { std.sys.IoError { .. } => return "The download folder can't be read. Choose another destination." }
+    if existed {
+        let st = std.sys.Fs.lstat(folder) catch { std.sys.IoError { .. } => return "The download folder can't be read. Choose another destination." }
+        if !(st.kind is std.sys.FileKind.Dir) {
+            return "That download path is not a folder. Choose another destination."
+        }
+    } else {
+        let created: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(folder)? }
+        if created.is_err() {
+            return "The download folder couldn't be created. Check its location and permissions."
+        }
+    }
+    let real = std.sys.Fs.resolve(folder) catch { std.sys.IoError { .. } => return "The download folder couldn't be resolved. Choose another destination." }
+    if real != folder { return "Choose a download folder without symbolic links." }
+    let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return "The download folder can't be read. Choose another destination." }
+    let marker = std.path.join(folder, FIT_MARKER)
+    let marker_present = std.sys.Fs.exists(marker) catch { std.sys.IoError { .. } => return "The download folder can't be read. Choose another destination." }
+    let claimed = false
+    if marker_present {
+        let st = std.sys.Fs.lstat(marker) catch { std.sys.IoError { .. } => return "The download folder's job marker can't be read. Choose another destination." }
+        if !(st.kind is std.sys.FileKind.File) {
+            return "That download folder has a conflicting job marker. Choose another destination."
+        }
+        let real_marker = std.sys.Fs.resolve(marker) catch { std.sys.IoError { .. } => return "The download folder's job marker can't be read. Choose another destination." }
+        if real_marker != marker {
+            return "That download folder has a conflicting job marker. Choose another destination."
+        }
+        let text = std.sys.Fs.read_text(marker) catch {
+            std.sys.IoError { .. } => return "The download folder's job marker can't be read. Choose another destination.",
+            std.Malformed { .. } => return "The download folder's job marker can't be read. Choose another destination.",
+        }
+        if text.trim() != magnet {
+            return "That download folder belongs to another download. Choose another destination."
+        }
+        claimed = true
+    }
+    if !resume {
+        if existed && !entries.is_empty() {
+            return "That download folder already has files. Choose another destination."
+        }
+    } else if !claimed && !entries.is_empty() {
+        return "That download folder already has files that don't belong to this download. Choose another destination."
+    }
+    if !claimed {
+        let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(marker, std.bytes.of_str(magnet))? }
+        if wrote.is_err() {
+            return "The download folder couldn't be reserved. Check permissions and choose another destination."
+        }
+    }
+    let unsafe_existing = fit_existing_safe(folder, expected)
+    if !unsafe_existing.is_empty() { return unsafe_existing }
+    ""
+}
+
+priv fn fit_check_done(folder: str, expected: Vec<FitFile>) -> (str, str) needs { std.sys.Fs } {
+    let root = std.sys.Fs.resolve(folder) catch { std.sys.IoError { .. } => return ("", "The download folder couldn't be read. Check permissions and retry.") }
+    if root != folder { return ("", "The download folder changed while downloading. Choose another destination.") }
+    let best = ""
+    let best_depth: u64 = std.u64.MAX
+    for f in expected {
+        if !fit_safe_path(f.path) { return ("", "This download has an unsafe file path, so it can't be used.") }
+        let parts = f.path.split("/")
+        let at = folder.clone()
+        for i in 0..parts.len() {
+            at = std.path.join(at, parts[i])
+            let st = std.sys.Fs.lstat(at) catch { std.sys.IoError { .. } => return ("", "Some downloaded files are missing. Retry to finish them.") }
+            if i + 1 < parts.len() {
+                if !(st.kind is std.sys.FileKind.Dir) { return ("", "The download folder contains an unsafe path. Choose another destination.") }
+            } else {
+                if !(st.kind is std.sys.FileKind.File) { return ("", "The download folder contains a link or non-file where a game file belongs. Choose another destination.") }
+                if st.len != f.bytes { return ("", "Some downloaded files are incomplete. Retry to finish them.") }
+                let real = std.sys.Fs.resolve(at) catch { std.sys.IoError { .. } => return ("", "Some downloaded files couldn't be read. Retry to finish them.") }
+                if real != at || !real.starts_with("$root/") { return ("", "The download folder contains an unsafe path. Choose another destination.") }
+            }
+        }
+        if fit_setup_path(f.path) {
+            let depth = parts.len()
+            if best.is_empty() || depth < best_depth || (depth == best_depth && at < best) {
+                best = at.clone()
+                best_depth = depth
+            }
+        }
+    }
+    if best.is_empty() { return ("", "The download finished without setup.exe. Retry or choose another listing.") }
+    (best, "")
+}
+
+priv fn fit_emit_progress(token: u64, path: str, outbox: std.sync.Channel<Rep>) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return,
+        std.Malformed { .. } => return,
+    }
+    if text.is_empty() { return }
+    let got = (try std.json.decode<FitProgress>(text)).ok()
+    if got is .Some(progress) { let _ = outbox.try_send(Rep.FitProgress { token, progress }) }
+}
+
+priv fn fit_watch(
+    move child: std.sys.IoChild,
+    stop: str,
+    progress_path: str,
+    token: u64,
+    outbox: std.sync.Channel<Rep>,
+) -> (u8, str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let running = child
+    let last = ""
+    let stopping: Option<u64> = .None
+    loop {
+        if stopping is .None {
+            let present = std.sys.Fs.exists(stop) catch { std.sys.IoError { .. } => false }
+            if present { stopping = .Some(std.sys.Clock.now()) }
+        }
+        let waited: Result<Option<std.sys.Exit>, std.sys.IoError> = try { std.sys.IoChild.wait_within(mut running, FIT_PROGRESS_STEP_NS)? }
+        match move waited {
+            .Err(_) => {
+                std.sys.IoChild.abort(move running)
+                return (1, "", "The download stopped unexpectedly. Check your connection and retry.")
+            },
+            .Ok(opt) => match opt {
+                .Some(_) => {
+                    let closed: Result<std.sys.Output, std.sys.IoError> = try { std.sys.IoChild.close(move running)? }
+                    match move closed {
+                        .Err(_) => return (1, "", "The download finished, but its result couldn't be read. Retry the download."),
+                        .Ok(output) => {
+                            let code: u8 = match output.status {
+                                .Code { code } => code,
+                                .Signal { .. } => 1,
+                                .Unknown => 1,
+                            }
+                            return (code, output.stdout.clone(), output.stderr.clone())
+                        },
+                    }
+                },
+                .None => {
+                    let text = std.sys.Fs.read_text(progress_path) catch {
+                        std.sys.IoError { .. } => last.clone(),
+                        std.Malformed { .. } => last.clone(),
+                    }
+                    if !text.is_empty() && text != last {
+                        last = text.clone()
+                        let got = (try std.json.decode<FitProgress>(text)).ok()
+                        if got is .Some(progress) { let _ = outbox.try_send(Rep.FitProgress { token, progress }) }
+                    }
+                    if stopping is .Some(at) {
+                        let now = std.sys.Clock.now()
+                        if now > at && now - at >= FIT_STOP_GRACE_NS {
+                            std.sys.IoChild.abort(move running)
+                            return (3, "", "")
+                        }
+                    }
+                },
+            },
+        }
+    }
+}
+
+pub fn fit_files_work(dir: str, home: str, move tag: Tag, source: str, stop: str) -> Rep needs { std.sys.Fs, std.sys.Process } {
+    if !fit_file_in_store(home, stop) {
+        return .Said { tag: move tag, ok: false, out: "", wrong: "The download folder isn't ready. Try again." }
+    }
+    let cmd = std.sys.command("$dir/nazorashi-transfer")
+    for a in ["files", source.clone(), stop.clone()] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return .Said { tag: move tag, ok: false, out: "", wrong: "nazorashi-transfer couldn't be started. It belongs in the same folder as this app." }
+    }
+    let ok = out.status is std.sys.Exit.Code { code } && code == 0
+    let answer = Rep.Said { tag: move tag, ok, out: out.stdout.clone(), wrong: out.stderr.clone() }
+    fit_remove_quiet(stop)
+    answer
+}
+
+pub fn fit_stop_work(home: str, path: str, token: u64) -> Rep needs { std.sys.Fs } {
+    let tag = Tag.Fit { tag: FitTag.Stop { token, path: path.clone() } }
+    if !fit_file_in_store(home, path) {
+        return .Said { tag: move tag, ok: false, out: "", wrong: "The download folder isn't ready." }
+    }
+    let made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all("$home/fitgirl")? }
+    if made.is_err() {
+        return .Said { tag: move tag, ok: false, out: "", wrong: "The download folder isn't ready." }
+    }
+    let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(""))? }
+    if wrote.is_err() {
+        .Said { tag: move tag, ok: false, out: "", wrong: "The download could not be stopped. Check the folder permissions." }
+    } else {
+        .Said { tag: move tag, ok: true, out: "", wrong: "" }
+    }
+}
+
+pub fn fit_save_work(home: str, text: str) -> Rep needs { std.sys.Fs } {
+    let tag = Tag.Fit { tag: FitTag.Saved }
+    if home.is_empty() {
+        return .Said { tag: move tag, ok: false, out: "", wrong: "The download state folder isn't ready." }
+    }
+    let dir = fit_store_dir(home)
+    let made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(dir)? }
+    if made.is_err() {
+        return .Said { tag: move tag, ok: false, out: "", wrong: "The download state folder couldn't be created." }
+    }
+    let path = "$dir/job.json"
+    if text.is_empty() {
+        let present = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+        if present {
+            let gone: Result<(), std.sys.IoError> = try { std.sys.Fs.remove(path)? }
+            if gone.is_err() {
+                return .Said { tag: move tag, ok: false, out: "", wrong: "The saved download couldn't be removed." }
+            }
+        }
+        return .Said { tag: move tag, ok: true, out: "", wrong: "" }
+    }
+    let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? }
+    if wrote.is_err() {
+        .Said { tag: move tag, ok: false, out: "", wrong: "The download state couldn't be saved." }
+    } else {
+        .Said { tag: move tag, ok: true, out: "", wrong: "" }
+    }
+}
+
+pub fn fit_job_work(
+    dir: str,
+    home: str,
+    token: u64,
+    move source: str,
+    move folder: str,
+    move progress: str,
+    move stop: str,
+    move options: str,
+    move expect: str,
+    resume: bool,
+    outbox: std.sync.Channel<Rep>,
+) -> Rep needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let expected = (try std.json.decode<Vec<FitFile>>(expect)).ok() ?? []
+    if expected.is_empty() || !fit_abs_path(folder) {
+        return .FitDone { token, code: 1, out: "", wrong: "The download settings are incomplete. Go back and check the files and destination." }
+    }
+    for f in expected.clone() {
+        if !fit_safe_path(f.path) || f.path.split("/")[0] == FIT_MARKER {
+            return .FitDone { token, code: 1, out: "", wrong: "This download has an unsafe file path, so it can't be used." }
+        }
+    }
+    if !fit_file_in_store(home, stop) || !fit_file_in_store(home, progress) {
+        return .FitDone { token, code: 1, out: "", wrong: "The download state folder isn't ready. Try again." }
+    }
+    let made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(fit_store_dir(home))? }
+    if made.is_err() {
+        return .FitDone { token, code: 1, out: "", wrong: "The download state folder couldn't be created. Check permissions and retry." }
+    }
+    if stop != "${progress}.stop" {
+        return .FitDone { token, code: 1, out: "", wrong: "The download stop path doesn't match its progress file." }
+    }
+    let folder_problem = fit_reserve_folder(folder, source, expected, resume)
+    if !folder_problem.is_empty() {
+        return .FitDone { token, code: 1, out: "", wrong: folder_problem }
+    }
+    let cmd = std.sys.command("$dir/nazorashi-transfer")
+    for a in [source, folder.clone(), progress.clone(), options] { std.sys.arg(mut cmd, a) }
+    let settings = std.sys.SpawnOptions.piped()
+    settings.stdout = std.sys.Stream.Null
+    settings.stderr = std.sys.Stream.Capture
+    let child = std.sys.spawn_io(cmd, settings) catch {
+        std.sys.IoError { .. } => return .FitDone { token, code: 1, out: "", wrong: "nazorashi-transfer couldn't be started. It belongs in the same folder as this app." }
+    }
+    let (code, out, wrong) = fit_watch(child, stop, progress, token, outbox)
+    fit_emit_progress(token, progress, outbox)
+    fit_remove_quiet(progress)
+    fit_remove_quiet(stop)
+    if code == 3 {
+        return .FitDone { token, code: 3, out: "", wrong: "" }
+    }
+    if code != 0 {
+        let why = last_line(wrong)
+        let text = if !why.is_empty() {
+            why
+        } else if code == 2 {
+            "The transfer helper refused the download settings. Go back and check the files and destination."
+        } else {
+            "The download failed. Check your connection and retry."
+        }
+        return .FitDone { token, code, out: "", wrong: text }
+    }
+    let checked = fit_check_done(folder, expected)
+    let (setup, problem) = checked
+    if !problem.is_empty() {
+        return .FitDone { token, code: 1, out: "", wrong: problem }
+    }
+    .FitDone { token, code: 0, out: setup, wrong: "" }
+}

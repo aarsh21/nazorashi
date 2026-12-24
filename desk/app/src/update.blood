@@ -4,7 +4,10 @@ priv fn go(mut s: S, to: Tab) {
     if to == .Page { s.back = s.tab }
     s.tab = to
     if to == .Page { page_open(mut s) }
-    if to == .Install { install_open(mut s) }
+    if to == .Install {
+        install_open(mut s)
+        if s.install.place == .FitGirl { fit_open(mut s) }
+    }
     if to == .Library { s.tool(.List, ["engine", "list"]) }
 }
 
@@ -77,7 +80,9 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Scroll { pages } => s.scroll_to = .Some(std.num.max(0.0, s.place + pages * s.tall)),
         .Enter => if s.tab == .Library && !s.order.is_empty() && s.game().is_some() { play(mut s) },
         .Back => {
-            if s.tab == .Library && !s.query.is_empty() {
+            if s.tab == .Install && s.install.place == .FitGirl {
+                fit_back(mut s)
+            } else if s.tab == .Library && !s.query.is_empty() {
                 s.query = ""
                 s.sort()
             } else if s.tab != .Library { s.tab = .Library }
@@ -122,7 +127,35 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Flag { name } => flag(mut s, name),
         .Page { msg } => page_update(mut s, move msg),
-        .Install { msg } => install_update(mut s, move msg),
+        .Install { msg } => {
+            let to_fit = msg is .From { place: .FitGirl }
+            install_update(mut s, move msg)
+            if to_fit {
+                if s.tab != .Install {
+                    s.tab = .Install
+                    install_open(mut s)
+                }
+                fit_open(mut s)
+            }
+        },
+        .Fit { msg } => {
+            let focus_search = msg is .FocusSearch
+            let focus_keep = msg is .FocusKeep
+            let ask_reset = msg is .AskReset
+            let drop_focus = msg is .Pick { .. } || msg is .Search || msg is .FileStep { .. }
+            fit_update(mut s, move msg)
+            if focus_search && s.tab == .Install && s.install.place == .FitGirl && s.fit.screen == .Browse {
+                cmds.focus(fit_search_id(s))
+            }
+            if focus_keep && s.fit.confirm_reset {
+                cmds.focus(fit_keep_id(s))
+            }
+            if ask_reset && s.fit.confirm_reset {
+                cmds.focus(fit_keep_id(s))
+                cmds.after(std.time.millis(20), .Fit { msg: .FocusKeep })
+            }
+            if drop_focus { cmds.focus(ui.Id.none()) }
+        },
         .Settings { msg } => settings_update(mut s, move msg),
         .Command { msg } => command_update(mut s, move msg, mut cmds),
     }
@@ -166,6 +199,7 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
         },
         .Page { tag } => page_answer(mut s, move tag, ok, out, wrong),
         .Install { tag } => install_answer(mut s, move tag, ok, out, wrong),
+        .Fit { tag } => fit_answer(mut s, move tag, ok, out, wrong),
         .Settings { tag } => settings_answer(mut s, move tag, ok, out, wrong),
     }
 }

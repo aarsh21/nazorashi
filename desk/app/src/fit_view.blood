@@ -1,0 +1,343 @@
+namespace desk
+
+priv fn fit_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, style: ui.Style, move msg: FitMsg) {
+    press(mut v, key, text, w, 34.0, ringed(c, style), .Fit { msg: msg.clone() })
+    v.on_key(.Enter, ui.Mods {}, .Fit { msg: msg.clone() })
+    v.on_key(.Space, ui.Mods {}, .Fit { msg: move msg })
+}
+
+priv fn fit_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
+    v.text_box(key, text, .Fill, .Hug, v.style(style))
+}
+
+priv fn fit_field(c: Ink, mono: bool) -> ui.Style {
+    ringed(c, ui.Style {
+        bg: .Some(c.press), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0),
+        font: if mono { ui.Font.sized(12.5, MONO) } else { ui.Font.sized(14.0, REGULAR) },
+    })
+}
+
+priv fn fit_rule(mut v: ui.View<Msg>, c: Ink) {
+    let line = v.style(ui.Style { bg: .Some(c.rule) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+}
+
+priv fn fit_tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
+    let look = v.style(ui.Style {
+        radius: 5.0, bg: .Some(if on { c.trace } else { ui.Color.clear() }),
+        border_w: if on { 0.0 } else { 1.5 }, border: .Some(c.soft),
+    })
+    v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        if on { label(mut v, "on", "✓", words(12.0, BOLD, c.on_trace)) }
+    }
+}
+
+priv fn fit_meter(mut v: ui.View<Msg>, c: Ink, width: f32, ppm: u64) {
+    let track = v.style(ui.Style { bg: .Some(c.rule), radius: 3.0 })
+    v.row("meter", ui.Box { h: .Fixed(6.0), style: track }) { mut v =>
+        if ppm > 0 {
+            let fill = v.style(ui.Style { bg: .Some(c.trace), radius: 3.0 })
+            let w = width * std.num.min(ppm, 1_000_000).to_f32() / 1_000_000.0
+            v.rect("done", ui.Box { w: .Fixed(w), h: .Fill, style: fill })
+        }
+    }
+}
+
+priv fn fit_cover(s: S, mut v: ui.View<Msg>, c: Ink, i: u64, w: f32) {
+    let g = s.fit.listings[i]
+    let here = i == s.fit.listing_at
+    let frame = v.style(ui.Style {
+        radius: 13.0, squircle: true, pad: ui.Insets.all(5.0), border_w: 2.0,
+        border: .Some(if here { c.trace } else { ui.Color.clear() }),
+        hover_border: .Some(if here { c.trace } else { c.rule }), pressed_border: .Some(c.focus),
+    })
+    v.col(g.url, ui.Box { w: .Fixed(w + 10.0), gap: 7.0, style: frame }) { mut v =>
+        v.on_click(.Fit { msg: .Open { at: i } })
+        v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Open { at: i } })
+        art(mut v, "cover", g.title, s.picture(fit_cover_key(g.url)), w, w * 1.5, 9.0)
+        v.col("caption", ui.Box { gap: 2.0 }) { mut v =>
+            let name = v.style(words(13.5, MEDIUM, c.ink))
+            v.text_box("title", g.title, .Fill, .Fixed(19.0), name)
+            let size = v.style(words(12.0, MONO, c.soft))
+            v.text_box("size", if g.packed > 0 { size_words(g.packed) } else { g.date.clone() }, .Fill, .Fixed(18.0), size)
+        }
+    }
+}
+
+priv fn fit_grid(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let w = fitted_width(s.wide, s.columns)
+    let n = s.fit.listings.len()
+    let rows = (n + s.columns - 1) / s.columns
+    v.col("grid", ui.Box { gap: ROW_GAP, pad: ui.Insets.xy(GUTTER - 5.0, 0.0) }) { mut v =>
+        for r in 0..rows {
+            v.row_ix(r, ui.Box { gap: 12.0 }) { mut v =>
+                for k in 0..s.columns {
+                    let i = r * s.columns + k
+                    if i < n { fit_cover(s, mut v, c, i, w) }
+                }
+            }
+        }
+    }
+}
+
+priv fn fit_search(f: FitState, mut v: ui.View<Msg>, c: Ink) {
+    v.row("search", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 8.0) }) { mut v =>
+        let look = v.style(fit_field(c, false))
+        v.field("query", "Search FitGirl", f.query, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Query { text: move text } } }
+        if !f.browsing {
+            v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Search })
+            if !f.query.trim().is_empty() { fit_button(mut v, c, "go", "Search", 84.0, line_style(c), .Search) }
+            if !f.active.is_empty() || f.page > 1 { fit_button(mut v, c, "latest", "Latest", 74.0, quiet_style(c), .Latest) }
+        }
+    }
+    v.row("pages", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(GUTTER, 0.0), gap: 10.0, align: .Center }) { mut v =>
+        let title = if f.browsing { "Loading games…" } else if !f.fail.is_empty() { "Couldn’t load games" } else if f.listings.is_empty() { "No games found" } else if f.active.is_empty() { "Latest games" } else { "Results for “${f.active}”" }
+        let style = v.style(words(15.0, SEMIBOLD, c.ink))
+        v.text_box("title", title, .Fill, .Fixed(22.0), style)
+        if !f.browsing {
+            if f.page > 1 { fit_button(mut v, c, "previous", "Previous", 88.0, quiet_style(c), .Page { by: 0 - 1 }) }
+            if f.has_rows || f.page > 1 { label(mut v, "page", "Page ${f.page}", words(12.0, MONO, c.soft)) }
+            if f.has_rows { fit_button(mut v, c, "next", "Next", 64.0, line_style(c), .Page { by: 1 }) }
+        }
+    }
+}
+
+priv fn fit_shots(s: S, mut v: ui.View<Msg>, c: Ink, screens: Vec<str>) {
+    let at = s.fit.shot
+    if at >= screens.len() { return }
+    let image = s.picture(fit_shot_big_key(screens[at]))
+    let small = s.picture(fit_shot_key(screens[at]))
+    let w = std.num.min(800.0, s.wide - GUTTER * 2.0)
+    let h = w * 0.5625
+    let style = v.style(ui.Style { radius: 9.0, bg: .Some(c.press) })
+    if image.is_none() && small.is_none() {
+        v.row("unavailable", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style }) { mut v =>
+            label(mut v, "message", "Screenshot unavailable", words(13.5, REGULAR, c.soft))
+        }
+    } else { v.image_styled("shot", ui.Size { w, h }, if image.is_none() { small } else { image }, style) }
+    if screens.len() > 1 {
+        v.row("turn", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if at > 0 { fit_button(mut v, c, "prev", "Previous", 88.0, line_style(c), .Turn { by: 0 - 1 }) }
+            label(mut v, "at", "${at + 1} / ${screens.len()}", words(12.0, MONO, c.soft))
+            if at + 1 < screens.len() { fit_button(mut v, c, "next", "Next", 68.0, line_style(c), .Turn { by: 1 }) }
+        }
+    }
+}
+
+priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let f = s.fit
+    let w: f32 = if s.wide < 820.0 { 136.0 } else { 176.0 }
+    v.row("game", ui.Box { gap: 24.0 }) { mut v =>
+        art(mut v, "cover", f.title, s.picture(fit_cover_key(f.selected)), w, w * 1.5, 9.0)
+        v.col("details", ui.Box { gap: 12.0 }) { mut v =>
+            fit_text(mut v, "name", f.title, words(if s.wide < 820.0 { 34.0 } else { 42.0 }, SERIF, c.ink))
+            if f.detail is .Some(d) {
+                if !d.genre.is_empty() { fit_text(mut v, "genre", d.genre, words(14.0, REGULAR, c.soft)) }
+                v.row("sizes", ui.Box { gap: 18.0 }) { mut v =>
+                    if d.packed > 0 { label(mut v, "packed", "Packed  ${size_words(d.packed)}", words(12.0, MONO, c.ink)) }
+                    if d.original > 0 { label(mut v, "original", "Original  ${size_words(d.original)}", words(12.0, MONO, c.soft)) }
+                }
+            }
+            if f.detail_loading { label(mut v, "loading", "Loading details…", words(14.0, REGULAR, c.soft)) }
+            if f.resolving {
+                label(mut v, "resolving", "Looking for a download…", words(14.0, REGULAR, c.soft))
+                fit_button(mut v, c, "cancel", "Cancel", 84.0, line_style(c), .Cancel)
+            }
+            else if !f.fail.is_empty() && f.detail.is_none() { fit_button(mut v, c, "retry", "Retry", 84.0, line_style(c), .Retry) }
+            else { fit_button(mut v, c, "peer", "Review download", 158.0, go_style(c), .Peer) }
+        }
+    }
+    if f.detail is .Some(d) {
+        if !d.description.is_empty() { fit_text(mut v, "description", d.description, words(14.0, REGULAR, c.ink)) }
+        fit_shots(s, mut v, c, d.screens)
+    }
+}
+
+priv fn fit_peers(f: FitState, mut v: ui.View<Msg>, c: Ink) {
+    let resume = f.job == .Paused || f.job == .Failed
+    if resume {
+        fit_text(mut v, "destination", f.folder, words(12.5, MONO, c.soft))
+        label(mut v, "saved", "${size_words(f.progress.done)} of ${size_words(f.chosen_bytes)} downloaded", words(12.5, MONO, c.ink))
+    }
+    if f.finding || f.contact_wait || f.resolving {
+        label(mut v, "busy", if f.resolving { "Looking for a download…" } else { "Waiting for the file list…" }, words(14.0, MEDIUM, c.ink))
+        if f.finding || f.resolving { fit_button(mut v, c, "cancel", "Cancel", 84.0, line_style(c), .Cancel) }
+        return
+    }
+    fit_text(mut v, "notice", "BitTorrent peers can see your IP address as soon as you ask for the file list. While downloading, you may also upload parts of the game to others.", words(14.0, REGULAR, c.ink))
+    let look = v.style(ringed(c, quiet_style(c)))
+    v.row("agree", ui.Box { h: .Fixed(36.0), gap: 10.0, align: .Center, style: look }) { mut v =>
+        v.on_click(.Fit { msg: .Agree })
+        v.on_key(.Space, ui.Mods {}, .Fit { msg: .Agree })
+        v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Agree })
+        v.describe_switch(f.agree)
+        fit_tick(mut v, c, f.agree)
+        label(mut v, "confirm", "I have permission to download and share these files.", words(14.0, MEDIUM, c.ink))
+    }
+    if f.agree {
+        let action = if resume { "Contact peers and resume" } else if !f.files.is_empty() { "Review files" } else { "Contact peers" }
+        fit_button(mut v, c, "contact", action, if resume { 224.0 } else { 142.0 }, go_style(c), .Contact)
+    }
+}
+
+priv fn fit_file(mut v: ui.View<Msg>, c: Ink, file: FitChoice, here: bool) {
+    let look = v.style(if file.optional { ui.Style { border: .Some(if here { c.focus } else { ui.Color.clear() }), ..ringed(c, quiet_style(c)) } } else { ui.Style {} })
+    v.row("file-${file.index}", ui.Box { h: .Fixed(38.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+        if file.optional {
+            v.on_click(.Fit { msg: .File { index: file.index } })
+            v.on_key(.Enter, ui.Mods {}, .Fit { msg: .File { index: file.index } })
+            v.on_key(.Space, ui.Mods {}, .Fit { msg: .File { index: file.index } })
+            v.describe_switch(file.selected)
+            fit_tick(mut v, c, file.selected)
+        } else { v.spacer("indent", .Fixed(18.0), .Fixed(18.0)) }
+        let path = v.style(words(12.5, MONO, if file.selected { c.ink } else { c.soft }))
+        v.text_box("path", file.path, .Fill, .Fixed(18.0), path)
+        label(mut v, "type", if file.optional { "Optional" } else { "Required" }, words(13.0, REGULAR, c.soft))
+        let amount = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.ink) })
+        v.text_box("size", size_words(file.bytes), .Fixed(88.0), .Fixed(18.0), amount)
+    }
+}
+
+priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let f = s.fit
+    v.row("destination", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        v.text_box("name", "Download to", .Fixed(84.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
+        let look = v.style(fit_field(c, true))
+        v.field("folder", "Absolute folder path", f.destination, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Destination { text: move text } } }
+    }
+    v.row("limit", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        v.text_box("name", "Speed limit", .Fixed(84.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
+        let choices: Vec<Part> = []
+        for kib in [0u64, 1024, 5120, 10240, 25600] {
+            choices.push(Part { key: "$kib", text: fit_cap_label(kib), w: 88.0, on: f.cap == kib, msg: .Fit { msg: .Cap { kib } } })
+        }
+        segments(mut v, "cap", s.dark(), c, choices)
+    }
+    fit_rule(mut v, c)
+    v.row("total", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        label(mut v, "name", "Download size", words(14.0, SEMIBOLD, c.ink))
+        label(mut v, "size", size_words(f.chosen_bytes), words(12.5, MONO_MEDIUM, c.soft))
+        v.space()
+        if !f.destination.trim().is_empty() && f.chosen_bytes > 0 { fit_button(mut v, c, "start", "Download", 112.0, go_style(c), .Start) }
+    }
+    v.col("files", ui.Box {}) { mut v =>
+        let (first, end) = seen(s.place - 248.0, s.tall, 38.0, f.files.len(), 10)
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * 38.0)) }
+        for i in first..end { fit_file(mut v, c, f.files[i], i == f.file_at) }
+        if end < f.files.len() { v.spacer("below", .Fill, .Fixed((f.files.len() - end).to_f32() * 38.0)) }
+    }
+}
+
+priv fn fit_transfer(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let f = s.fit
+    let p = f.progress
+    let status = if f.pausing { "Pausing…" } else if f.job == .Paused { "Paused" } else if f.job == .Failed { "Download stopped" } else if f.job == .Starting || p.phase.is_empty() { "Starting download…" } else { p.phase.clone() }
+    v.row("status", ui.Box { h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
+        label(mut v, "state", status, words(15.0, SEMIBOLD, c.ink))
+        if p.total > 0 { label(mut v, "percent", "${p.ppm / 10000}%", words(13.0, MONO_MEDIUM, c.ink)) }
+        v.space()
+        if !f.pausing {
+            if f.job == .Paused { fit_button(mut v, c, "resume", "Resume", 94.0, go_style(c), .Resume) }
+            else if f.job == .Failed { fit_button(mut v, c, "retry", "Retry", 84.0, go_style(c), .Retry) }
+            else if f.job == .Downloading || f.job == .Starting { fit_button(mut v, c, "pause", "Pause", 84.0, line_style(c), .Pause) }
+        }
+    }
+    if p.total > 0 { fit_meter(mut v, c, s.wide - GUTTER * 2.0, p.ppm.to_u64()) }
+    v.row("stats", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+        if p.total > 0 { label(mut v, "bytes", "${size_words(p.done)} of ${size_words(p.total)}", words(12.5, MONO, c.ink)) }
+        if f.job == .Downloading && !f.pausing {
+            label(mut v, "rate", "${size_words(p.rate)}/s", words(12.5, MONO, c.soft))
+            label(mut v, "peers", count(p.peers.to_u64(), "peer", "peers"), words(12.5, MONO, c.soft))
+        }
+        v.space()
+        if f.cap > 0 { label(mut v, "limit", "Limit  ${fit_cap_label(f.cap)}", words(12.0, MONO, c.soft)) }
+    }
+    fit_text(mut v, "folder", f.folder, words(12.5, MONO, c.soft))
+    if f.job == .Paused || f.job == .Failed { fit_button(mut v, c, "files", "Review files", 116.0, line_style(c), .Back) }
+}
+
+priv fn fit_finished(f: FitState, mut v: ui.View<Msg>, c: Ink) {
+    label(mut v, "complete", "Download complete", words(15.0, SEMIBOLD, c.ink))
+    fit_text(mut v, "path", if f.installable() { f.setup } else { f.folder }, words(12.5, MONO, c.soft))
+    if f.installable() {
+        fit_text(mut v, "trust", "Only install files you trust. This setup can access your files through Wine. A complete download doesn’t mean the program is safe.", words(14.0, REGULAR, c.ink))
+        fit_button(mut v, c, "install", "Install", 96.0, go_style(c), .Install)
+    } else { fit_text(mut v, "missing", "No setup program found. Check the download folder and choose From a setup file.", words(14.0, REGULAR, c.soft)) }
+}
+
+priv fn fit_forget(f: FitState, mut v: ui.View<Msg>, c: Ink) {
+    fit_text(mut v, "title", "Forget the download for ${f.title}?", words(30.0, SERIF, c.ink))
+    fit_text(mut v, "warning", "Nazorashi will forget the saved progress. You won’t be able to resume this download. Files already on disk will stay in this folder:", words(14.0, REGULAR, c.ink))
+    fit_text(mut v, "folder", f.folder, words(12.5, MONO, c.soft))
+    v.row("choices", ui.Box { gap: 8.0 }) { mut v =>
+        fit_button(mut v, c, "keep", "Keep download", 142.0, line_style(c), .KeepJob)
+        fit_button(mut v, c, "forget", "Forget download", 152.0, ui.Style { color: .Some(c.bad), ..quiet_style(c) }, .Reset)
+    }
+}
+
+pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let f = s.fit
+    if f.screen == .Browse { fit_search(f, mut v, c) }
+    v.scroll("fit", ui.Box { h: .Fill }) { mut v =>
+        if f.screen == .Browse && f.fail.is_empty() {
+            fit_grid(s, mut v, c)
+        } else {
+            v.col("body", ui.Box { gap: 16.0, pad: ui.Insets { left: GUTTER, right: GUTTER, top: 8.0, bottom: 36.0 } }) { mut v =>
+                if f.confirm_reset {
+                    fit_forget(f, mut v, c)
+                    return
+                }
+                if f.screen == .Done {
+                    fit_button(mut v, c, "games", "Browse FitGirl", 132.0, line_style(c), .Reset)
+                } else if f.screen != .Browse && f.screen != .Download && !f.finding && !f.resolving { fit_button(mut v, c, "back", "Back", 68.0, line_style(c), .Back) }
+                if f.screen != .Browse && f.screen != .Detail { fit_text(mut v, "title", f.title, words(if s.wide < 820.0 { 32.0 } else { 40.0 }, SERIF, c.ink)) }
+                if !f.fail.is_empty() { fit_text(mut v, "error", f.fail, words(14.0, REGULAR, c.bad)) }
+                match f.screen {
+                    .Browse => fit_button(mut v, c, "retry", "Retry", 84.0, line_style(c), .Retry),
+                    .Detail => fit_detail(s, mut v, c),
+                    .Peer => fit_peers(f, mut v, c),
+                    .Files => fit_files(s, mut v, c),
+                    .Download => fit_transfer(s, mut v, c),
+                    .Done => fit_finished(f, mut v, c),
+                }
+                if f.job == .Paused || f.job == .Failed {
+                    fit_button(mut v, c, "ask", "Forget download…", 160.0, quiet_style(c), .AskReset)
+                }
+            }
+        }
+    }
+}
+
+pub fn fit_keys(s: S, mut v: ui.View<Msg>) {
+    let f = s.fit
+    if f.confirm_reset {
+        v.key(.Enter, ui.Mods {}, .Fit { msg: .KeepJob })
+        return
+    }
+    if f.screen == .Browse && !f.browsing {
+        let ctrl = ui.Mods { cmd: true }
+        if f.page > 1 { v.key(.Left, ctrl, .Fit { msg: .Page { by: 0 - 1 } }) }
+        if f.has_rows { v.key(.Right, ctrl, .Fit { msg: .Page { by: 1 } }) }
+        let n = f.listings.len()
+        let at = f.listing_at
+        if n == 0 || !f.fail.is_empty() { return }
+        if at >= s.columns { v.key(.Up, ui.Mods {}, .Fit { msg: .Pick { at: at - s.columns } }) }
+        if at + s.columns < n { v.key(.Down, ui.Mods {}, .Fit { msg: .Pick { at: at + s.columns } }) }
+        for mods in [ui.Mods {}, ui.Mods { opt: true }] {
+            if !mods.opt && !f.query.is_empty() { continue }
+            if at > 0 { v.key(.Left, mods, .Fit { msg: .Pick { at: at - 1 } }) }
+            if at + 1 < n { v.key(.Right, mods, .Fit { msg: .Pick { at: at + 1 } }) }
+        }
+        v.key(.Enter, ui.Mods {}, .Fit { msg: .OpenHere })
+    } else if f.screen == .Detail {
+        v.key(.Left, ui.Mods {}, .Fit { msg: .Turn { by: 0 - 1 } })
+        v.key(.Right, ui.Mods {}, .Fit { msg: .Turn { by: 1 } })
+    } else if f.screen == .Files {
+        v.key(.Up, ui.Mods {}, .Fit { msg: .FileStep { by: 0 - 1 } })
+        v.key(.Down, ui.Mods {}, .Fit { msg: .FileStep { by: 1 } })
+        if f.file_at < f.files.len() && f.files[f.file_at].optional { v.key(.Space, ui.Mods { cmd: true }, .Fit { msg: .FileHere }) }
+    } else if f.screen == .Download && !f.pausing {
+        if f.job == .Downloading { v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Fit { msg: .Pause }) }
+        if f.job == .Paused { v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Fit { msg: .Resume }) }
+    }
+}

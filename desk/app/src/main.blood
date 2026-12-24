@@ -69,6 +69,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.PageUp, ui.Mods {}, .Scroll { pages: 0.0 - 0.8 })
     v.key(.Char { ch: '1' }, ctrl, .Go { tab: .Library })
     v.key(.Char { ch: '2' }, ctrl, .Go { tab: .Install })
+    v.key(.Char { ch: '3' }, ctrl, .Install { msg: .From { place: .FitGirl } })
     v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
     v.key(.Char { ch: 'b' }, ctrl, .Fold)
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
@@ -77,7 +78,12 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
         v.key(.Left, ui.Mods {}, .Page { msg: .Turn { by: 0 - 1 } })
         v.key(.Right, ui.Mods {}, .Page { msg: .Turn { by: 1 } })
     }
-    if s.tab == .Install { install_keys(s, mut v) }
+    if s.tab == .Install {
+        if s.install.place == .FitGirl && s.fit.screen == .Browse {
+            v.key(.Char { ch: 'f' }, ctrl, .Fit { msg: .FocusSearch })
+        }
+        install_keys(s, mut v)
+    }
     if s.tab == .Library {
         v.key(.Down, ui.Mods {}, .Step { by: s.columns.to_i64() })
         v.key(.Up, ui.Mods {}, .Step { by: 0 - s.columns.to_i64() })
@@ -103,9 +109,10 @@ priv fn slow(req: Req) -> bool {
     false
 }
 
-priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let s = S {}
     s.install.home = std.sys.Env.var("HOME") ?? ""
+    fit_init(mut s)
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
     if s.settings.theme == "system" { s.system_dark = system_is_dark() }
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
@@ -116,7 +123,7 @@ priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
 }
 
 priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui.WindowHost } {
-    if s.busy > 0 { s.busy -= 1 }
+    if !(rep is .FitProgress { .. }) && s.busy > 0 { s.busy -= 1 }
     match move rep {
         .Picture { key, w, h, pixels } => {
             if w == 0 {
@@ -130,6 +137,8 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
         .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
         .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
         .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
+        .FitProgress { token, progress } => fit_progress(mut s, token, progress),
+        .FitDone { token, code, out, wrong } => fit_done(mut s, token, code, out, wrong),
     }
 }
 
@@ -138,7 +147,12 @@ priv fn screen_id(s: S) -> ui.Id {
     match s.tab {
         .Library => root.child("library"),
         .Page => root.child("page"),
-        .Install => root.child("install").child(if s.install.place == .Computer { "finds" } else { "setup" }),
+        .Install => {
+            let base = root.child("install")
+            if s.install.place == .FitGirl { base.child("fit") }
+            else if s.install.place == .Computer { base.child("finds") }
+            else { base.child("setup") }
+        },
         .Settings => root.child("settings-screen").child("settings"),
     }
 }
@@ -164,17 +178,40 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     }
 }
 
-priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let s = open_state()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
     let shown: (i64, i64) = (0, 0)
     while r.next(mut s, shell, draw, update) {
-        if r.has_open_error(.Main) { return 2 }
+        if r.has_open_error(.Main) {
+            fit_quit(mut s)
+            return 2
+        }
         for req in std.mem.take(mut s.out) {
-            if req is .Hunt { .. } { let _ = far.try_send(req.clone()) } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
+            match move req {
+                .FitSave { text } => {
+                    let rep = fit_save_work(data_dir(), text)
+                    take(mut s, mut r, move rep)
+                },
+                .FitStop { path, token } => {
+                    let rep = fit_stop_work(data_dir(), path, token)
+                    take(mut s, mut r, move rep)
+                },
+                other => {
+                    if other is .FitJob { .. } || other is .FitFiles { .. } {
+                        let _ = fit.try_send(other.clone())
+                    } else if other is .Hunt { .. } {
+                        let _ = far.try_send(other.clone())
+                    } else if slow(other) {
+                        let _ = long.try_send(other.clone())
+                    } else {
+                        let _ = quick.try_send(other.clone())
+                    }
+                },
+            }
         }
         let fresh = false
         loop {
@@ -210,6 +247,7 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
         }
         if fresh { r.invalidate_all() }
     }
+    fit_quit(mut s)
     0
 }
 
@@ -228,15 +266,18 @@ pub fn main() -> u8 {
         let quick = std.sync.Channel.new<Req>(0)
         let long = std.sync.Channel.new<Req>(0)
         let far = std.sync.Channel.new<Req>(0)
+        let fit = std.sync.Channel.new<Req>(0)
         let done = std.sync.Channel.new<Rep>(0)
         let code = scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
             for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done) }) }
             for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, long, done) }) }
             for _ in 0..3 { crew.push_linear(fork { work(dir, home, cache, far, done) }) }
-            let code = window(dir, quick, far, long, done)
+            crew.push_linear(fork { work(dir, home, cache, fit, done) })
+            let code = window(dir, quick, far, long, fit, done)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)
+            std.sync.Channel.close(fit)
             while far.try_recv() is .Ok(_) {}
             std.sync.Channel.close(far)
             Vec.drain_with(move crew) { move one => one.join_ok() }
@@ -245,6 +286,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move quick)
         std.sync.Channel.release(move long)
         std.sync.Channel.release(move far)
+        std.sync.Channel.release(move fit)
         std.sync.Channel.release(move done)
         code
     }

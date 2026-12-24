@@ -4,7 +4,7 @@ const FIND_ROW: f32 = 54.0
 const HEAD_TALL: f32 = 164.0
 
 @derive(Copy, Eq)
-pub enum AddFrom { Computer, Setup }
+pub enum AddFrom { Computer, Setup, FitGirl }
 
 pub enum InstallMsg {
     Path { text: str }
@@ -520,6 +520,7 @@ priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn step_title(s: S) -> str {
+    if s.install.place == .FitGirl { return "Add games" }
     if s.install.place == .Setup {
         if s.install.stopping { return "Stopping the setup" }
         if !s.install.running.is_empty() { return "Installing ${s.install.title}" }
@@ -537,6 +538,8 @@ priv fn step_title(s: S) -> str {
 priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
     let n = chosen(s)
     let here = s.install.place == .Computer
+    let setup_here = s.install.place == .Setup
+    let fit_here = s.install.place == .FitGirl
     v.row("head", ui.Box { h: .Fixed(64.0), gap: 24.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
         let big = v.style(words(if s.wide >= SPLIT { 44.0 } else { 34.0 }, SERIF, c.ink))
         v.text_box("title", step_title(s), .Fill, .Fixed(58.0), big)
@@ -545,7 +548,8 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("places", ui.Box { h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
         segments(mut v, "modes", s.dark(), c, [
             Part { key: "computer", text: "On this computer", w: 136.0, on: here, msg: .Install { msg: .From { place: .Computer } } },
-            Part { key: "file", text: "From a setup file", w: 136.0, on: !here, msg: .Install { msg: .From { place: .Setup } } },
+            Part { key: "file", text: "From a setup file", w: 136.0, on: setup_here, msg: .Install { msg: .From { place: .Setup } } },
+            Part { key: "fit", text: "FitGirl", w: 80.0, on: fit_here, msg: .Install { msg: .From { place: .FitGirl } } },
         ])
         v.space()
         if here && !s.install.found.is_empty() && s.install.total == 0 {
@@ -558,6 +562,10 @@ pub fn install_keys(s: S, mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { cmd: true }
     v.key(.Char { ch: 'g' }, ctrl, .Install { msg: .From { place: .Computer } })
     v.key(.Char { ch: 'o' }, ctrl, .Install { msg: .From { place: .Setup } })
+    if s.install.place == .FitGirl {
+        fit_keys(s, mut v)
+        return
+    }
     if s.install.place == .Setup {
         if !s.install.running.is_empty() {
             v.key(.Char { ch: '.' }, ctrl, .Install { msg: .Halt })
@@ -580,6 +588,12 @@ pub fn install(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.col("install", ui.Box { h: .Fill }) { mut v =>
         v.spacer("under-bar", .Fill, .Fixed(BAR))
         head(s, mut v, c)
-        if s.install.place == .Computer { computer(s, mut v, c) } else { setup(s, mut v, c) }
+        if s.install.place == .FitGirl {
+            fit_view(s, mut v, c)
+        } else if s.install.place == .Computer {
+            computer(s, mut v, c)
+        } else {
+            setup(s, mut v, c)
+        }
     }
 }

@@ -41,6 +41,17 @@ The search also looks beyond game folders. It checks nearby installs, visible fo
 
 By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes`. A prefix is a folder that holds a Windows environment. It is not a security sandbox. Setup output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log`.
 
+## Browse FitGirl and choose files
+
+1. Open **Add games → FitGirl**. Browse the latest games or type a title and press Enter. Open a cover to see the game’s details. Browsing sends requests to the catalog and artwork hosts.
+2. Choose **Review download**. BitTorrent peers can see your IP address when Nazorashi asks for the file list, even if you never start the download. During a download you may also upload pieces to others. If you have permission to download and share the game, tick the box and choose **Contact peers**.
+3. Review the required files, select any optional files you want, and check the total size. Set the destination folder and download limit, then choose **Download**. Use **Pause** and **Resume** to interrupt a transfer, or **Retry** if it fails.
+4. The download does not start setup. Choose **Install** only if you trust the files. A complete download does not prove the installer is safe. Wine lets it access your files.
+
+After restarting Nazorashi, open **FitGirl** again to continue an interrupted download. Confirm permission and choose **Contact peers and resume** to reconnect.
+
+To choose another game after a download finishes, select **Browse FitGirl**. For a paused or failed download, choose **Forget download…** and confirm. This keeps the files on disk but removes the saved progress, so you can no longer resume that download.
+
 ## Play
 
 Select a game and choose **Play**, or press Enter. **Stop** takes its place while the game runs. Save your progress and try quitting from the game first.
@@ -86,7 +97,12 @@ Personal installs in `~/.local` download updates by themselves. Choose **Restart
 | Open the selected game | Ctrl+I |
 | Toggle favorite | Ctrl+D |
 | Step through screenshots | Left and Right on a game page |
-| Games on this computer, setup file | Ctrl+G, Ctrl+O in Add games |
+| Games on this computer, setup file, FitGirl | Ctrl+G, Ctrl+O, Ctrl+3 in Add games |
+| Search FitGirl | Ctrl+F, then Enter |
+| Move through FitGirl results and open a game | Alt+Left or Alt+Right, Up or Down, then Enter |
+| Previous or next FitGirl page | Ctrl+Left or Ctrl+Right |
+| Select an optional file and toggle it | Up or Down, then Ctrl+Space |
+| Pause or resume a download | Ctrl+P |
 | Tick a found game, add the ticked games | Space, Enter |
 | Stop a running setup | Ctrl+. |
 | Scroll | Page Up and Page Down |
@@ -153,7 +169,7 @@ The archive includes the four compiled programs, `libwgpu_native.so`, fonts, lic
 
 ## Command-line tools
 
-The build also makes `nazorashi-engine`, which manages the library, `nazorashi-catalog`, which searches the FitGirl catalog, and `nazorashi-transfer`, an experimental BitTorrent helper. The window doesn’t offer the catalog or transfers.
+The build also makes `nazorashi-engine`, which manages the library, `nazorashi-catalog`, which searches the FitGirl catalog, and `nazorashi-transfer`, an experimental BitTorrent helper.
 
 ```sh
 ./build/nazorashi-engine doctor
