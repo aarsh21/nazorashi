@@ -254,6 +254,8 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
         .Lookup { turn } => looked_up(turn, ok, said, wrong),
         .Art { id, path } => art_landed(id, path, ok),
         .DcDetails { turn } => dc_answered(turn, ok, said, wrong),
+        .GpSize { root } => gp_sized(root, ok, said),
+        .GpHero { id, path, part } => gp_hero_landed(id, path, part, ok),
         .DcShot { turn, at, large, path, part } => dc_shot_landed(turn, at, large, path, part, ok),
         .Library { task } => lib_finished(task, ok, said, wrong),
         .Rt { what, id, title, arg, turn } => rt_finished(what, id, title, arg, turn, ok, said, wrong),
@@ -303,7 +305,7 @@ priv fn play_failed(title: str, wrong: str) needs { Gtk } {
 }
 
 priv fn home_free() -> bool needs { Gtk } {
-    std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.dlg.win == 0 && s.rt.w.win == 0 && !s.order.is_empty() } && !lib_open() && !dl_open() && !up_open()
+    std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && !s.gp.open && s.dlg.win == 0 && s.rt.w.win == 0 && !s.order.is_empty() } && !lib_open() && !dl_open() && !up_open()
 }
 
 priv fn reset_filters() needs { Gtk } {
@@ -318,6 +320,7 @@ priv fn reset_filters() needs { Gtk } {
 }
 
 priv fn go_to(tab: u32) needs { Gtk } {
+    if tab == 0 { gp_leave() }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.tab = tab }
     sync_page()
     let u = ui()
@@ -729,6 +732,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
                 for g in s.games { if (s.covers.lookup(g.cover) ?? 1) == 0 { gone.push(g.cover.clone()) } }
                 for c in gone { let _ = s.covers.remove(c) }
             }
+            gp_again()
             auto_refresh()
             refresh()
             lib_load(0)
@@ -992,6 +996,10 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
         return 0
     }
     if what == T_UP_TICK || what == T_UP_OPEN || what == T_UP_NEWS { return up_timer(what) }
+    if what == T_GP_RISE {
+        gp_risen()
+        return 0
+    }
     if what == T_DC_CENTER {
         dc_center()
         return 0
@@ -1009,6 +1017,10 @@ pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
         Gtk.draw_again(u.win)
         if lib_open() || dl_open() || up_open() { return 0 }
         let (home_tab, asking) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.tab == 0 && s.loaded && !s.games.is_empty() && s.dlg.win == 0 && s.rt.w.win == 0, !s.query.is_empty()) }
+        if gp_showing() {
+            gp_sync()
+            return 0
+        }
         if home_tab && asking {
             let _ = Gtk.focus(u.search)
             Gtk.entry_caret(u.search, -1)
