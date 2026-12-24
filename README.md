@@ -19,7 +19,7 @@ You need x86-64 Linux with glibc 2.38 or later, a Wayland or X11 desktop and a V
 curl -fsSL https://github.com/aarsh21/nazorashi/releases/latest/download/install.sh | sh
 ```
 
-The [installer](packaging/install.sh.in) verifies the archive against its embedded SHA-256 checksum and installs under `~/.local`. Open **Nazorashi** from the app menu or run `~/.local/bin/nazorashi`. To update, run the command again. For Arch and Debian, see [packaged builds](#installing-a-packaged-build).
+The [installer](packaging/install.sh.in) verifies the archive against its embedded SHA-256 checksum and installs under `~/.local`. Open **Nazorashi** from the app menu or run `~/.local/bin/nazorashi`. See [updates](#updates) for new versions. For Arch and Debian, see [packaged builds](#installing-a-packaged-build).
 
 To remove a personal installation, close Nazorashi, extract the Linux archive from the [release page](https://github.com/aarsh21/nazorashi/releases/latest) and run `make uninstall` from the extracted folder. This keeps your games, settings and library.
 
@@ -47,15 +47,33 @@ Select a game and choose **Play**, or press Enter. **Stop** takes its place whil
 
 Open a game to see its description, screenshots, playtime, size on disk and facts from Steam. The details are kept, so they open offline later.
 
-Windows games use the runner chosen in Settings. With **Automatic**, Nazorashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
+Windows games use the runner chosen in Settings, unless the game has its own. With **Automatic**, Nazorashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
+
+Sort the library by **Recent**, **Title** or **Most played**.
 
 Covers and wide artwork arrive by themselves. Nazorashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this.
+
+## Manage a game
+
+Open a game to find these actions. The last three are hidden while it runs.
+
+- **Edit** changes the title and the program that starts it.
+- **Game settings** has GameMode, MangoHud and Gamescope if they are installed, the graphics card, and processor cores if `taskset` is installed. Windows games also have a runner, DXVK, VKD3D, Esync and Fsync. Proton includes DXVK and VKD3D. Wine needs them installed.
+- **Save backups** copies a save folder you choose to another folder or an rclone remote. You start each backup yourself. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
+- **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nazorashi. If the files can’t be removed safely, Nazorashi says why and leaves them.
+- **Remove from library** deletes no files. It forgets the game’s playtime and settings.
 
 ## Settings
 
 Press **Ctrl+,** to choose the theme, cover size, Steam artwork, GameMode, MangoHud, Gamescope, separate Windows folders and the default runner. Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
+
+## Updates
+
+Nazorashi checks GitHub for new versions when it starts, at most once every 12 hours. Automatic checks are on by default. Turn them off under **Updates** in Settings, where you can also check now and read what changed. Set `NAZORASHI_OFFLINE=1` to skip automatic checks.
+
+Personal installs in `~/.local` download updates by themselves. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
 
 ## Keyboard shortcuts
 

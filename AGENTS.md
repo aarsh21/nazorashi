@@ -31,5 +31,5 @@ Read [DESIGN.md](DESIGN.md) before changing the interface. Keep Nazorashi’s ow
 - Lead with one game name or figure and one primary action. Give secondary actions less emphasis and hide actions that cannot work.
 - Use plain sentence case. Avoid tips under headings, slogans and invented data.
 - Keep frequent interactions immediate. Respect reduced motion and visible keyboard focus.
-- Verify the running app in both themes, with empty and populated libraries, narrow and wide windows, and keyboard navigation. Report any gaps in verification.
+- Verify the running app in both themes, with empty and populated libraries, narrow and wide windows, enlarged text and keyboard navigation. Report any gaps in verification.
 - Update [DESIGN.md](DESIGN.md) when the design rules change.
