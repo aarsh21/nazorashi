@@ -1,6 +1,27 @@
 namespace engine
 
 @derive(std.Json)
+struct AvailableSpace {
+    bytes: u64
+}
+
+priv fn available_space(path: str) -> AvailableSpace needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { EngineError } {
+    if !std.path.is_abs(path) || has_nul(path) || path.len() > 4096 { fail EngineError { text: "Choose a destination folder." } }
+    let folder = std.path.normalize(path)
+    while folder != "/" && !(std.sys.Fs.exists(folder) ?? false) { folder = parent_dir(folder) }
+    if !is_directory(folder) { fail EngineError { text: "The destination isn't a folder." } }
+    let cmd = std.sys.command(ri_tool("df")?)
+    for arg in ["-B1", "--output=avail", "--", folder] { std.sys.arg(mut cmd, arg) }
+    std.sys.timeout(mut cmd, 5000000000)
+    let output = ri_run_checked(cmd, "Checking available space")?
+    let lines = output.stdout.trim().split("\n")
+    if lines.len() != 2 { fail EngineError { text: "Could not check available space." } }
+    let bytes = std.num.parse_u64(lines[1].trim()) ?? std.u64.MAX
+    if bytes == std.u64.MAX { fail EngineError { text: "Could not read available space." } }
+    AvailableSpace { bytes }
+}
+
+@derive(std.Json)
 struct SetupOptions {
     memory: bool = false
     directx: bool = false

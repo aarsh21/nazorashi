@@ -19,6 +19,15 @@ pwd > "$HOME/started"
 SH
 chmod +x "$root/bin/wine" "$pack/Run Game"
 touch "$pack/setup.exe" "$pack/Game.exe"
+"$engine" space "$pack/Missing folder/Another" | jq -e '.bytes > 0' >/dev/null
+test ! -d "$pack/Missing folder"
+if "$engine" space relative 2>/dev/null; then exit 1; fi
+if "$engine" space "$pack/setup.exe" 2>/dev/null; then exit 1; fi
+for suffix in BAT msi lnk; do
+    cp /usr/bin/true "$pack/Game.$suffix"
+    if "$engine" add "$pack/Game.$suffix" Unsupported '' '' 2>"$root/wrong-format"; then exit 1; fi
+    grep -q 'Windows .exe' "$root/wrong-format"
+done
 ln -s "$root" "$pack/loop"
 "$engine" list | jq -e 'length == 0' >/dev/null
 "$engine" scan "$root" | jq -e --arg expected "$pack/setup.exe" 'index($expected) != null' >/dev/null

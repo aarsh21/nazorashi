@@ -421,6 +421,9 @@ priv fn resolve_file(raw: str, label: str) -> str needs { std.sys.Fs } fails { E
 
 priv fn validate_game_file(raw: str) -> str needs { std.sys.Fs } fails { EngineError } {
     let path = resolve_file(raw, "game file")?
+    if ascii_ends_with(path, ".bat") || ascii_ends_with(path, ".msi") || ascii_ends_with(path, ".lnk") {
+        fail EngineError { text: "Choose the game’s Windows .exe file instead of an installer, script or shortcut." }
+    }
     if !is_windows_path(path) && !emulator_media(path) {
         let st = std.sys.Fs.stat(path) catch {
             std.sys.IoError { kind, .. } => fail EngineError { text: "That game file can't be read: ${kind.message()}" },
@@ -1007,6 +1010,11 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         fail EngineError { text: "Usage: list | add PATH TITLE PREFIX COVER [LAUNCH CWD] | edit ID PATH TITLE PREFIX COVER [LAUNCH CWD] | favorite ID | remove ID | uninstall-plan ID | uninstall ID TOKEN | play ID | install SETUP PREFIX | scan DIRECTORY | inspect SETUP_PATH | candidates PREFIX | doctor" }
     }
     if update_cli(args)? { return }
+    if args[0] == "space" {
+        if args.len() != 2 { fail EngineError { text: "Choose a destination folder." } }
+        write_json(available_space(args[1])?)?
+        return
+    }
     if discovery_cli(args)? { return }
     if location_cli(args)? { return }
     if runtime_cli(args)? { return }
