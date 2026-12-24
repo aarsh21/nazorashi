@@ -45,6 +45,8 @@ Discover also needs `curl`, found on `PATH`.
 | `src/sync.blood` | makes it show the state |
 | `src/autoscan*.blood` | looking for installed games, the count in the library and where to look, with tests |
 | `src/library*.blood` | import, collections, save backup, move, shortcuts and artwork storage, with tests |
+| `src/settings.blood` | the saved choices and how each takes effect, with tests |
+| `src/settings_*.blood` | the Settings page, its theme previews and the theme sweep |
 | `src/update.blood` | update reports, wording, release notes and what blocks a restart, with tests |
 | `src/update_view.blood` | the mark in the header and the Updates dialog |
 | `src/update_act.blood` | update checks, toasts, installing and restarting |
@@ -127,7 +129,7 @@ The engine checks, downloads, verifies and swaps versions. The window runs one u
 ## Keys
 
 Arrows and Enter on the shelf, type to search, Ctrl+F find, Ctrl+N add, Ctrl+O choose an installer,
-Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+U updates, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
+Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+U updates, Ctrl+comma settings, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
 In Discover, Enter searches, Down moves to the results and Enter uses the chosen one.
 Alt+Enter opens Steam details. There, Up, Down, Page Up, Page Down, Home and End scroll, and Esc returns to the results.
 In a screenshot, Left and Right step, + and - zoom, arrow keys pan while zoomed, and Esc returns to its preview.

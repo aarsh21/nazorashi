@@ -142,6 +142,7 @@ window-test: all
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/desktop-features.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discovery-window.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/updates-window.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/settings-window.sh
 
 .PHONY: download-test
 download-test: all wine-fixture build/loopback

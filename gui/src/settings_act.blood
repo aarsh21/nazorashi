@@ -42,6 +42,7 @@ pub struct SetState {
     pub paths: Vec<str> = []
     pub live: [f64; 3] = [0.0, 0.0, 0.0]
     pub tucked: bool = false
+    pub pointer: bool = false
     pub sweep: Sweep = Sweep {}
 }
 
@@ -88,7 +89,9 @@ pub fn set_ui() -> SetUi needs { Gtk } { std.hot.with_box_mut<S, SetUi>(st()) { 
 
 pub fn set_showing() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == TAB_SETTINGS } }
 
-priv fn by_pointer() -> bool needs { Gtk } { Gtk.set_keys_shown(ui().win) == 0 }
+priv fn by_pointer() -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.set.pointer } }
+
+priv fn mark_pointer(yes: bool) needs { Gtk } { std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.pointer = yes } }
 
 pub fn set_open() needs { Gtk, Cb } {
     if set_ui().page == 0 {
@@ -99,6 +102,7 @@ pub fn set_open() needs { Gtk, Cb } {
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s => if s.tab != TAB_SETTINGS { s.set.from = s.tab } }
     set_sync()
+    mark_pointer(Gtk.set_keys_shown(ui().win) == 0)
     go_to(TAB_SETTINGS)
     set_visit(std.hot.with_box_mut<S, u64>(st()) { mut s => s.set.at })
     let _ = Gtk.focus(set_ui().tabs[std.hot.with_box_mut<S, u64>(st()) { mut s => s.set.at }])
@@ -143,9 +147,10 @@ pub fn set_fold(narrow: bool) needs { Gtk } {
 }
 
 priv fn set_keep(next: Settings) -> bool needs { Gtk, Cb } {
-    if settings_save(next) { return true }
-    toast("That setting wasn’t saved. Check that your data folder is writable.")
+    let kept = settings_save(next)
     set_sync()
+    if kept { return true }
+    toast("That setting wasn’t saved. Check that your data folder is writable.")
     false
 }
 
@@ -298,8 +303,8 @@ priv fn set_sync_runners(p: SetUi, chosen: str) needs { Gtk } {
 priv fn set_sync_limits(p: SetUi) needs { Gtk } {
     let l = std.hot.with_box_mut<S, DlLimits>(st()) { mut s => s.dl.limits }
     Gtk.rt_drop_set(p.count, (l.concurrent - 1).to_u32())
-    if parse_speed(typed(p.down)) != Option<u64>.Some(l.download) { type_in(p.down, speed_field(l.download)) }
-    if parse_speed(typed(p.up)) != Option<u64>.Some(l.upload) { type_in(p.up, speed_field(l.upload)) }
+    if parse_speed(typed(p.down)) is .Some(v) { if speed_field(v) != speed_field(l.download) { type_in(p.down, speed_field(l.download)) } }
+    if parse_speed(typed(p.up)) is .Some(v) { if speed_field(v) != speed_field(l.upload) { type_in(p.up, speed_field(l.upload)) } }
 }
 
 priv fn set_sync_updates(p: SetUi) needs { Gtk } {
@@ -332,7 +337,7 @@ pub fn on_set_notify(o: u64, _p: u64, which: u64) needs { Gtk, Cb } {
     if which == SN_RUNNER {
         let at = Gtk.dropdown_get(o).to_u64()
         next.runner = std.hot.with_box_mut<S, str>(st()) { mut s => if at < s.set.paths.len() { s.set.paths[at].clone() } else { "" } }
-        if set_keep(next) { set_sync() }
+        let _ = set_keep(next)
         return
     }
     if which == SN_COUNT {
@@ -396,6 +401,15 @@ priv fn set_stir(i: u64, to: f64) needs { Gtk } {
     Gtk.set_anim_to(a, to)
     Gtk.set_anim_reset(a)
     Gtk.set_anim_play(a)
+}
+
+@c_fn("naz_set_press")
+pub fn on_set_press(_g: u64, _n: i32, _x: f64, _y: f64, _d: u64) needs { Gtk } { if !is_closed() { mark_pointer(true) } }
+
+@c_fn("naz_set_type")
+pub fn on_set_type(_c: u64, _key: u32, _code: u32, _mods: u32, _d: u64) -> i32 needs { Gtk } {
+    if !is_closed() { mark_pointer(false) }
+    0
 }
 
 @c_fn("naz_set_enter")

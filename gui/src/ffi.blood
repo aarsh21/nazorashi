@@ -471,6 +471,8 @@ extern service Cb {
     @c_symbol("naz_set_notify") fn set_notify() -> std.ffi.CFn<u64>;
     @c_symbol("naz_set_typed") fn set_typed() -> std.ffi.CFn<u64>;
     @c_symbol("naz_set_key") fn set_key() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_press") fn set_press() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_type") fn set_type() -> std.ffi.CFn<u64>;
     @c_symbol("naz_set_enter") fn set_enter() -> std.ffi.CFn<u64>;
     @c_symbol("naz_set_leave") fn set_leave() -> std.ffi.CFn<u64>;
     @c_symbol("naz_set_live") fn set_live() -> std.ffi.CFn<u64>;
