@@ -967,6 +967,7 @@ priv fn play_game(id: str) -> ()
     }
     defer session_unregister(storage.root, token)
     if windows { prepare_prefix(storage.root, token, launch.runner, cmd.env, prefix, log)? }
+    let log_start = log_size(log)
     let started = std.sys.Clock.now()
     let result: Result<RunOutcome, std.sys.IoError> = try { session_run_existing(storage.root, token, move cmd)? }
     match result {
@@ -985,12 +986,8 @@ priv fn play_game(id: str) -> ()
             update_library(id, .Played { elapsed: elapsed_secs, finished: wall_secs })?
             match outcome {
                 .Stopped => fail EngineError { text: STOPPED },
-                .Finished { output: out } => match out.status {
-                    std.sys.Exit.Code { code } => if code != 0u8 {
-                        fail EngineError { text: "The game exited with code $code." }
-                    },
-                    std.sys.Exit.Signal { number } => fail EngineError { text: "The game stopped with signal $number." },
-                    std.sys.Exit.Unknown => fail EngineError { text: "The game did not finish." },
+                .Finished { output: out } => if !(out.status is .Code(0)) {
+                    fail play_failure(exit_headline(out.status), log, log_start)
                 },
             }
         },

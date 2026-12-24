@@ -53,7 +53,7 @@ fn prepare_prefix(root: str, token: str, wine: str, env: Option<Vec<str>>, prefi
     let outcome = session_run_existing(root, token, move setup) catch {
         std.sys.IoError { kind, .. } => {
             abandon_prefix(server, quiet, prefix, fresh)
-            if kind is .TimedOut { fail EngineError { text: "Preparing the Wine prefix took longer than three minutes." } }
+            if kind is .TimedOut { fail play_failure("Preparing the Wine prefix took longer than three minutes.", log, 0) }
             fail EngineError { text: process_message("Wine", std.sys.io(kind, wine)) }
         }
     }

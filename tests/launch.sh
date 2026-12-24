@@ -179,3 +179,23 @@ launch "$native" ''
 expect_args game
 expect_value game "cwd=$pack"
 echo 'Older edits preserved launch options. Missing folders were refused and defaults restored.'
+
+cat > "$pack/Broken Game" <<'SH'
+#!/bin/sh
+echo starting
+echo '0024:fixme:ntdll:NtQuerySystemInformation info_class' >&2
+echo 'libmissing.so.1: cannot open shared object file' >&2
+echo '0024:trace:module:load_dll' >&2
+exit "$1"
+SH
+chmod +x "$pack/Broken Game"
+broken() {
+    "$engine" edit "$id" "$pack/Broken Game" Broken '' '' "$1" ''
+    code=0
+    "$engine" play "$id" 2>"$root/error" || code=$?
+    test "$code" = 1
+    printf '%s\n' "$2" starting 'libmissing.so.1: cannot open shared object file' | diff -u - "$root/error"
+}
+broken 127 "The game couldn't start because a program or library it needs is missing."
+broken 5 'The game exited with code 5.'
+echo 'Play errors start with one plain line and keep the useful log lines.'

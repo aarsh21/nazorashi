@@ -1,0 +1,96 @@
+namespace engine
+
+const REPORT_BYTES: u64 = 65536
+const REPORT_LINES: u64 = 4
+const REPORT_WIDTH: u64 = 300
+
+priv fn plain_line(raw: str) -> str {
+    let out = ""
+    let escape = false
+    for c in raw.chars() {
+        if escape {
+            if (c >= 64 && c <= 126) && c != 91 { escape = false }
+            continue
+        }
+        if c == 27 { escape = true; continue }
+        if c == 9 { out.push(" "); continue }
+        if c < 32 || c == 127 { continue }
+        out.push(std.text.from_scalar(c))
+    }
+    let text = out.trim()
+    if text.len() <= REPORT_WIDTH { return text.clone() }
+    text[0..text.floor_char_boundary(REPORT_WIDTH)].trim().clone()
+}
+
+priv fn log_noise(line: str) -> bool {
+    if line.is_empty() || line.starts_with("info:") || line.contains("] INFO:") { return true }
+    if line.starts_with("wine: configuration in") || line.starts_with("wine: created the configuration") { return true }
+    let parts = line.split(":")
+    for i in 0..std.num.min(parts.len(), 4u64) {
+        if parts[i] == "fixme" || parts[i] == "trace" { return true }
+    }
+    false
+}
+
+priv fn useful_log_lines(text: str) -> Vec<str> {
+    let recent: Vec<str> = []
+    let lines = text.lines()
+    let at = lines.len()
+    while at > 0 && recent.len() < REPORT_LINES {
+        at -= 1
+        let line = plain_line(lines[at])
+        if !log_noise(line) && !recent.contains(line) { recent.push(line) }
+    }
+    let out: Vec<str> = []
+    let left = recent.len()
+    while left > 0 {
+        left -= 1
+        out.push(recent[left].clone())
+    }
+    out
+}
+
+priv fn log_size(path: str) -> u64 needs { std.sys.Fs } {
+    if path.is_empty() { return 0 }
+    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    info.len
+}
+
+priv fn log_tail(path: str, start: u64) -> str needs { std.sys.Fs } {
+    let size = log_size(path)
+    if size <= start { return "" }
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return "" }
+    defer std.sys.Fs.close_quiet(move fd)
+    let at = if size - start > REPORT_BYTES { size - REPORT_BYTES } else { start }
+    let data = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, at, size - at, mut data) catch { std.sys.IoError { .. } => return "" }
+    let text = std.text.from_utf8_lossy(data.view_of())
+    if at == start { return text }
+    let cut = text.find("\n") catch { NotFound => return text }
+    text[cut..text.len()].clone()
+}
+
+fn play_failure(headline: str, log: str, start: u64) -> EngineError needs { std.sys.Fs } {
+    let text = headline.clone()
+    for line in useful_log_lines(log_tail(log, start)) { text.push("\n$line") }
+    EngineError { text }
+}
+
+fn exit_headline(status: std.sys.Exit) -> str {
+    match status {
+        .Code { code } => if code == 126u8 || code == 127u8 {
+            "The game couldn't start because a program or library it needs is missing."
+        } else { "The game exited with code $code." },
+        .Signal { number } => "The game crashed with signal $number.",
+        .Unknown => "The game did not finish.",
+    }
+}
+
+test "play errors keep the last useful log lines and drop Wine noise" {
+    let log = "0024:fixme:hid:handle_IRP unsupported\nfirst\n0134:0138:trace:module:load x\n\u{1b}[31mlibfoo.so: cannot open\u{1b}[0m\ninfo:  DXVK: v2.4\n00f4:err:module:import_dll Library X3DAudio.dll not found\nsecond\nsecond\n12.5:0024:fixme:ntdll:x\nthird\n"
+    assert useful_log_lines(log) == ["libfoo.so: cannot open", "00f4:err:module:import_dll Library X3DAudio.dll not found", "second", "third"]
+    assert useful_log_lines("0024:fixme:a\n\n").is_empty()
+    let wide = ""
+    for _ in 0..200 { wide.push("雪") }
+    assert plain_line("a$wide").len() == 298
+}
