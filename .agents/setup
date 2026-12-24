@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+blood_versions=(0.0.22 0.0.19)
+blood_installer_sha256=1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd
+packages=(
+  clang lld make pkg-config git curl ca-certificates jq
+  libgtk-4-dev libadwaita-1-dev libglib2.0-bin fonts-dejavu-core
+  desktop-file-utils xdg-utils libarchive-tools
+  dbus-daemon dbus-bin iproute2 util-linux
+  xvfb xauth xdotool cage
+  wine gcc-mingw-w64-ucrt64
+)
+
+step() {
+  local name=$1 started=$SECONDS
+  shift
+  echo "==> $name"
+  "$@"
+  echo "==> $name finished in $((SECONDS - started))s"
+}
+
+install_packages() {
+  local missing=() package
+  for package in "${packages[@]}"; do
+    if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" != installed ]]; then
+      missing+=("$package")
+    fi
+  done
+  if ((${#missing[@]} == 0)); then return 0; fi
+  echo "Installing ${missing[*]}"
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" >/dev/null
+}
+
+install_blood() {
+  local missing=() version installer
+  for version in "${blood_versions[@]}"; do
+    if [[ "$("$HOME/.blood/toolchains/v$version/blood" --version 2>/dev/null || true)" != "blood $version"* ]]; then
+      missing+=("$version")
+    fi
+  done
+  if ((${#missing[@]} == 0)) && [[ "$(readlink "$HOME/.blood/default" || true)" == "toolchains/v${blood_versions[0]}" ]]; then return 0; fi
+  installer=$(mktemp)
+  curl -fsSL --compressed --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/v${blood_versions[0]}/tools/install/install.sh" -o "$installer"
+  echo "$blood_installer_sha256  $installer" | sha256sum -c --quiet -
+  sh "$installer" --version "${blood_versions[0]}"
+  for version in "${blood_versions[@]:1}"; do
+    sh "$installer" --version "$version" --no-default
+  done
+  rm -f -- "$installer"
+}
+
+link_windows_compiler() {
+  sudo ln -sfn /usr/bin/x86_64-w64-mingw32ucrt-gcc /usr/local/bin/x86_64-w64-mingw32-gcc
+}
+
+add_blood_to_path() {
+  local line='export PATH="$HOME/.blood/bin:$PATH"' profile
+  for profile in "$HOME/.bashrc" "$HOME/.bash_profile"; do
+    grep -Fqx "$line" "$profile" 2>/dev/null || printf '%s\n' "$line" >>"$profile"
+  done
+}
+
+prebuild() {
+  make --no-print-directory || echo "The build failed. Setup continues so the orb can be used to fix it." >&2
+}
+
+step "System packages" install_packages
+step "Windows test compiler" link_windows_compiler
+step "Blood toolchains" install_blood
+step "Shell PATH" add_blood_to_path
+export PATH="$HOME/.blood/bin:$PATH"
+step "Transfer dependencies" make --no-print-directory transfer-deps
+step "Build and compiler cache" prebuild

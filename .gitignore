@@ -2,3 +2,4 @@
 /build/
 /dist/
 *.core
+/.amp/portals/*
