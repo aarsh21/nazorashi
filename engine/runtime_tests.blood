@@ -264,6 +264,7 @@ test "runtime setup runs only allowlisted winetricks verbs in the game prefix" {
         let data = std.path.join(home, "data")
         let bin = std.path.join(home, "bin")
         std.sys.Fs.create_dir_mode(bin, 448u32)?
+        rt_write_exec(std.path.join(bin, "wine"), "#!/bin/sh\nexit 0\n")?
         let winetricks = std.path.join(bin, "winetricks")
         rt_write_exec(winetricks, "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$$WINEPREFIX\" \"$$PWD\" \"$$*\" >> \"$$HOME/winetricks-calls\"\nif test -f \"$$HOME/winetricks-fail\"; then exit 3; fi\nexit 0\n")?
         std.sys.Env.Test.set("HOME", home)

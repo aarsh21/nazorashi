@@ -6,6 +6,7 @@ struct SetupOptions {
     directx: bool = false
     vcredist: bool = false
     arguments: str = ""
+    runner: str = ""
 }
 
 priv fn emulator_media(path: str) -> bool {
@@ -15,11 +16,66 @@ priv fn emulator_media(path: str) -> bool {
     false
 }
 
-priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, options: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+priv fn protect_steam_prefix(prefix: str) needs { std.sys.Fs } fails { EngineError } {
+    let path = std.path.normalize(prefix)
+    let ancestor = path.clone()
+    while !ancestor.is_empty() && ancestor != "/" && !(std.sys.Fs.exists(ancestor) ?? false) {
+        let up = parent_dir(ancestor)
+        if up == ancestor { break }
+        ancestor = up
+    }
+    let real = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => ancestor.clone() }
+    for dir in [path, real] {
+        if std.text.ascii_lower_str("$dir/").contains("/steamapps/compatdata/") {
+            fail EngineError { text: "Steam manages this Proton prefix. Choose a separate Wine prefix in the game or installer settings." }
+        }
+    }
+}
+
+priv fn setup_runners() -> Vec<RunnerInfo> needs { std.sys.Env, std.sys.Fs } {
+    let umu = find_tool("umu-run").is_some()
+    [r.clone() for r in discover_runners() if r.kind == "wine" || (r.kind == "proton" && umu)]
+}
+
+priv fn installer_log(storage: Storage) -> str {
+    std.path.join(storage.root, "logs/installer.log")
+}
+
+priv fn winetricks_environment(cmd: std.sys.Command, prefix: str) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let env = env_with_prefix(prefix)
+    let wine = cmd.program.clone()
+    if base_name(wine) == "umu-run" {
+        wine = ""
+        for entry in env_list(cmd.env) {
+            if !entry.starts_with("PROTONPATH=") { continue }
+            let root = entry[11..].clone()
+            wine = wine_binary_in(std.path.join(root, "files"))
+            if wine.is_empty() { wine = wine_binary_in(std.path.join(root, "dist")) }
+            break
+        }
+        if wine.is_empty() { fail EngineError { text: "This Proton build has no Wine binary for Winetricks." } }
+    }
+    env_put(mut env, "WINE", wine)
+    let server = executable_path(std.path.join(parent_dir(wine), "wineserver"))
+    if !server.is_empty() { env_put(mut env, "WINESERVER", server) }
+    env
+}
+
+priv fn setup_settings(options: str) -> SetupOptions fails { EngineError } {
+    if options.is_empty() { return SetupOptions {} }
     let config = std.json.decode<SetupOptions>(options) catch {
         std.json.Bad { .. } => fail EngineError { text: "The installer settings couldn't be read." }
     }
+    if config.runner.len() > RUNTIME_MAX_RUNNER || has_nul(config.runner) {
+        fail EngineError { text: "Choose a valid installer runner." }
+    }
+    config
+}
+
+priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, config: SetupOptions)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let wine_env = if config.directx || config.vcredist { winetricks_environment(cmd, prefix)? } else { [] }
     for word in setup_words(config.arguments)? { std.sys.arg(mut cmd, word) }
     if config.memory {
         let .Some(systemd) = std.sys.which("systemd-run", .BinaryOnly) else {
@@ -37,7 +93,7 @@ priv fn configure_setup(mut cmd: std.sys.Command, prefix: str, options: str)
             fail EngineError { text: "Install winetricks to prepare Windows dependencies." }
         }
         let deps = std.sys.command(tool)
-        deps.env = .Some(env_with_prefix(prefix))
+        deps.env = .Some(wine_env)
         deps.stdout = .Null
         deps.stderr = .Null
         std.sys.arg(mut deps, "-q")
@@ -63,7 +119,7 @@ priv fn show_log(id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.
     let storage = storage_paths()?
     let _ = require_game(load_games(storage)?, id)?
     let path = log_target(storage, id)?
-    let read = std.sys.command("/usr/bin/tail")
+    let read = std.sys.command(ri_tool("tail")?)
     for arg in ["-c", "65536", "--", path.clone()] { std.sys.arg(mut read, arg) }
     let out = std.sys.Process.run_status(read) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Couldn't read the launch log." }

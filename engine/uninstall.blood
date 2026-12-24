@@ -126,9 +126,7 @@ priv fn uninstall_prefix(storage: Storage, g: Game) -> str needs { std.sys.Fs } 
 
 priv fn uninstall_windows(storage: Storage, g: Game, target: str, config: RuntimeConfig) -> std.sys.Command
     needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
-    let program = g.clone()
-    program.path = target.clone()
-    windows_base_command(program, config, parent_dir(target), uninstall_prefix(storage, g)?)?
+    windows_base_command(target, config, parent_dir(target), uninstall_prefix(storage, g)?)?
 }
 
 priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> UninstallPlan needs { std.sys.Fs, std.sys.Env } {
@@ -186,7 +184,7 @@ priv fn execute_uninstall(plan: UninstallPlan, g: Game, storage: Storage) needs 
     } else if plan.kind == "native" {
         native_command(plan.path, dir)
     } else {
-        let trash = std.sys.command("/usr/bin/gio")
+        let trash = std.sys.command(ri_tool("gio")?)
         for arg in ["trash", "--", plan.path.clone()] { std.sys.arg(mut trash, arg) }
         trash
     }

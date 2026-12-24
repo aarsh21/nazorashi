@@ -211,7 +211,9 @@ test "runner install stages verifies publishes and refuses overwrite" {
         let zero_hash = "0000000000000000000000000000000000000000000000000000000000000000"
         let bad_release = "{\"tag_name\":\"GE-Proton-test\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"name\":\"$proton_archive_name\",\"digest\":\"sha256:$zero_hash\",\"browser_download_url\":\"https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton-test/$proton_archive_name\",\"size\":$proton_size}]}"
         std.sys.Fs.write(std.path.join(fixtures, "proton-release.json"), std.bytes.of_str(bad_release))?
+        std.sys.Env.Test.set("HOME", std.path.join(home, "clean-home"))
         let failed = rit_call("ge-proton")
+        std.sys.Env.Test.set("HOME", home)
         assert failed.starts_with("error:")
         assert failed.contains("checksum verification")
         let after = std.sys.Fs.list(compat_root)?

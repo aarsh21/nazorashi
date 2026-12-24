@@ -19,6 +19,9 @@ pub struct Doctor {
     pub wine: str
     pub prefix: str
     pub library: str
+    pub runners: Vec<RunnerInfo>
+    pub umu: bool
+    pub installer_log: str
 }
 
 @derive(std.Json, Eq)
@@ -845,9 +848,21 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
     let storage = storage_paths()?
     let prefix = normalized_prefix(prefix_raw, storage.prefix)?
     let dir = parent_dir(setup)
-    let cmd = wine_command(prefix, setup, dir)?
+    let config = setup_settings(options)?
+    let runtime = default_runtime_config()
+    runtime.runner = config.runner.clone()
+    if runtime.runner.is_empty() && find_wine().is_none() {
+        let runners = setup_runners()
+        if !runners.is_empty() { runtime.runner = runners[0].path.clone() }
+    }
+    let cmd = windows_base_command(setup, runtime, dir, prefix)?
     ensure_private_dir(prefix)?
-    if !options.is_empty() { configure_setup(mut cmd, prefix, options)? }
+    if !options.is_empty() { configure_setup(mut cmd, prefix, config)? }
+    let log = installer_log(storage)
+    ensure_private_dir(parent_dir(log))?
+    ensure_private_file(log)?
+    cmd.stdout = .File { path: log }
+    cmd.stderr = .MergeStdout
     let result: Result<std.sys.Output, std.sys.IoError> = try { std.sys.Process.run_status(cmd)? }
     match result {
         .Err(e) => {
@@ -1026,7 +1041,10 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if args[0] == "doctor" {
         if args.len() != 1u64 { fail EngineError { text: "Usage: doctor" } }
         let storage = storage_paths()?
-        write_json(Doctor { wine: run_wine_version(), prefix: storage.prefix, library: storage.library })?
+        write_json(Doctor {
+            wine: run_wine_version(), prefix: storage.prefix, library: storage.library,
+            runners: setup_runners(), umu: find_tool("umu-run").is_some(), installer_log: installer_log(storage)
+        })?
         return
     }
     if args[0] == "scan" {

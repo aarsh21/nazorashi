@@ -171,8 +171,10 @@ if grep -Eq '(^| )-P( |$)' "$work/log"; then
 fi
 
 printf 'keep\n' > "$compat/GE-Proton-test-x86_64/keep.txt"
+: > "$work/log"
 expect_fail ge-proton "$home" "$data"
 grep -q "already installed" "$work/err"
+if grep -Fq "$proton_archive" "$work/log"; then exit 1; fi
 test "$(cat "$compat/GE-Proton-test-x86_64/keep.txt")" = "keep"
 assert_no_staging "$compat"
 
@@ -186,6 +188,10 @@ test "$(cat "$work/out")" = "$wine_expected"
 test -x "$wine_expected"
 assert_no_staging "$data_wine/lutris/runners/wine"
 grep -q "$wine_checksum" "$work/log"
+: > "$work/log"
+expect_fail wine-ge "$home_wine" "$data_wine"
+grep -q "already installed" "$work/err"
+if grep -Fq "$wine_archive" "$work/log"; then exit 1; fi
 
 home_bad="$work/home-bad"
 data_bad="$work/data-bad"

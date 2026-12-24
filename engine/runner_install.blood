@@ -731,6 +731,14 @@ pub fn runner_install(kind: str) -> str
     let release = ri_fetch_release(kind, curl)?
     let choice = ri_choose(release, kind)?
     let root = ri_target_root(kind)?
+    let archive_stem = ri_archive_stem(choice.asset_name)
+    let stem = if kind == "wine-ge" && archive_stem.starts_with("wine-lutris-") { archive_stem[5..].clone() } else { archive_stem.clone() }
+    if !stem.is_empty() && stem != "." && stem != ".." {
+        let expected_dir = std.path.join(root, stem)
+        if std.sys.Fs.exists(expected_dir) ?? false {
+            fail EngineError { text: "That runner is already installed at $expected_dir." }
+        }
+    }
     let staging = ri_make_staging(root)?
     defer { let _ = ri_cleanup_quiet(staging) }
     let expected = ri_prepare_expected(choice, staging, curl)?

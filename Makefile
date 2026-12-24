@@ -65,6 +65,7 @@ smoke: all
 	sh tests/discovery.sh
 	sh tests/wide-discovery.sh
 	sh tests/runtime.sh
+	sh tests/runner-choice.sh
 	sh tests/runner-install.sh
 	sh tests/maintenance.sh
 	sh tests/direct.sh

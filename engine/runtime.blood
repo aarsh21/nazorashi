@@ -596,12 +596,14 @@ priv fn run_setup_verb(id: str, verb: str) -> ()
     let .Some(tool) = find_tool("winetricks") else {
         fail EngineError { text: "winetricks is not installed. Install winetricks, then try again." }
     }
+    let launch = windows_base_command(game.path, load_runtime_config(id)?, prefix, prefix)?
+    let env = winetricks_environment(launch, prefix)?
     ensure_private_dir(prefix)?
     let cmd = std.sys.command(tool)
     std.sys.arg(mut cmd, "-q")
     std.sys.arg(mut cmd, verb)
     cmd.cwd = prefix.clone()
-    cmd.env = Option.Some(env_with_prefix(prefix))
+    cmd.env = Option.Some(env)
     cmd.stdout = std.sys.Stream.Null
     cmd.stderr = std.sys.Stream.Null
     let output = std.sys.Process.run_status(cmd) catch {
@@ -827,14 +829,15 @@ priv fn custom_runner_kind(path: str) -> str needs { std.sys.Fs } {
     "wine"
 }
 
-priv fn windows_base_command(game: Game, config: RuntimeConfig, dir: str, prefix: str) -> std.sys.Command
+priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefix: str) -> std.sys.Command
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     if prefix.is_empty() { fail EngineError { text: "The game has no Wine prefix." } }
+    protect_steam_prefix(prefix)?
     if config.runner.is_empty() {
         let .Some(program) = find_wine() else {
             fail EngineError { text: "Wine is not installed. Install Wine and try again." }
         }
-        return direct_wine_command(program, prefix, game.path, dir)?
+        return direct_wine_command(program, prefix, target, dir)?
     }
     let runners = discover_runners()
     if std.path.is_abs(config.runner) {
@@ -843,24 +846,24 @@ priv fn windows_base_command(game: Game, config: RuntimeConfig, dir: str, prefix
             if !is_directory(config.runner) && proton_program_in(parent_dir(config.runner)).is_empty() && executable_path(config.runner).is_empty() {
                 fail EngineError { text: "The selected Proton runner \"${config.runner}\" is missing. Choose another runner or install it again." }
             }
-            return umu_command(config.runner, game.path, prefix, dir)?
+            return umu_command(config.runner, target, prefix, dir)?
         }
-        return direct_wine_command(config.runner, prefix, game.path, dir)?
+        return direct_wine_command(config.runner, prefix, target, dir)?
     }
     if std.text.eq_ignore_ascii_case(config.runner, "system") {
         let .Some(program) = find_wine() else {
             fail EngineError { text: "Wine is not installed. Install Wine and try again." }
         }
-        return direct_wine_command(program, prefix, game.path, dir)?
+        return direct_wine_command(program, prefix, target, dir)?
     }
     let .Some(info) = select_runner(config.runner, runners) else {
         fail EngineError { text: "The selected runner \"${config.runner}\" was not found. Choose another runner or install it again." }
     }
     if info.kind == "proton" {
-        return umu_command(info.path, game.path, prefix, dir)?
+        return umu_command(info.path, target, prefix, dir)?
     }
     if info.kind == "wine" {
-        return direct_wine_command(info.path, prefix, game.path, dir)?
+        return direct_wine_command(info.path, prefix, target, dir)?
     }
     fail EngineError { text: "The selected runner \"${info.name}\" does not run Windows programs." }
 }
@@ -913,7 +916,7 @@ pub fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
     let config = load_runtime_config(game.id)?
     let windows = is_windows_path(game.path)
     let base = if windows {
-        windows_base_command(game, config, dir, prefix)?
+        windows_base_command(game.path, config, dir, prefix)?
     } else {
         native_base_command(game, config, dir, prefix)?
     }
