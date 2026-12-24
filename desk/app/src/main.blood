@@ -73,7 +73,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'b' }, ctrl, .Fold)
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
     if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
-    if s.tab == .Page {
+    if s.tab == .Page && s.page.manage.chore == .None {
         v.key(.Left, ui.Mods {}, .Page { msg: .Turn { by: 0 - 1 } })
         v.key(.Right, ui.Mods {}, .Page { msg: .Turn { by: 1 } })
     }

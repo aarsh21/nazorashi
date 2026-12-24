@@ -1,9 +1,10 @@
 namespace desk
 
 const THUMBS: u64 = 10
+const SHOT_GAP: f32 = 8.0
 
-pub enum PageMsg { Refresh, Shot { at: u64 }, Turn { by: i64 } }
-pub enum PageTag { Details { appid: str } }
+pub enum PageMsg { Refresh, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
+pub enum PageTag { Details { appid: str }, Manage { tag: ManageTag } }
 
 pub struct PageState {
     pub open: str = ""
@@ -12,6 +13,7 @@ pub struct PageState {
     pub waiting: bool = false
     pub failed: bool = false
     pub shot: u64 = 0
+    pub manage: ManageState = ManageState {}
 }
 
 priv fn page_load(mut s: S) {
@@ -61,11 +63,13 @@ pub fn page_update(mut s: S, move msg: PageMsg) {
             s.by_key = true
             page_show(mut s, to.to_u64())
         },
+        .Manage { msg } => manage_update(mut s, move msg),
     }
 }
 
-pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, _wrong: str) {
+pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) {
     match move tag {
+        .Manage { tag } => manage_answer(mut s, move tag, ok, out, wrong),
         .Details { appid } => {
             if s.tab != .Page || s.page.appid != appid { return }
             s.page.waiting = false
@@ -82,59 +86,62 @@ pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, _wrong: str)
     }
 }
 
+const FACT_ROW: f32 = 30.0
+const FACT_ROWS: u64 = 10
+
 struct Fact {
     name: str
     text: str
+    mono: bool = false
 }
 
-priv fn facts_of(g: Game, info: Option<DcInfo>) -> Vec<Fact> {
-    let all: Vec<Fact> = []
-    if info is .Some(d) {
-        all.push(Fact { name: "Developer", text: d.developer.clone() })
-        if d.publisher != d.developer { all.push(Fact { name: "Publisher", text: d.publisher.clone() }) }
-        if d.coming || d.released > 0 { all.push(Fact { name: "Released", text: if d.coming { "Not released yet" } else { day_of(d.released) } }) }
-        all.push(Fact { name: "Genres", text: d.genres.clone() })
-        all.push(Fact { name: "Players", text: d.players.clone() })
-        all.push(Fact { name: "Controller", text: d.controller.clone() })
-        all.push(Fact { name: "Reviews", text: d.reviews.clone() })
-    } else {
-        all.push(Fact { name: "Playtime", text: played(g.play_seconds) })
-        all.push(Fact { name: "Source", text: g.source.clone() })
-    }
+priv fn own_facts(s: S, g: Game) -> Vec<Fact> {
+    [
+        Fact { name: "Last played", text: if g.last_played == 0 { "Never" } else { day_of(g.last_played) }, mono: true },
+        Fact { name: "Program", text: base_name(g.path), mono: true },
+        Fact { name: "Folder", text: short_path(s, install_root(g.path)), mono: true },
+    ]
+}
+
+priv fn steam_facts(d: DcInfo) -> Vec<Fact> {
+    let all: Vec<Fact> = [Fact { name: "Developer", text: d.developer.clone() }]
+    if d.publisher != d.developer { all.push(Fact { name: "Publisher", text: d.publisher.clone() }) }
+    if d.coming || d.released > 0 { all.push(Fact { name: "Released", text: if d.coming { "Not released yet" } else { day_of(d.released) }, mono: !d.coming }) }
+    all.push(Fact { name: "Genres", text: d.genres.clone() })
+    all.push(Fact { name: "Players", text: d.players.clone() })
+    all.push(Fact { name: "Controller", text: d.controller.clone() })
+    all.push(Fact { name: "Reviews", text: d.reviews.clone() })
     let out: Vec<Fact> = []
     for f in all { if !f.text.is_empty() { out.push(f.clone()) } }
     out
 }
 
-priv fn fact(mut v: ui.View<Msg>, c: Ink, f: Fact, w: ui.Sizing) {
-    v.col(f.name, ui.Box { w, gap: 4.0 }) { mut v =>
-        label(mut v, "name", f.name, words(13.0, REGULAR, c.soft))
-        let look = v.style(words(15.0, MEDIUM, c.ink))
-        v.text_box("text", f.text, .Fill, .Hug, look)
-    }
-}
-
-priv fn facts(mut v: ui.View<Msg>, c: Ink, all: Vec<Fact>, wide: f32) {
-    let per: u64 = if wide < 900.0 { 2 } else { 4 }
-    let w = (wide - 24.0 * (per - 1).to_f32()) / per.to_f32()
-    v.col("facts", ui.Box { gap: 22.0 }) { mut v =>
-        for r in 0..(all.len() + per - 1) / per {
-            v.row_ix(r, ui.Box { gap: 24.0 }) { mut v =>
-                for k in 0..per { if r * per + k < all.len() { fact(mut v, c, all[r * per + k], .Fixed(w)) } }
+priv fn facts(mut v: ui.View<Msg>, c: Ink, all: Vec<Fact>, w: ui.Sizing) {
+    v.col("facts", ui.Box { w }) { mut v =>
+        for f in all {
+            v.row(f.name, ui.Box { min_h: FACT_ROW, gap: 16.0, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
+                let name = v.style(words(13.0, REGULAR, c.soft))
+                v.text_box("name", f.name, .Fixed(92.0), .Hug, name)
+                let look = v.style(words(if f.mono { 12.5 } else { 13.5 }, if f.mono { MONO } else { MEDIUM }, c.ink))
+                v.text_box("text", f.text, .Fill, .Hug, look)
             }
         }
     }
 }
 
+priv fn shots_height(full: f32, lanes: u64) -> f32 {
+    let wide = if full > 1400.0 { 1400.0 } else { full }
+    let n = lanes.to_f32()
+    std.f32.floor(((wide - 12.0 - SHOT_GAP * (n - 1.0)) * 9.0 / 16.0 + n * 4.0 * SHOT_GAP / 5.0) / (1.0 + n / 5.0))
+}
+
 priv fn shot_frame(mut v: ui.View<Msg>, c: Ink, radius: f32) -> ui.StyleId { v.style(ui.Style { bg: .Some(c.press), radius, clip_children: true }) }
 
 priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, full: f32) {
-    let wide = if full > 1400.0 { 1400.0 } else { full }
-    let gap: f32 = 8.0
+    let gap = SHOT_GAP
     let lanes: u64 = if all.len() > 5 { 2 } else { 1 }
-    let n = lanes.to_f32()
     let ratio: f32 = 16.0 / 9.0
-    let h = std.f32.floor(((wide - 12.0 - gap * (n - 1.0)) / ratio + n * 4.0 * gap / 5.0) / (1.0 + n / 5.0))
+    let h = shots_height(full, lanes)
     let small = (h - 4.0 * gap) / 5.0
     let w = h * ratio
     let on = if s.page.shot < all.len() { s.page.shot } else { 0 }
@@ -172,22 +179,66 @@ priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, full: f32) {
     }
 }
 
+priv fn title_size(title: str, wide: f32) -> f32 {
+    let most: f32 = if wide < 1000.0 { 60.0 } else { 80.0 }
+    let fit = (wide - GUTTER * 2.0) / (title.len().to_f32() * 0.5 + 1.0)
+    if fit > most { most } else if fit < 44.0 { 44.0 } else { fit }
+}
+
+priv fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high: f32, ink: ui.Color) {
+    p.tri_solid(ui.canvas.Pt.new(left, h), ui.canvas.Pt.new(top, high), ui.canvas.Pt.new(right, h), ink, 0)
+}
+
+priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32, dark: bool) {
+    v.stack("landscape", ui.Box { h: .Fixed(tall) }) { mut v =>
+        v.col("sky", ui.Box { h: .Fill, pad: ui.Insets { left: wide * 0.70, top: tall * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(c.trace) })
+            v.rect("sun", ui.Box { w: .Fixed(tall * 0.36), h: .Fixed(tall * 0.36), style: sun })
+        }
+        let far = sky_of(g.title)
+        let near = ground_of(g.title)
+        v.canvas_static("hills", ui.Size { w: wide, h: tall }) { mut p =>
+            peak(mut p, tall, wide * 0.50, wide * 0.71, wide * 0.95, tall * 0.42, far)
+            peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, near)
+        }
+        veil(mut v, "side", wide * 0.8, 0.92, false, dark, c, false)
+        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.6, 1.0, true, dark, c, true) }
+    }
+}
+
 priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
         hero(s, g, mut v, c, tall)
-        v.col("words", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR + 6.0, right: GUTTER, bottom: 26.0 } }) { mut v =>
-            v.row("leave", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                press(mut v, "back", "← Library", 98.0, 34.0, line_style(c), .Back)
-            }
+        if s.picture("hero-${g.id}").is_none() && g.hero.is_empty() { landscape(mut v, c, g, s.wide, tall, s.dark()) }
+        v.col("words", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: GUTTER, top: 16.0, right: GUTTER, bottom: 20.0 } }) { mut v =>
+            v.row("leave", ui.Box {}) { mut v => tap(mut v, c, "back", "← Library", 92.0, 32.0, float_style(c), .Back) }
             v.space()
-            let name = v.style(words(if s.wide < 1000.0 { 44.0 } else { 58.0 }, BOLD, c.ink))
+            let name = v.style(words(title_size(g.title, s.wide), SERIF, c.ink))
             v.text_box("title", g.title, .Fill, .Hug, name)
-            label(mut v, "meta", meta_of(s, g), words(14.5, MEDIUM, c.ink))
-            v.spacer("air", .Fill, .Fixed(6.0))
+            label(mut v, "meta", meta_of(s, g), words(12.5, MONO, c.ink))
+            v.spacer("air", .Fill, .Fixed(8.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                press(mut v, "fav", if g.favorite { "★  Favorite" } else { "☆  Favorite" }, 122.0, 48.0, ui.Style { color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
+                tap(mut v, c, "fav", if g.favorite { "★  Favorite" } else { "☆  Favorite" }, 112.0, 36.0, ui.Style { color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
             }
+        }
+    }
+}
+
+priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, w: ui.Sizing) {
+    v.col("about", ui.Box { w, gap: 12.0 }) { mut v =>
+        if info is .Some(d) {
+            let look = v.style(words(16.0, REGULAR, c.ink))
+            if !d.about.is_empty() { v.text_box("text", d.about, .Fill, .Hug, look) }
+            return
+        }
+        let look = v.style(words(14.0, REGULAR, c.soft))
+        if s.page.failed {
+            v.text_box("failed", "Steam's details for this game couldn't be loaded.", .Fill, .Hug, look)
+            tap(mut v, c, "again", "Try again", 88.0, 32.0, line_style(c), .Page { msg: .Refresh })
+        } else if g.appid.is_empty() && s.settings.online_art {
+            v.text_box("unmatched", "This title hasn't been found on Steam, so there is no description or screenshots.", .Fill, .Hug, look)
+            tap(mut v, c, "rename", "Edit title", 88.0, 32.0, line_style(c), .Page { msg: .Manage { msg: .Open { chore: .Edit } } })
         }
     }
 }
@@ -198,22 +249,30 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
     let info = if mine { s.page.info.clone() } else { Option<DcInfo>.None }
     let wide = s.wide - GUTTER * 2.0
     v.scroll("page", ui.Box { h: .Fill }) { mut v =>
-        page_lead(s, g, mut v, c, 470.0)
-        v.col("sheet", ui.Box { gap: 30.0, pad: ui.Insets { left: GUTTER, top: 10.0, right: GUTTER, bottom: 48.0 } }) { mut v =>
-            if info is .Some(d) && !d.about.is_empty() {
-                let look = v.style(words(17.0, REGULAR, c.ink))
-                v.text_box("about", d.about, .Fixed(if wide > 760.0 { 760.0 } else { wide }), .Hug, look)
-            }
-            if mine && s.page.failed {
-                v.row("failed", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    label(mut v, "said", "Steam's details for this game couldn't be loaded.", words(14.5, REGULAR, c.soft))
-                    press(mut v, "again", "Try again", 90.0, 34.0, line_style(c), .Page { msg: .Refresh })
+        if mine && s.page.manage.chore != .None {
+            manage(s, g, mut v, c)
+            return
+        }
+        page_lead(s, g, mut v, c, if s.tall > 1000.0 { 520.0 } else { 420.0 })
+        if mine { v.col("tools", ui.Box { pad: ui.Insets { left: GUTTER - 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => manage_row(s, g, mut v, c) } }
+        v.col("sheet", ui.Box { gap: 28.0, pad: ui.Insets { left: GUTTER, top: 18.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
+            let known = own_facts(s, g)
+            if info is .Some(d) { for f in steam_facts(d) { known.push(f.clone()) } }
+            let expecting = mine && (s.page.waiting || info.is_some())
+            let room = if expecting { FACT_ROW * FACT_ROWS.to_f32() } else { 0.0 }
+            if wide < 760.0 {
+                v.col("story", ui.Box { gap: 20.0, min_h: room }) { mut v =>
+                    facts(mut v, c, known, .Fill)
+                    about(s, g, mut v, c, info, .Fill)
+                }
+            } else {
+                v.row("story", ui.Box { gap: 48.0, min_h: room }) { mut v =>
+                    facts(mut v, c, known, .Fixed(360.0))
+                    about(s, g, mut v, c, info, .Fixed(if wide - 408.0 > 620.0 { 620.0 } else { wide - 408.0 }))
                 }
             }
-            facts(mut v, c, facts_of(g, info), wide)
             let all = if mine { page_shots(s) } else { Vec<str>.new() }
-            if !all.is_empty() { shots(s, mut v, c, all, wide) }
-            fact(mut v, c, Fact { name: "Install folder", text: install_root(g.path) }, .Fill)
+            if !all.is_empty() { shots(s, mut v, c, all, wide) } else if mine && s.page.waiting { v.spacer("shots-room", .Fill, .Fixed(shots_height(wide, 2))) }
         }
     }
 }
