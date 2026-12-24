@@ -234,7 +234,6 @@ priv fn gp_sheet(mut d: GpUi) -> u64 needs { Gtk } {
 
     d.words = vbox(0, c"details-words")
     pad(d.words, 26, 28, 0, 28)
-    Gtk.halign(d.words, START)
     Gtk.append(col, d.words)
     d.more = button(c"Read more", c"plain", c"app.gp-more")
     Gtk.halign(d.more, START)
@@ -352,6 +351,7 @@ priv fn gp_fill(info: DcInfo) needs { Gtk, Cb } {
         for b in info.blocks {
             if b.text == info.about { continue }
             let l = dc_block(b)
+            Gtk.halign(l, START)
             Gtk.append(d.words, l)
             let heading = b.kind is .Head
             if size > GP_SHORT_TEXT || (heading && size > GP_SHORT_TEXT / 2) || !rest.is_empty() { rest.push(l) }
