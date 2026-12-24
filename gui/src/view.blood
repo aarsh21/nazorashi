@@ -502,7 +502,14 @@ pub fn build(app: u64) -> Ui needs { Gtk, Cb } {
     Gtk.search_capture(u.search, u.library)
 
     u.toasts = Gtk.toasts()
-    Gtk.toasts_child(u.toasts, root)
+    u.root = root
+    u.veil = canvas(DRAW_VEIL, -1, -1)
+    Gtk.can_target(u.veil, 0)
+    Gtk.visible(u.veil, 0)
+    let whole = Gtk.overlay()
+    Gtk.overlay_child(whole, root)
+    Gtk.overlay_add(whole, u.veil)
+    Gtk.toasts_child(u.toasts, whole)
     let d = Gtk.drop_ctl(Gtk.g_file_type(), 1)
     on(d, c"drop", Cb.dropped(), 0)
     Gtk.controller(u.toasts, d)

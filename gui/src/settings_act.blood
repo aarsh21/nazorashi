@@ -42,6 +42,7 @@ pub struct SetState {
     pub paths: Vec<str> = []
     pub live: [f64; 3] = [0.0, 0.0, 0.0]
     pub tucked: bool = false
+    pub sweep: Sweep = Sweep {}
 }
 
 pub fn choice_at(all: [str], now: str, other: u64) -> u64 {
@@ -168,7 +169,7 @@ pub fn set_takes(code: u64, param: u64) -> bool needs { Gtk, Cb } {
         x if x >= A_SET_TAB && x < A_SET_TAB + 6 => set_visit(x - A_SET_TAB),
         x if x >= A_SET_THEME && x < A_SET_THEME + 3 => {
             next.theme = THEMES[x - A_SET_THEME].clone()
-            if next.theme != settings().theme { let _ = set_keep(next) }
+            if next.theme != settings().theme { set_theme(next, x - A_SET_THEME) }
         },
         x if x >= A_SET_SIZE && x < A_SET_SIZE + 3 => {
             next.cover_size = SIZES[x - A_SET_SIZE].clone()
@@ -406,6 +407,10 @@ pub fn on_set_leave(_c: u64, i: u64) needs { Gtk } { if !is_closed() { set_stir(
 @c_fn("naz_set_live")
 pub fn on_set_live(v: f64, i: u64) needs { Gtk } {
     if is_closed() { return }
+    if i == SWEEP {
+        sweep_step(v)
+        return
+    }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.set.live[i] = v }
     Gtk.draw_again(set_ui().scenes[i])
 }

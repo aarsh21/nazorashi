@@ -1259,6 +1259,7 @@ pub fn on_draw(area: u64, cr: u64, wi: i32, hi: i32, what: u64) needs { Gtk } {
         DRAW_LOOK => if found_chosen() is .Some(f) { blank_cover(cr, w, h, f.title) },
         DRAW_CELL => if selected() is .Some(g) { blank_cover(cr, w, h, g.title) },
         DRAW_SETUP => draw_setup(cr, w, h),
+        DRAW_VEIL => sweep_draw(cr, w, h),
         x if x >= DRAW_THEME && x < DRAW_THEME + 3 => theme_draw(cr, w, h, x - DRAW_THEME),
         DRAW_DLG => blank_cover(cr, w, h, typed(dlg().title)),
         DRAW_STAGE => if selected() is .Some(g) {
