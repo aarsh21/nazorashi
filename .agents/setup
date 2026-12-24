@@ -7,10 +7,12 @@ blood_versions=(0.0.22 0.0.19)
 blood_installer_sha256=1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd
 packages=(
   clang lld make pkg-config git curl ca-certificates jq
-  libgtk-4-dev libadwaita-1-dev libglib2.0-bin fonts-dejavu-core
+  libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev
+  libharfbuzz-dev libfontconfig-dev libfreetype-dev
+  libvulkan1 mesa-vulkan-drivers libglib2.0-bin fonts-dejavu-core
   desktop-file-utils xdg-utils libarchive-tools
-  dbus-daemon dbus-bin iproute2 util-linux
-  xvfb xauth xdotool cage
+  iproute2 util-linux
+  xvfb xauth cage grim
   wine gcc-mingw-w64-ucrt64
 )
 

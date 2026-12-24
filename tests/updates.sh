@@ -13,7 +13,7 @@ engine="$bin/nazorashi-engine"
 data="$XDG_DATA_HOME/nazorashi"
 asset=nazorashi-linux-x86_64
 release="$root/$asset/build"
-mkdir -p "$lib" "$bin" "$root/mock" "$release/art"
+mkdir -p "$lib" "$bin" "$root/mock" "$release/fonts"
 for name in nazorashi nazorashi-engine nazorashi-catalog nazorashi-transfer; do
     ln -s "../lib/nazorashi/$name" "$bin/$name"
     cp /usr/bin/true "$lib/$name"
@@ -21,10 +21,11 @@ for name in nazorashi nazorashi-engine nazorashi-catalog nazorashi-transfer; do
 done
 cp "$source_engine" "$lib/nazorashi-engine"
 cp "$root/fixture" "$release/nazorashi-engine"
-cp build/art/*.png "$release/art/"
-mkdir -p "$release/art/maps"
-printf future >"$release/art/maps/extra.bin"
-tar -czf "$root/archive" -C "$root" "$asset"
+cp build/nazorashi "$release/nazorashi"
+cp build/libwgpu_native.so "$release/"
+mkdir -p "$release/fonts/more"
+printf future >"$release/fonts/more/extra.bin"
+tar -czf "$root/archive" -C "$root" "$asset/build/nazorashi" "$asset/build/nazorashi-engine" "$asset/build/nazorashi-catalog" "$asset/build/nazorashi-transfer" "$asset/build/fonts" "$asset/build/libwgpu_native.so"
 digest=$(sha256sum "$root/archive" | cut -d ' ' -f 1)
 bytes=$(stat -c %s "$root/archive")
 jq -n --arg digest "sha256:$digest" --argjson bytes "$bytes" '{
@@ -98,7 +99,8 @@ reject update-apply 9.8.7
 ) 9>"$data/maintenance.lock"
 test "$("$engine" update-apply 9.8.7)" = "$lib/nazorashi"
 test "$("$engine" update-version)" = 9.8.7
-test "$(cat "$lib/art/maps/extra.bin")" = future
+test "$(cat "$lib/fonts/more/extra.bin")" = future
+cmp build/libwgpu_native.so "$lib/libwgpu_native.so"
 test "$("$lib/../.nazorashi-previous-$version/nazorashi-engine" update-version)" = "$version"
 cp "$source_engine" "$lib/nazorashi-engine"
 touch "$lib/../.nazorashi-previous-$version/keep"

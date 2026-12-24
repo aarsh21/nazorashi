@@ -4,9 +4,9 @@ Section: games
 Priority: optional
 Architecture: @ARCH@
 Maintainer: Nazorashi local build <nazorashi@localhost>
-Depends: libc6 (>= 2.36), libadwaita-1-0 (>= 1.6), libgtk-4-1 (>= 4.16), libglib2.0-0t64, libglib2.0-bin, libgdk-pixbuf-2.0-0, libpango-1.0-0, libpangocairo-1.0-0, libcairo2
-Recommends: curl, ca-certificates, xdg-utils, wine
-Suggests: libarchive-tools, winetricks, rclone, gamemode, mangohud, gamescope, util-linux
+Depends: libc6 (>= 2.38), libgcc-s1, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b, libfontconfig1, libfreetype6, libglib2.0-bin, libvulkan1, mesa-vulkan-drivers | vulkan-icd
+Recommends: curl, ca-certificates, wine
+Suggests: xdg-utils, libarchive-tools, winetricks, rclone, gamemode, mangohud, gamescope, util-linux
 Description: Desktop game launcher and Windows installer for Linux
  Manage a local library, scan for installers, run setup under Wine,
  and play native Linux and Windows games.

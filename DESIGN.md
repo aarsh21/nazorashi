@@ -1,81 +1,79 @@
 # Nazorashi design rules
 
-Adapted from Open Factor’s guidance on page structure, everyday interactions, typography, touch and motion. Nazorashi owns its colors, artwork and type choices. Keep them in its shared styles. Use the native Linux theme for light and dark preferences.
+Nazorashi is a game library with the calm of a good developer tool: a quiet frame, dense lists, precise type, and game artwork as the hero. It keeps its own identity through the vermilion accent and the sun-and-hill mark. The window is drawn with Blood’s `ui`, and the colors, faces and sizes live in `desk/app/src/palette.blood`.
 
-## The page is the surface
+## Frame
 
-Place content on the page. Group related items with aligned text, size, space and at most one hairline. Avoid outlines on controls, boxes around sections, nested fills and decorative shadows. Reserve elevation for floating controls, dialogs and menus. Keep keyboard focus unmistakable.
+The window is a deep neutral canvas. The current screen is one inset panel, 8 pt from the window’s top, right and bottom edges, with a radius of 10 and one hairline border. Clip content to the panel and let artwork fill it up to the rounded edge.
 
-Let one edge-to-edge area carry the screen’s subject. In the library, lead with the selected game’s wide artwork, running up behind the header, and keep its title and actions readable over any picture in both themes. In the installer, lead with the current step. Use the player’s own titles and artwork. Covers are images with a title below, without a second container around them.
+A 248 pt sidebar sits directly on the canvas without a border. From top to bottom it holds:
 
-Keep a common text gutter and let selection feedback reach the edges of a row. Let layouts reflow as windows narrow or text grows. Keep names readable, offer the full value when truncated and reserve space for images and changing numbers.
+1. The mark and name.
+2. A search row that opens the command palette and shows `Ctrl K` in mono.
+3. Library, Add games and Settings.
+4. The games, most recent first, as 30 pt rows with a radius of 6, a tiny cover, the title, and a dot while running.
 
-## Artwork and type
+Below 960 pt of window width, hide the sidebar and show the same navigation in a slim top row. Ctrl+B toggles the sidebar.
 
-Use a single object to explain an empty screen. The cartridge belongs to the library, the disc to installation and the lens to search. The three share a mountain print and translucent red details. Leave space around them and keep them crisp on both light and dark surfaces. Once the player has games, give their covers priority.
+The command palette opens with Ctrl+K as a floating sheet near the top of the window, about 600 pt wide. It has one field, then matching games and actions. Arrows move, Enter runs and Escape closes.
 
-Use a clean sans serif with a restrained change of weight for titles. Keep the baseline and alignment consistent as the screen changes. Avoid handwritten headings, oversized instructional diagrams and repeated calls to action.
+## Color
+
+| Role | Dark | Light |
+| --- | --- | --- |
+| Canvas | `0A0A0A` | `F5F5F5` |
+| Panel | `141414` | `FFFFFF` |
+| Raised | `1C1C1C` | |
+| Ink | `EDEDED` | `171717` |
+| Soft ink | `A0A0A0` | `666666` |
+| Hairline | white at 9% | black at 10% |
+
+Use vermilion only for Play, selection, switches that are on, and running state.
+
+## Type
+
+| Face | Use |
+| --- | --- |
+| Geist Serif | Game titles and the one large heading of a screen, 40 to 72 pt. It has one weight, regular. |
+| Geist | Everything else. 13 to 14 pt in controls and lists. |
+| Geist Mono | Playtime, counts, dates, sizes, versions, paths and key hints. 12 to 12.5 pt. |
+
+## Controls
+
+Controls are 32 to 36 pt tall with a radius of 8. Play is the exception at 44 pt. Do not put cards or boxes around sections inside the panel. A hairline between groups is enough. Reserve shadows for things that float, such as the command palette, dialogs and messages. Make the full target interactive and keep keyboard focus unmistakable.
 
 ## One next action
 
-Open a game’s details in place of the results, not over them. Lead with its title, then its screenshots, then the text. Reserve each screenshot’s space before it loads, and show the preview at once while the full image arrives.
+Give one action visual priority at each step. A selected game offers Play. An empty library offers Add games. A setup file offers Install, then its progress, then the installed game.
 
-Give one action visual priority at each step. A selected game offers Play. An empty library offers Add game. An installer advances from choosing a file to running setup to adding the installed game. Keep occasional actions easy to find in a quiet row or menu.
+Omit actions that cannot work. If something missing blocks the main task, name it and offer a way forward. Show progress where the action started. Preserve the search, selection and scroll position across refreshes. Escape dismisses the current layer.
 
-Omit actions that cannot work. If a missing prerequisite blocks the main task, name it and offer a way forward. Show progress where the action started. Preserve the current query, selection and scroll position across refreshes. Avoid modal stacks. Escape should dismiss the current layer and return focus to its trigger.
+Lead the library and the game page with the game’s wide artwork, and keep its title and actions readable over any picture in both themes. Covers are images with a title below and no container around them. Reserve space for images before they load. Keep long names readable.
 
-Keep active transfers visible across tabs in one quiet row. Show the game title, measured progress, speed and peer count. Offer Pause during a transfer, Resume while paused and Review installer on completion. Confirm the destination before connecting to peers. Never start an installer from a completed download without an explicit action. Keep the queue, links, file choice and limits in one Downloads dialog, where Escape steps back before it closes. Offer to clean up installer files only after the game is in the library, and name the exact folder.
+## Library, adding games and settings
 
-## Updates
+Import nothing unasked. Leave a possible game unticked, say why it was recognized, and keep the player’s ticks when looking again.
 
-Never open an update or its notes without being asked. Announce a ready version once, in one toast, and leave a small dot on the mark until it is installed. Hold the toast while a game runs. After a version changes, offer its notes in one toast.
+Install runs the setup, then adds the game by itself. Ask which program starts the game only when several could. Give each game its own Windows folder by default. Ask before anything that deletes files or could lose progress, name what is affected, and give keyboard focus to the safe choice. Keep removing a library entry separate from deleting files.
 
-Keep everything about versions in one dialog. Lead with the version, then what changed, then one action: check, download, restart or open the release page. Name whatever blocks a restart and enable the action when it clears. Download in the background, but restart only when the player asks. Once an update is being installed, hold launches and closing until it succeeds or fails.
-
-After a failure, keep the current version working, keep the reason visible and offer the step that recovers. Copies managed by the system name the package manager instead of offering a download.
-
-## Settings
-
-Keep settings on one page with plain text categories and one column of rows. Put each control on the right edge. Save every change at once and return the control to its old value if saving fails. Let a pointer choice of theme sweep the new look out from its preview. Switch at once for the keyboard.
-
-## Library and installation
-
-Install runs the setup and the game is added by itself. Ask which program starts the game only when several could fit. Give each game its own prefix, and keep the choice of another one under Advanced. Say what is happening in honest words: getting Windows ready, following the setup window, then finishing.
-
-Show the estimated download size and available space together at confirmation. Refresh the comparison when the destination changes. Keep file selection available when a smaller download might fit.
-
-If a saved download list cannot be read, preserve the file and tell the user where to find it. Show any limit on saving changes in Downloads until it is resolved.
-
-Keep Stop in the same place as Play while a game runs. Ask before stopping a game or installer, explain what could be lost and give keyboard focus to the option that keeps it running.
-
-Keep games found on the computer to one quiet count that opens the review list. Never raise a notice or import anything unasked. Reserve the count's place so its arrival moves nothing, and keep Add game first in an empty library. Leave a possible game unticked, say why each game was recognized and keep the player's ticks when looking again. Keep automatic looking and saved folders one step inside Import games.
-
-Keep advanced controls close to the action they affect. Show the selected runner and the options that apply to that game. Keep the last launch log available without putting technical output in the main view.
-
-For moves, restores and installer cleanup, show what will change before asking for confirmation. Preserve selections after an error. Only offer cleanup for an installer the user reviewed. Keep game saves, downloaded files and library records distinct.
+Keep settings on one page in one column of rows, with each control on the right edge. Save every change at once.
 
 ## Words and numbers
 
-Use one large name or figure to answer the screen’s main question. Keep supporting text quiet, align units with values and use tabular figures for time and changing counts. Format dates naturally, including Today and Yesterday. Use the user’s locale for numbers and plurals.
+Use plain sentence case and short verbs. Skip slogans, tips, praise, scolding and subtitles that repeat the heading. An empty state needs a heading, at most one useful sentence and one action. An error names the step that failed and how to recover.
 
-Use plain sentence case and short verbs. Skip subtitles that repeat the heading, tips, slogans, praise and scolding. An empty state needs a heading, at most one useful sentence and one action. An error should identify the failed step and how to recover. Keep technical output available on request.
+Show only real library and process state. Keep unknown playtime, missing artwork and unavailable details distinguishable from real values. Never show invented data. Format dates naturally, including Today and Yesterday.
 
-Use actual library and process state. Unknown playtime, missing art and unavailable metadata must remain distinguishable from real values. Preserve entered values when a save fails. Confirm success only after persistence succeeds. Reflect edits everywhere immediately and offer undo for reversible changes. Keep removing a library entry separate from deleting game files.
+## Motion
 
-## Input and motion
+Anything the keyboard triggers is instant. Pointer actions may move for 180 to 260 ms with a strong ease-out, such as `cubic-bezier(.23,1,.32,1)`. Animate only transform and opacity, and let every movement be interrupted. Never scale from zero or ease in.
 
-Use native controls, dialogs, keyboard shortcuts and accessible names. Make the full target interactive. Give drag and drop a keyboard and file chooser equivalent. Keep search, active filters and Clear easy to find. Loading results should never move focus or replace newer input.
-
-Anything the keyboard triggers is immediate: arrow keys, typing, Enter, Escape and tab shortcuts never animate. Pointer actions and rare moments can be expressive. Give each screen one signature moment, such as artwork arriving after an import, a game page rising beneath its hero, or a new theme sweeping across the window.
-
-Things arrive and leave with `cubic-bezier(.23,1,.32,1)` over 180–260 ms and leave a little faster. Things that move on screen use `cubic-bezier(.77,0,.175,1)` over 250 ms. Large surfaces use `cubic-bezier(.32,.72,0,1)` over 350–450 ms. A press scales to .97 over 140 ms. Keep timed progress linear. Never scale from zero or ease in.
-
-Use one entrance per container. When several items arrive together, stagger only the first eight, with shrinking gaps and under 300 ms in total. Motion can always be interrupted, never blocks a click and never delays the first frame. Animate only transform and opacity, and run nothing while the window is idle. When animations are off, drop movement and keep state changes, focus, progress and short fades.
+Give each screen one signature moment. Never delay the first frame or block a click. Run nothing while the window is idle. When the desktop turns animations off, drop movement and keep state changes and focus.
 
 ## Review the running app
 
-- Try an empty library, one game, many games, long titles, missing art and an offline catalog.
-- Check small and large windows, both themes, normal and enlarged text, right-to-left layout and reduced motion.
-- Complete the main flows with a keyboard. Test cancel, repeated actions, a missing file, missing Wine and a failed save.
-- Check on X11 and Wayland. Verify assistive technology separately before claiming support.
+- Try an empty library, one game, hundreds of games, long titles, missing artwork and no network.
+- Check wide windows and windows below 960 pt, in both themes and with reduced motion.
+- Complete the main flows with only the keyboard. Test cancel, repeated actions, a missing file, missing Wine and a failed save.
+- Check on Wayland and X11. Verify assistive technology separately before claiming support.
 - Remove anything that competes with the next action. If a flourish slows a common task, simplify it.

@@ -1,14 +1,13 @@
-# The Blood UI window
+# The Nazorashi window
 
-This is Nazorashi's window built with Blood's own GPU toolkit, `ui`. It runs beside the GTK window in `gui/` and uses the same library, settings, engine and catalog.
+This is the app’s window, written in Blood with Blood’s own GPU toolkit, `ui`. It uses the library in `engine/` and draws through Vulkan.
 
-To build it, install Clang and unpack a [wgpu-native v29 release](https://github.com/gfx-rs/wgpu-native/releases), then run:
+From the project root, `make` builds it as `build/nazorashi`. The first build downloads a pinned wgpu-native release and checks its SHA-256 checksum. To use your own copy of wgpu-native v29, give its absolute path:
 
 ```sh
-make desk WGPU_NATIVE=/path/to/wgpu-native
-build/nazorashi-desk
+make WGPU_NATIVE=/path/to/wgpu-native
 ```
 
-It needs a Vulkan driver. The program finds `libwgpu_native.so` in the folder you built it with, so it can't be packaged yet.
+`make` puts `libwgpu_native.so` and the `fonts` folder beside the program. Keep them together: the program looks for both in its own folder.
 
-`pkg/` holds the `ui`, `image`, `abi` and `verify` packages from Blood 0.0.22 without their tests. They are copied because a program that takes `ui` as a Blood dependency doesn't link on Linux with that version.
+`app/` holds Nazorashi’s code. `pkg/` holds the `ui`, `image`, `abi` and `verify` packages from Blood 0.0.22 without their tests. They are copied because a program that takes `ui` as a Blood dependency doesn’t link on Linux with that version. Don’t edit them.

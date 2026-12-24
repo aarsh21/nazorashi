@@ -6,6 +6,9 @@ if test "$(id -u)" -ne 0; then sh tests/bootstrap.sh; fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 tar -xzf "dist/$archive.tar.gz" -C "$stage"
+tar -tzf "dist/$archive.tar.gz" >"$stage/files"
+sed -n 1p "$stage/files" | grep -Fxq "$archive/build/libwgpu_native.so"
+for image in cartridge disc lens; do grep -Fxq "$archive/build/art/$image.png" "$stage/files"; done
 cd "$stage/$archive"
 prefix="$stage/Install Root"
 mkdir -p "$prefix/bin"
@@ -13,13 +16,21 @@ ln -s unrelated "$prefix/bin/nazorashi"
 if make install PREFIX="$prefix" BLOOD=false >"$stage/collision" 2>&1; then exit 1; fi
 test "$(readlink "$prefix/bin/nazorashi")" = unrelated
 rm "$prefix/bin/nazorashi"
+mkdir -p "$prefix/lib/nazorashi/art"
+touch "$prefix/lib/nazorashi/art/cartridge.png"
 make install PREFIX="$prefix" BLOOD=false
 desktop-file-validate "$prefix/share/applications/io.github.nazorashi.Nazorashi.desktop"
 test -x "$prefix/bin/nazorashi"
 test -f "$prefix/share/icons/hicolor/scalable/apps/io.github.nazorashi.Nazorashi.svg"
-for image in cartridge disc lens; do
-    cmp "build/art/$image.png" "$prefix/lib/nazorashi/art/$image.png"
+cmp build/libwgpu_native.so "$prefix/lib/nazorashi/libwgpu_native.so"
+test ! -e "$prefix/lib/nazorashi/art"
+for font in build/fonts/*; do
+    test ! -f "$font" || cmp "$font" "$prefix/lib/nazorashi/fonts/${font##*/}"
 done
+readelf -d "$prefix/lib/nazorashi/nazorashi" | grep -E 'R(UN)?PATH' | grep -Fq '[$ORIGIN]'
+LC_ALL=C ldd -r "$prefix/lib/nazorashi/nazorashi" >"$stage/libraries" 2>&1
+grep -Fq "$prefix/lib/nazorashi/libwgpu_native.so" "$stage/libraries"
+if grep -E 'not found|undefined symbol' "$stage/libraries"; then exit 1; fi
 for notice in packaging/notices/*; do
     cmp "$notice" "$prefix/share/licenses/nazorashi/${notice##*/}"
 done
