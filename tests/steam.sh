@@ -118,8 +118,21 @@ for attempt in $(seq 1 50); do
     test "$attempt" -lt 50 || fail 'The game was not added'
     sleep 0.1
 done
+id=$("$engine" list | jq -r '.[0].id')
+"$engine" art "$id" '' '' 7 >/dev/null
+before=$(asked 'appid%22%3A7%7D')
+press F5
+sleep 0.5
+activate details
+expect_file "$cache/details-7.json"
+expect_asked 'appid%22%3A7%7D' $((before + 1))
+sleep 0.5
+press Escape alt+Return
+sleep 0.5
+press Escape
+expect_asked 'appid%22%3A7%7D' $((before + 1))
 activate quit
 timeout 8 tail --pid="$pid" -f /dev/null
 wait "$pid"
 if find "$cache" -name '*.part' | grep -q .; then fail 'Partial downloads were left behind'; fi
-echo 'Steam genres, details, screenshots, zoom, stepping, focus return, retry, late answers and adding a game passed.'
+echo 'Steam genres, details, screenshots, zoom, stepping, focus return, retry, late answers, adding a game and its kept details passed.'

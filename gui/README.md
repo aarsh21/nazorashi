@@ -28,6 +28,7 @@ Discover also needs `curl`, found on `PATH`.
 | `src/find.blood` | Steam addresses and answers, with tests |
 | `src/discovery_data.blood` | Steam genres, details, descriptions and screenshot names, with tests |
 | `src/discovery.blood` | the genre filter, the Steam details page and the screenshot viewer |
+| `src/game_page.blood` | the page for a game in the library: what it is, screenshots, facts and actions |
 | `src/repack.blood` | FitGirl listing validation, version details and cover keys |
 | `src/transfer.blood` | Download confirmation, destination and the row at the bottom of the window |
 | `src/download.blood` | the download queue, its saved record, limits and helper processes, with tests |
@@ -100,6 +101,11 @@ Steam is available for store searches, covers and matching existing installers o
 
 ## Game details
 
+Details on the chosen game, in its menu or with Alt+Enter, opens its page. Esc returns to the same place in the library.
+- The description, screenshots and facts come from Steam by the game's `appid`, only when `online_art` is on. The answer is kept in `$XDG_CACHE_HOME/nazorashi/steam/details-APPID.json`, so the page opens at once later and works offline. After seven days it is asked for again in the background.
+- Unknown facts are left out. Size on disk is measured with `du`, and never for shared places such as Downloads or the home folder.
+- The page is built the first time it opens. It rises and screenshots grow into the viewer on a click. The keyboard opens both at once.
+
 The game menu opens Launch options in the edit dialog. The `launch` and `cwd` fields default to empty strings for older library entries. The engine validates launch syntax and prepares the command. When the working directory is blank the game starts beside its executable.
 
 While a game runs, Play becomes Stop. The installer page offers Stop installer. Both confirm first and default to keeping it running, because unsaved progress can be lost and a stopped installer can leave incomplete files. The engine accepts or refuses `stop`, and the original `play` or `install` process exits with code 3 once it ends. A requested stop shows a short notice instead of a failure. If the process ends while the confirmation is open, the confirmation closes. A refusal, or no exit within 20 seconds, says so and brings Stop back.
@@ -135,7 +141,7 @@ The engine checks, downloads, verifies and swaps versions. The window runs one u
 Arrows and Enter on the shelf, type to search, Ctrl+F find, Ctrl+N add, Ctrl+O choose an installer,
 Ctrl+D favorite, Ctrl+I import, Ctrl+L collections, Ctrl+U updates, Ctrl+comma settings, Ctrl+B back up saves, Ctrl+E or F2 edit, Delete remove, F5 refresh, Ctrl+1 to Ctrl+3 switch tabs, Ctrl+Q quit.
 In Discover, Enter searches, Down moves to the results and Enter uses the chosen one.
-Alt+Enter opens Steam details. There, Up, Down, Page Up, Page Down, Home and End scroll, and Esc returns to the results.
+Alt+Enter opens a game's page, or Steam details in Discover. There, Up, Down, Page Up, Page Down, Home and End scroll, and Esc returns to the results.
 In a screenshot, Left and Right step, + and - zoom, arrow keys pan while zoomed, and Esc returns to its preview.
 
 ## Closing
