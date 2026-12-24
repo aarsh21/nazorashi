@@ -76,10 +76,11 @@ priv fn radio(mut v: ui.View<Msg>, on: bool, c: Ink) {
 priv fn tile(s: S, mut v: ui.View<Msg>, c: Ink, key: str, text: str, tall: f32, on: bool, edged: bool, move msg: Msg, picture: |mut ui.View<Msg>, f32| -> ()) {
     let w = tile_width(s)
     let ring = v.style(ui.Style {
-        radius: 17.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }),
+        radius: 17.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }),
         transition: .Curve(ui.motion.SWIFT.enter),
     })
-    v.col(key, ui.Box { w: .Fixed(w), gap: 12.0 }) { mut v =>
+    let ground = v.style(ui.Style { squircle: true, radius: 17.0, ..row_style(c, s.dark()) })
+    v.col(key, ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 }, style: ground }) { mut v =>
         v.on_click(move msg)
         v.col("ring", ui.Box { pad: ui.Insets.all(EDGE), style: ring }) { mut v =>
             let inner = w - EDGE * 2.0
@@ -140,7 +141,7 @@ priv fn sizes(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn row_style(c: Ink, dark: bool) -> ui.Style {
-    ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if dark { c.raise } else { c.hover }), pressed_bg: .Some(if dark { c.sheet } else { c.press }), transition: .Curve(ui.motion.SWIFT.enter) }
+    ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if dark { c.sheet } else { c.hover }), pressed_bg: .Some(if dark { c.raise } else { c.press }), transition: .Curve(ui.motion.SWIFT.enter) }
 }
 
 priv fn toggle(s: S, mut v: ui.View<Msg>, c: Ink, name: str, text: str, note: str, on: bool) {
@@ -198,7 +199,7 @@ pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
             v.col("page", ui.Box { w: .Fixed(page_width(s) + SIDE * 2.0) }) { mut v =>
                 heading(mut v, "appearance", "Appearance", c)
                 themes(s, mut v, c)
-                v.spacer("air", .Fixed(1.0), .Fixed(20.0))
+                v.spacer("air", .Fixed(1.0), .Fixed(10.0))
                 title(mut v, "size-name", "Cover size", "", c)
                 sizes(s, mut v, c)
                 heading(mut v, "library", "Library", c)
