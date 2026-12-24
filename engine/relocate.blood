@@ -134,11 +134,7 @@ priv fn cleanup_plan(setup: str) -> CleanupPlan needs { std.sys.Fs, std.sys.Env 
             fail EngineError { text: "This folder is used by ${g.title}." }
         }
     }
-    for meta in library_load_meta(library_state_paths()?)? {
-        if within(meta.saves, dir) || within(meta.remote, dir) {
-            fail EngineError { text: "This folder is used for game saves." }
-        }
-    }
+    protect_saves(dir)?
     let folder_identity = identity_at(dir)?
     let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail EngineError { text: "Could not read the installer folder." } }
     let spec = "$folder_identity|${identity_at(file)?}"

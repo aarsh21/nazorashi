@@ -639,6 +639,8 @@ pub fn runtime_cli(args: Vec<str>) -> bool
     if args[0] == "runtime-save" {
         if args.len() != 3u64 { fail EngineError { text: "Usage: runtime-save ID JSON" } }
         let storage = storage_paths()?
+        let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
+        defer std.sys.Fs.close_quiet(move gate)
         let games = load_games(storage)?
         let _ = require_game(games, args[1])?
         let config = parse_runtime_config(args[2])?

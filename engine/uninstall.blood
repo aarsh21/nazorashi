@@ -124,6 +124,13 @@ priv fn uninstall_prefix(storage: Storage, g: Game) -> str needs { std.sys.Fs } 
     prefix
 }
 
+priv fn uninstall_windows(storage: Storage, g: Game, target: str, config: RuntimeConfig) -> std.sys.Command
+    needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
+    let program = g.clone()
+    program.path = target.clone()
+    windows_base_command(program, config, parent_dir(target), uninstall_prefix(storage, g)?)?
+}
+
 priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> UninstallPlan needs { std.sys.Fs, std.sys.Env } {
     if protected_path(g.path) { return unavailable("This program is in a protected location. Use its package manager or remove the library entry.") }
     let resolved = std.sys.Fs.resolve(g.path) catch { std.sys.IoError { .. } => return unavailable("The game file is missing. You can remove the library entry.") }
@@ -142,6 +149,7 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
         }
     }
     if standalone { return removal_target(g, "trash", g.path, file) }
+    protect_saves(root) catch { EngineError { text } => return unavailable(text) }
     let windows = is_windows_path(g.path)
     let entries = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => return unavailable("The game folder can't be read.") }
     let uninstaller = ""
@@ -154,11 +162,15 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
     }
     if !uninstaller.is_empty() {
         if uninstaller == g.path { return unavailable("The library entry already points to an uninstaller.") }
-        if windows {
-            if find_wine().is_none() { return unavailable("Install Wine to run this game's uninstaller.") }
-            let _ = uninstall_prefix(storage, g) catch { EngineError { text } => return unavailable(text) }
+        let plan = removal_target(g, if windows { "wine" } else { "native" }, uninstaller, file)
+        if plan.kind == "wine" {
+            let config = load_runtime_config(g.id) catch { EngineError { text } => return unavailable(text) }
+            let cmd = uninstall_windows(storage, g, uninstaller, config) catch { EngineError { text } => return unavailable(text) }
+            let runner = std.sys.Fs.stat(cmd.program) catch { std.sys.IoError { .. } => return unavailable("The selected runner is missing.") }
+            let identity = "${plan.token}|${std.json.encode(config.runner)}|${cmd.program}|${runner.dev}:${runner.inode}:${runner.changed.ns}"
+            plan.token = std.enc.hex_32(std.hash.blake3(identity))
         }
-        return removal_target(g, if windows { "wine" } else { "native" }, uninstaller, file)
+        return plan
     }
     if matches_install(root, g) {
         return removal_target(g, "folder", root, file)
@@ -169,7 +181,7 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
 priv fn execute_uninstall(plan: UninstallPlan, g: Game, storage: Storage) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { EngineError } {
     let dir = parent_dir(plan.path)
     let cmd = if plan.kind == "wine" {
-        wine_command(uninstall_prefix(storage, g)?, plan.path, dir)?
+        uninstall_windows(storage, g, plan.path, load_runtime_config(g.id)?)?
     } else if plan.kind == "native" {
         native_command(plan.path, dir)
     } else {

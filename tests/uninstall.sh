@@ -56,6 +56,24 @@ plan none
 ln -s /usr/bin/true "$dir/uninstall"
 plan none
 rm "$dir/uninstall"
+mkdir "$dir/saves"
+printf saved > "$dir/saves/slot"
+cp /usr/bin/true "$root/Other"
+add "$root/Other" Other
+other=$id
+id=$main
+plan folder "$dir"
+"$engine" library-save "$other" "$(jq -cn --arg path "$dir/saves" '{saves:$path}')"
+refuse "$token" 'save'
+plan none
+ln -s "$dir/saves" "$root/save-link"
+"$engine" library-save "$other" "$(jq -cn --arg path "$root/save-link" '{remote:$path}')"
+plan none
+test "$(cat "$dir/saves/slot")" = saved
+"$engine" remove "$other"
+"$engine" library-save "$main" "$(jq -cn --arg path "$dir/saves" '{remote:$path}')"
+plan none
+"$engine" library-save "$main" '{}'
 plan folder "$dir"
 finish
 test -x "$XDG_DATA_HOME/Trash/files/Far Shore/bin/launch"
@@ -135,3 +153,42 @@ plan wine "$dir/Unins000.EXE"
 finish
 test ! -e "$dir/Play.exe" && test -d "$root/Prefix"
 echo 'Wine uninstall used the registered prefix, game folder and correct program.'
+touch "$dir/Play.exe"
+add "$dir/Play.exe" Windows "$root/Prefix"
+plan wine "$dir/Unins000.EXE"
+cp "$root/bin/wine" "$root/bin/custom-wine"
+printf '%s\n' 'touch "$HOME/custom-used"' >>"$root/bin/custom-wine"
+config=$("$engine" runtime-list "$id" | jq -c --arg runner "$root/bin/custom-wine" '.config | .runner = $runner')
+"$engine" runtime-save "$id" "$config"
+refuse "$token" 'target changed'
+rm "$root/bin/custom-wine"
+plan none
+mv "$root/bin/wine" "$root/bin/custom-wine"
+printf '%s\n' 'touch "$HOME/custom-used"' >>"$root/bin/custom-wine"
+PATH="$root/bin" "$engine" uninstall-plan "$id" | jq -e '.kind == "wine"' >/dev/null
+plan wine "$dir/Unins000.EXE"
+finish
+test -f "$HOME/custom-used"
+echo 'Save folders, local backups and runner changes are protected. Custom Wine uninstall passed.'
+touch "$dir/Play.exe"
+add "$dir/Play.exe" Proton "$root/Prefix"
+mkdir "$root/Proton build"
+cp /usr/bin/true "$root/Proton build/proton"
+cat > "$root/bin/umu-run" <<'SH'
+#!/bin/sh
+set -eu
+test "$WINEPREFIX" = "$HOME/Prefix"
+test "$PROTONPATH" = "$HOME/Proton build"
+test "$PWD" = "$HOME/Another Game"
+test "$#" = 1 && test "$1" = "$PWD/Unins000.EXE"
+test -z "${WRAPPED-}"
+rm ./Play.exe
+SH
+chmod +x "$root/bin/umu-run"
+"$engine" edit "$id" "$dir/Play.exe" Proton "$root/Prefix" "" "WRAPPED=yes %command% --fullscreen" "$root"
+cfg=$(printf '%s' "$config" | jq -c --arg runner "$root/Proton build/proton" '.runner = $runner')
+"$engine" runtime-save "$id" "$cfg"
+plan wine "$dir/Unins000.EXE"
+finish
+test ! -e "$dir/Play.exe"
+echo 'Proton uninstall used the selected umu runner without game wrappers or launch options.'

@@ -175,7 +175,9 @@ Put environment variables first. Use `%command%` once, as a separate word, to pl
 
 **Remove from library…** forgets the entry, including its options and playtime. It leaves the files in place.
 
-**Uninstall…** shows the exact path and asks for confirmation. Quit the game first. If Nazorashi finds a single recognized uninstaller next to the game or above a binary subfolder, it can run that program in its own folder with the registered Wine prefix where applicable. Game launch options do not apply. Review the path and back up saves first. An uninstaller can permanently delete files.
+**Uninstall…** shows the exact path and asks for confirmation. Quit the game first. If Nazorashi finds a single recognized uninstaller next to the game or above a binary subfolder, it can run that program in its own folder. Windows uninstallers use the game’s selected Wine or Proton runner and prefix. Game launch options do not apply. Review the path and back up saves first. An uninstaller can permanently delete files.
+
+If a game folder contains a configured save or local backup location, move those files and update the location before uninstalling. This check only covers locations registered with Nazorashi.
 
 For a standalone AppImage, Nazorashi offers to move just that file to Trash. For a dedicated folder under Games, Program Files, Program Files (x86) or a Wine C: drive, the folder name must match the title or executable name. Moving the folder to Trash includes everything inside it. You can restore it with your file manager and add the game again. If Trash is unavailable, the operation stops. Nazorashi refuses ambiguous, protected or shared locations and keeps the entry on failure or if the game executable remains.
 

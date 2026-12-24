@@ -256,6 +256,18 @@ priv fn library_lock_meta(state: LibraryState) -> std.os.Fd
     move fd
 }
 
+priv fn protect_saves(dir: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    for meta in library_load_meta(library_state_paths()?)? {
+        for path in [meta.saves.clone(), meta.remote.clone()] {
+            if !std.path.is_abs(path) { continue }
+            let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+            if within(path, dir) || within(real, dir) {
+                fail EngineError { text: "This folder contains game saves or backups. Move them and update the save location first." }
+            }
+        }
+    }
+}
+
 priv fn library_save_meta(id: str, raw_json: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     library_valid_id(id)?
     if raw_json.len() > 1048576u64 || has_nul(raw_json) {
@@ -702,6 +714,8 @@ pub fn library_cli(args: Vec<str>) -> bool
     }
     if cmd == "library-save" {
         if args.len() != 3u64 { fail EngineError { text: "Usage: library-save ID JSON_METADATA" } }
+        let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
+        defer std.sys.Fs.close_quiet(move gate)
         library_save_meta(args[1], args[2])?
         return true
     }
