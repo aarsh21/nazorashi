@@ -29,8 +29,8 @@ pub fn ink_of(dark: bool) -> Ink {
     if dark {
         return Ink {
             paper: rgb(0x131210), sheet: rgb(0x1C1A18), raise: rgb(0x23211E), ink: rgb(0xF4F1EC), soft: rgb(0xA39C92),
-            rule: ui.Color.from_rgb(0xFFF6E8, 0.10), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
-            hover: ui.Color.from_rgb(0xFFF6E8, 0.07), press: ui.Color.from_rgb(0xFFF6E8, 0.12), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
+            rule: ui.Color.from_rgb(0xFFF6E8, 0.035), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
+            hover: ui.Color.from_rgb(0xFFF6E8, 0.02), press: ui.Color.from_rgb(0xFFF6E8, 0.045), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
         }
     }
     Ink {

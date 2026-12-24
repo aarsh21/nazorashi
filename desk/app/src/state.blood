@@ -9,6 +9,7 @@ pub enum Msg {
     Pick { id: str }
     Open { id: str }
     Step { by: i64 }
+    Scroll { pages: f32 }
     Enter
     Back
     Play
@@ -76,6 +77,7 @@ pub struct S {
     pub tall: f32 = 860.0
     pub scroll_to: Option<f32> = .None
     pub scrolled: bool = false
+    pub place: f32 = 0.0
     pub busy: u64 = 0
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}

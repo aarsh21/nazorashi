@@ -24,6 +24,8 @@ priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
 priv fn keys(s: S, mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { cmd: true }
     v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.PageDown, ui.Mods {}, .Scroll { pages: 0.8 })
+    v.key(.PageUp, ui.Mods {}, .Scroll { pages: 0.0 - 0.8 })
     v.key(.Char { ch: '1' }, ctrl, .Go { tab: .Library })
     v.key(.Char { ch: '2' }, ctrl, .Go { tab: .Install })
     v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
@@ -33,6 +35,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
         v.key(.Left, ui.Mods {}, .Page { msg: .Turn { by: 0 - 1 } })
         v.key(.Right, ui.Mods {}, .Page { msg: .Turn { by: 1 } })
     }
+    if s.tab == .Install { install_keys(s, mut v) }
     if s.tab == .Library {
         v.key(.Down, ui.Mods {}, .Step { by: s.columns.to_i64() })
         v.key(.Up, ui.Mods {}, .Step { by: 0 - s.columns.to_i64() })
@@ -60,6 +63,7 @@ priv fn slow(req: Req) -> bool {
 
 priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let s = S {}
+    s.install.home = std.sys.Env.var("HOME") ?? ""
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
     if s.settings.theme == "system" { s.system_dark = system_is_dark() }
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
@@ -85,28 +89,31 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
     }
 }
 
-priv fn scrolled(mut r: ui.app.Runner<Win, Msg>, tab: Tab) -> bool {
-    let name = match tab {
+priv fn screen_id(tab: Tab) -> ui.Id {
+    ui.key("root").child(match tab {
         .Library => "library",
         .Page => "page",
         .Install => "install",
         .Settings => "settings",
-    }
-    let .Some(at) = r.find_slot(.Main) else { return false }
-    let below = false
+    })
+}
+
+priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, tab: Tab) -> f32 {
+    let .Some(at) = r.find_slot(.Main) else { return 0.0 }
+    let place: f32 = 0.0
     if r.take_slot(at) is .Some(w) {
-        below = w.session.scene.scroll_of(ui.key("root").child(name)) > 24.0
+        place = w.session.scene.scroll_of(screen_id(tab))
         r.restore_slot(at, move w)
     }
-    below
+    place
 }
 
 const FAR: f32 = 1000000.0
 
-priv fn scroll(mut r: ui.app.Runner<Win, Msg>, to: f32) {
+priv fn scroll(mut r: ui.app.Runner<Win, Msg>, tab: Tab, to: f32) {
     let .Some(at) = r.find_slot(.Main) else { return }
     if r.take_slot(at) is .Some(w) {
-        let id = ui.key("root").child("library")
+        let id = screen_id(tab)
         let now = w.session.scene.now_ns
         let _ = w.session.scene.eph.pan(id, to - w.session.scene.scroll_of(id), FAR, FAR, now, .None)
         r.restore_slot(at, move w)
@@ -145,10 +152,11 @@ priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: 
         }
         if s.scroll_to is .Some(to) {
             s.scroll_to = .None
-            scroll(mut r, to)
+            scroll(mut r, s.tab, to)
             fresh = true
         }
-        let below = scrolled(mut r, s.tab)
+        s.place = scroll_place(mut r, s.tab)
+        let below = s.place > 24.0
         if below != s.scrolled {
             s.scrolled = below
             fresh = true
