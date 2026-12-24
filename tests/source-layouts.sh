@@ -154,6 +154,18 @@ make_file "$XDG_CONFIG_HOME/lutris/games/shared.yml" "game:
 game_name: Lutris Shared
 "
 
+art="$steam/appcache/librarycache"
+make_file "$art/100_library_600x900.jpg" flat-cover
+make_file "$art/100_library_hero.jpg" flat-hero
+make_file "$art/202/library_600x900.jpg" folder-cover
+make_file "$art/202/library_hero.jpg" folder-hero
+make_file "$art/203/0123456789abcdef/library_capsule.jpg" old-cover
+make_file "$art/203/fedcba9876543210/library_capsule.jpg" new-cover
+touch -d '2020-01-01' "$art/203/0123456789abcdef/library_capsule.jpg"
+make_file "$art/203/aaaaaaaaaaaaaaaa/library_hero.jpg" hashed-hero
+make_file "$HOME/snap/steam/common/.local/share/Steam/appcache/librarycache/303/library_600x900.jpg" snap-cover
+make_file "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/appcache/librarycache/404_library_600x900.jpg" flatpak-cover
+
 snapshot() {
     for dir in "$HOME" "$alt1" "$alt2" "$custom" "$XDG_CONFIG_HOME/lutris"; do
         if test -d "$dir"; then
@@ -180,6 +192,19 @@ has_entry "$sources" "Heroic" "Heroic Linked" "$HOME/Games/Heroic/Heroic Linked/
 has_entry "$sources" "Heroic" "Flatpak Hero" "$HOME/Games/Heroic/Flatpak Hero/Flatpak.exe" "$HOME/Games/Heroic/Prefixes/Flatpak Prefix"
 has_entry "$sources" "GOG" "Shared GOG" "$HOME/GOG Games/Shared GOG/GOG.exe" "$HOME/GOG Games/Shared GOG/prefix"
 has_entry "$sources" "Lutris" "Lutris Shared" "$HOME/Lutris Shared/Lutris.exe" "$steam_prefix_100"
+has_art() {
+    printf '%s' "$1" | jq -e --arg appid "$2" --arg cover "$3" --arg hero "$4" \
+        "$entries_jq | any(.[]; .source == \"Steam\" and .appid == \$appid and .cover == \$cover and .hero == \$hero)" >/dev/null
+}
+check_art() {
+    has_art "$1" 100 "$art/100_library_600x900.jpg" "$art/100_library_hero.jpg"
+    has_art "$1" 202 "$art/202/library_600x900.jpg" "$art/202/library_hero.jpg"
+    has_art "$1" 203 "$art/203/fedcba9876543210/library_capsule.jpg" "$art/203/aaaaaaaaaaaaaaaa/library_hero.jpg"
+    has_art "$1" 303 "$HOME/snap/steam/common/.local/share/Steam/appcache/librarycache/303/library_600x900.jpg" ''
+    has_art "$1" 404 "$HOME/.var/app/com.valvesoftware.Steam/data/Steam/appcache/librarycache/404_library_600x900.jpg" ''
+    has_art "$1" 500 '' ''
+}
+check_art "$sources"
 no_compat_prefix "$sources"
 no_tool_title "$sources"
 no_under "$sources" "$steamapps/common/Proton - Experimental"
@@ -197,6 +222,7 @@ no_tool_title "$custom_report"
 
 expect_ok "$engine" discovery scan
 report=$(cat "$root/out")
+check_art "$report"
 has_entry "$report" "Steam" "Steam Windows" "$steamapps/common/Steam Windows/Steam Windows.exe" "$steam_prefix_100"
 has_entry "$report" "Steam" "Alt Quest" "$alt1apps/common/Alt Quest/Alt Quest.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-202"
 has_entry "$report" "Steam" "Snap Game" "$snapapps/common/Snap Game/Snap Game.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-303"
@@ -220,6 +246,14 @@ no_tool_title "$report"
 no_under "$report" "$library_common/Proton 9.0"
 no_under "$report" "$library_common/SteamLinuxRuntime_sniper"
 no_under "$report" "$library_common/Steam Runtime Content"
+
+steam_exe="$steamapps/common/Steam Windows/Steam Windows.exe"
+expect_ok "$engine" add "$steam_exe" 'Steam Windows' "$steam_prefix_100" '' '' '' Steam 100 ''
+expect_ok "$engine" add "$steam_exe" 'Steam Windows' "$steam_prefix_100" '' '' '' Steam 100 ''
+expect_ok "$engine" list
+jq -e '[.[] | select(.appid == "100")] | length == 1' "$root/out" >/dev/null
+expect_ok "$engine" discovery scan
+jq -e 'all(.games[]; .appid != "100")' "$root/out" >/dev/null
 
 snapshot > "$root/after.sha"
 cmp "$root/before.sha" "$root/after.sha"
