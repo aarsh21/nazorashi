@@ -133,7 +133,7 @@ The archive includes the four compiled executables, original illustrations, lice
 | Library, Install, Discover | Ctrl+1, Ctrl+2, Ctrl+3 |
 | Refresh | F5 |
 | Downloads | Ctrl+J |
-| Steam game details | Alt+Enter, then Esc to go back |
+| Game page, or Steam details in Discover | Alt+Enter, then Esc to go back |
 | Screenshots | Left and Right to step, + and - to zoom, arrow keys to pan while zoomed |
 | Quit | Ctrl+Q |
 
@@ -147,6 +147,7 @@ The archive includes the four compiled executables, original illustrations, lice
 - Covers and wide artwork arrive by themselves. For a game without them, Nazorashi asks Steam by its Steam ID, or sends its title and accepts only an exact match. The titles in the import list are sent too when you open it. File paths, playtime and your account are never sent. Turn **online_art** off in `settings.json` to stop this. Artwork you chose is never replaced.
 - Enter in the library search plays the selected game.
 - If a game doesn't start, the message gives the reason and one way forward, such as choosing an emulator.
+- Choose **Details** on a game in your library to see what it is, its screenshots, playtime, size on disk and facts from Steam. The page is kept, so it opens offline later.
 - On Steam, choose a genre beside the search field to narrow a search or the popular games. **View details** shows the full description, release, genres, systems, review score and screenshots. Select a screenshot to enlarge it, step through the rest and zoom in. Screenshots Steam marks as mature are left out. Nothing is fetched until you open the details.
 - The FitGirl catalog contacts fitgirl-repacks.site. Cover requests go to ImageBan and are cached under `$XDG_CACHE_HOME/nazorashi/covers` or `~/.cache/nazorashi/covers`. The catalog returns one page at a time and skips entries tagged Adult. Site markup and network availability can change.
 - Windows game compatibility depends on Wine, drivers and the game. Wine may need extra components for particular titles. Run Nazorashi as your regular desktop user.

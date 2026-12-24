@@ -199,7 +199,7 @@ priv fn gp_sheet(mut d: GpUi) -> u64 needs { Gtk } {
     Gtk.append(col, tools)
 
     d.about = prose(c"", c"gp-lead")
-    Gtk.label_max(d.about, 60)
+    Gtk.label_max(d.about, 48)
     Gtk.halign(d.about, START)
     pad(d.about, 20, 28, 0, 28)
     Gtk.append(col, d.about)
@@ -350,6 +350,7 @@ priv fn gp_fill(info: DcInfo) needs { Gtk, Cb } {
         let size: u64 = 0
         let rest: Vec<u64> = []
         for b in info.blocks {
+            if b.text == info.about { continue }
             let l = dc_block(b)
             Gtk.append(d.words, l)
             let heading = b.kind is .Head

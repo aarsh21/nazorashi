@@ -464,7 +464,7 @@ priv fn dc_block(b: DcBlock) -> u64 needs { Gtk } {
 priv fn dc_words(s: str, class: std.ffi.CStr) -> u64 needs { Gtk } {
     let l = prose(c"", class)
     put(l, s)
-    Gtk.label_max(l, 76)
+    Gtk.label_max(l, 52)
     l
 }
 
