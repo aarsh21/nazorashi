@@ -130,6 +130,8 @@ extern service Gtk {
     fn css(w: u64, c: std.ffi.CStr) = "gtk_widget_add_css_class";
     fn css_off(w: u64, c: std.ffi.CStr) = "gtk_widget_remove_css_class";
     fn visible(w: u64, on: i32) = "gtk_widget_set_visible";
+    fn width(w: u64) -> i32 = "gtk_widget_get_width";
+    fn scale_of(w: u64) -> i32 = "gtk_widget_get_scale_factor";
     fn is_visible(w: u64) -> i32 = "gtk_widget_get_visible";
     fn sensitive(w: u64, on: i32) = "gtk_widget_set_sensitive";
     fn hexpand(w: u64, on: i32) = "gtk_widget_set_hexpand";
@@ -310,6 +312,7 @@ extern service Gtk {
     fn pix_done(r: u64, err: u64) -> u64 = "gdk_pixbuf_new_from_stream_finish";
     fn pix_w(p: u64) -> i32 = "gdk_pixbuf_get_width";
     fn pix_h(p: u64) -> i32 = "gdk_pixbuf_get_height";
+    fn pix_part(p: u64, x: i32, y: i32, w: i32, h: i32) -> u64 = "gdk_pixbuf_new_subpixbuf";
     fn pix_scale(p: u64, w: i32, h: i32, how: u32) -> u64 = "gdk_pixbuf_scale_simple";
     fn pix_rich(a: u64, b: u64, much: f32, blocks: i32) = "gdk_pixbuf_saturate_and_pixelate";
     fn cairo_pix(cr: u64, p: u64, x: f64, y: f64) = "gdk_cairo_set_source_pixbuf";
@@ -408,6 +411,7 @@ extern service Cb {
     @c_symbol("naz_proc") fn proc() -> std.ffi.CFn<u64>;
     @c_symbol("naz_picked") fn picked() -> std.ffi.CFn<u64>;
     @c_symbol("naz_cover") fn cover() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_hero") fn hero() -> std.ffi.CFn<u64>;
     @c_symbol("naz_draw") fn draw() -> std.ffi.CFn<u64>;
     @c_symbol("naz_card_setup") fn card_setup() -> std.ffi.CFn<u64>;
     @c_symbol("naz_card_bind") fn card_bind() -> std.ffi.CFn<u64>;
