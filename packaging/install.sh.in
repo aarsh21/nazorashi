@@ -34,7 +34,7 @@ install_nazorashi() {
     for binary in "$src"/build/nazorashi*; do
         if ! LC_ALL=C ldd -r "$binary" >"$work/libraries" 2>&1 || grep -Eq 'not found|undefined symbol' "$work/libraries"; then
             cat "$work/libraries" >&2
-            fail "Check GTK 4.16+, libadwaita 1.6+ and glibc 2.36+, then try again."
+            fail "Install Wayland, libxkbcommon, libxcb, HarfBuzz, fontconfig, FreeType and glibc 2.38 or later, then try again."
         fi
     done
     unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES DESTDIR
