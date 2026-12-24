@@ -76,7 +76,9 @@ Install lists the installers already on this computer and takes one from setup f
 
 Discover opens on FitGirl. Switching sources preserves the query and ignores late replies. Search, Enter and Latest repacks request a catalog page. Page controls use the submitted query. F5 retries the current page. Cover files are checked in the catalog process and again by cache location in the desktop.
 
-Download asks before resolving a magnet or joining a swarm. Each release has a dedicated destination under the chosen folder. One row shows the leading transfer across all tabs, and Ctrl+J opens the full queue. Closing the window asks every helper to stop, then waits for them to exit. On restart the queue stays paused until the user resumes. Review installer scans only the completed transfer’s folder and carries the title and artwork into Install.
+Download asks before resolving a magnet or joining a swarm. Each release has a dedicated destination under the chosen folder. One row shows the leading transfer across all tabs, and Ctrl+J opens the full queue. Closing the window asks every helper to stop, then waits for them to exit. On restart the queue stays paused until the user resumes. Review installer scans only the completed transfer’s folder and carries the title and artwork into Install. The download leaves the queue once an installer is found there.
+
+Reviewed folders and pending cleanup reminders are kept in `download-cleanup.json`, so Downloads still offers the cleanup after a restart until the files move to Trash or the reminder is dismissed. The engine checks the folder again before it asks and before it moves anything.
 
 Steam is available for store searches, covers and matching existing installers or library entries. It uses a fixed English and US store setting. No account or key is involved.
 - Lookups go to `api.steampowered.com` and artwork comes from `shared.steamstatic.com`. Addresses are built from an

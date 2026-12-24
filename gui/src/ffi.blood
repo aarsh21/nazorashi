@@ -12,6 +12,9 @@ extern service Gtk {
     fn g_same(p: u64, delim: std.ffi.CStr, c: u8) -> Option<std.ffi.CStr> = "g_strdelimit";
     fn g_utf8_make_valid(p: u64, len: i64) -> u64 = "g_utf8_make_valid";
     fn g_error_free(e: u64) = "g_error_free";
+    fn g_error_is(e: u64, domain: u32, code: i32) -> i32 = "g_error_matches";
+    fn g_io_quark() -> u32 = "g_io_error_quark";
+    fn dialog_quark() -> u32 = "gtk_dialog_error_quark";
     fn g_timeout(ms: u32, cb: std.ffi.CFn<u64>, data: u64) -> u32 = "g_timeout_add";
     fn g_source_remove(id: u32) -> i32 = "g_source_remove";
     fn g_now() -> i64 = "g_get_real_time";
@@ -272,10 +275,12 @@ extern service Gtk {
     fn filter_pattern(f: u64, s: std.ffi.CStr) = "gtk_file_filter_add_pattern";
     fn web(uri: std.ffi.CStr) -> u64 = "gtk_uri_launcher_new";
     fn web_open(l: u64, p: u64, c: u64, cb: std.ffi.CFn<u64>, data: u64) = "gtk_uri_launcher_launch";
-    fn web_opened(l: u64, r: u64, err: u64) -> i32 = "gtk_uri_launcher_launch_finish";
+    fn web_opened(l: u64, r: u64, mut err: u64) -> i32 = "gtk_uri_launcher_launch_finish";
     fn launcher(f: u64) -> u64 = "gtk_file_launcher_new";
-    fn launch_file(l: u64, p: u64, c: u64, cb: u64, data: u64) = "gtk_file_launcher_launch";
-    fn launcher_folder(l: u64, p: u64, c: u64, cb: u64, data: u64) = "gtk_file_launcher_open_containing_folder";
+    fn launch_file(l: u64, p: u64, c: u64, cb: std.ffi.CFn<u64>, data: u64) = "gtk_file_launcher_launch";
+    fn launcher_folder(l: u64, p: u64, c: u64, cb: std.ffi.CFn<u64>, data: u64) = "gtk_file_launcher_open_containing_folder";
+    fn launch_file_done(l: u64, r: u64, mut err: u64) -> i32 = "gtk_file_launcher_launch_finish";
+    fn launcher_folder_done(l: u64, r: u64, mut err: u64) -> i32 = "gtk_file_launcher_open_containing_folder_finish";
 
     fn dc_dropdown_set(d: u64, at: u32) = "gtk_drop_down_set_selected";
     fn dc_within(w: u64, above: u64) -> i32 = "gtk_widget_is_ancestor";
@@ -367,7 +372,7 @@ extern service Gtk {
     fn dl_number(v: u64) -> u64 = "g_variant_get_uint64";
     fn dl_act(w: u64, detailed: std.ffi.CStr) = "gtk_actionable_set_detailed_action_name";
     fn dl_toast_button(t: u64, label: std.ffi.CStr) = "adw_toast_set_button_label";
-    fn dl_toast_action(t: u64, action: std.ffi.CStr) = "adw_toast_set_action_name";
+    fn dl_toast_action(t: u64, action: std.ffi.CStr) = "adw_toast_set_detailed_action_name";
     fn dl_reorder(b: u64, c: u64, after: u64) = "gtk_box_reorder_child_after";
     fn dl_dropdown_set(d: u64, at: u32) = "gtk_drop_down_set_selected";
     fn dl_force_close(d: u64) = "adw_dialog_force_close";
@@ -409,6 +414,8 @@ extern service Cb {
     @c_symbol("naz_drop") fn dropped() -> std.ffi.CFn<u64>;
     @c_symbol("naz_row") fn row() -> std.ffi.CFn<u64>;
     @c_symbol("naz_response") fn response() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_dl_shown") fn dl_shown() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_folder_shown") fn folder_shown() -> std.ffi.CFn<u64>;
     @c_symbol("naz_web") fn web_done() -> std.ffi.CFn<u64>;
     @c_symbol("naz_dc_pix") fn dc_pix() -> std.ffi.CFn<u64>;
     @c_symbol("naz_timer") fn timer() -> std.ffi.CFn<u64>;

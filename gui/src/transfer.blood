@@ -192,7 +192,7 @@ pub fn action_word(stage: DlStage, t: Transfer) -> std.ffi.CStr {
     }
 }
 
-pub fn show_download() needs { Gtk } { if lead().0 is .Some(t) { dl_show(t.id) } }
+pub fn show_download() needs { Gtk, Cb } { if lead().0 is .Some(t) { dl_show(t.id) } }
 
 pub fn transfer_action() needs { Gtk, Cb } {
     let (now, stage, _, _, _) = lead()

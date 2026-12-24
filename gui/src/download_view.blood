@@ -20,6 +20,7 @@ pub const A_DL_REMOVE: u64 = 316
 pub const A_DL_UNDO: u64 = 317
 pub const A_DL_CONFIRM_FILES: u64 = 318
 pub const A_DL_CLEAN: u64 = 319
+pub const A_DL_CLEAN_KEEP: u64 = 320
 pub const A_DL_LAST: u64 = 399
 
 pub const E_DL_CLOSED: u64 = 300
@@ -63,6 +64,7 @@ pub struct DlWin {
     pub clean: u64 = 0
     pub clean_text: u64 = 0
     pub clean_go: u64 = 0
+    pub clean_keep: u64 = 0
     pub url: u64 = 0
     pub url_note: u64 = 0
     pub dest: u64 = 0
@@ -75,6 +77,7 @@ pub struct DlWin {
     pub files_scroll: u64 = 0
     pub files_list: u64 = 0
     pub files_all: u64 = 0
+    pub files_again: u64 = 0
     pub files_go: u64 = 0
     pub count: u64 = 0
     pub down: u64 = 0
@@ -98,13 +101,13 @@ pub fn dl_actions(app: u64) needs { Gtk, Cb } {
         (c"downloads", A_DL_OPEN), (c"dl-close", A_DL_CLOSE), (c"dl-back", A_DL_BACK), (c"dl-link", A_DL_LINK),
         (c"dl-link-go", A_DL_LINK_GO), (c"dl-link-dir", A_DL_LINK_DIR), (c"dl-limits", A_DL_LIMITS),
         (c"dl-limits-save", A_DL_LIMITS_SAVE), (c"dl-files-save", A_DL_FILES_SAVE), (c"dl-files-all", A_DL_FILES_ALL),
-        (c"dl-files-again", A_DL_FILES_AGAIN), (c"dl-undo", A_DL_UNDO), (c"dl-confirm-files", A_DL_CONFIRM_FILES),
-        (c"dl-clean", A_DL_CLEAN),
+        (c"dl-files-again", A_DL_FILES_AGAIN), (c"dl-confirm-files", A_DL_CONFIRM_FILES),
+        (c"dl-clean", A_DL_CLEAN), (c"dl-clean-keep", A_DL_CLEAN_KEEP),
     ]
     for (name, code) in plain { dl_action_add(app, name, 0, code) }
     let each = [
         (c"dl-toggle", A_DL_TOGGLE), (c"dl-up", A_DL_UP), (c"dl-down", A_DL_DOWN), (c"dl-files", A_DL_FILES),
-        (c"dl-show", A_DL_SHOW), (c"dl-remove", A_DL_REMOVE),
+        (c"dl-show", A_DL_SHOW), (c"dl-remove", A_DL_REMOVE), (c"dl-undo", A_DL_UNDO),
     ]
     for (name, code) in each { dl_action_add(app, name, c"t".as_ptr(), code) }
     let keys: [u64; 2] = [c"<Control>j".as_ptr(), 0]
@@ -137,9 +140,10 @@ pub fn dl_action(code: u64, value: u64) needs { Gtk, Cb } {
         A_DL_FILES_AGAIN => dl_files_again(),
         A_DL_SHOW => dl_show(id),
         A_DL_REMOVE => dl_drop_row(id),
-        A_DL_UNDO => dl_undo(),
+        A_DL_UNDO => dl_undo(id),
         A_DL_CONFIRM_FILES => confirm_files(),
         A_DL_CLEAN => dl_clean_ask(),
+        A_DL_CLEAN_KEEP => dl_clean_dismiss(),
         _ => {},
     }
 }
@@ -243,10 +247,17 @@ priv fn dl_list_view(mut w: DlWin) -> u64 needs { Gtk } {
     Gtk.append(page, w.body)
     w.clean = hbox(12, c"dl-clean")
     pad(w.clean, 8, 20, 20, 28)
-    w.clean_text = line(c"small", 3)
+    w.clean_text = prose(c"", c"small")
+    Gtk.label_lines(w.clean_text, 3)
+    Gtk.label_ellipsize(w.clean_text, 3)
+    Gtk.valign(w.clean_text, CENTER)
     Gtk.append(w.clean, grow(w.clean_text))
     w.clean_go = button(c"Clean up…", c"plain", c"app.dl-clean")
+    Gtk.valign(w.clean_go, CENTER)
     Gtk.append(w.clean, w.clean_go)
+    w.clean_keep = icon_button(c"window-close-symbolic", c"Dismiss and keep the files", c"app.dl-clean-keep")
+    Gtk.valign(w.clean_keep, CENTER)
+    Gtk.append(w.clean, w.clean_keep)
     Gtk.append(page, w.clean)
     page
 }
@@ -289,12 +300,13 @@ priv fn dl_files_view(mut w: DlWin) -> u64 needs { Gtk } {
     Gtk.append(w.files_wait, text(c"Reading the file list…", c"small"))
     Gtk.append(page, w.files_wait)
     w.files_wrong = vbox(14, c"dl-wrong")
+    Gtk.vexpand(w.files_wrong, 1)
     pad(w.files_wrong, 4, 28, 0, 28)
     w.files_wrong_text = prose(c"", c"small")
     Gtk.append(w.files_wrong, w.files_wrong_text)
-    let again = button(c"Try again", c"line", c"app.dl-files-again")
-    Gtk.halign(again, START)
-    Gtk.append(w.files_wrong, again)
+    w.files_again = button(c"Try again", c"line", c"app.dl-files-again")
+    Gtk.halign(w.files_again, START)
+    Gtk.append(w.files_wrong, w.files_again)
     Gtk.append(page, w.files_wrong)
     w.files_list = vbox(0, c"dl-files")
     pad(w.files_list, 0, 28, 8, 28)
@@ -414,7 +426,7 @@ priv fn dl_go(page: u32) needs { Gtk } {
     dl_sync()
 }
 
-priv fn dl_focus_list() needs { Gtk } {
+pub fn dl_focus_list() needs { Gtk } {
     let w = dl_win()
     let first = std.hot.with_box_mut<S, u64>(st()) { mut s => if s.dl.rows.is_empty() { 0 } else { s.dl.rows[0].action } }
     Gtk.dlg_focus(w.win, if first == 0 { w.empty_add } else { first })
@@ -547,16 +559,22 @@ pub fn dl_sync() needs { Gtk } {
         }
     }
     for i in 0..kept.len() { kept[i].shape = dl_dress(kept[i], i, kept.len()) }
-    let (clean, title, cleaning) = std.hot.with_box_mut<S, (bool, str, bool)>(st()) { mut s =>
+    let offer = dl_clean_offer()
+    let cleaning = std.hot.with_box_mut<S, bool>(st()) { mut s =>
         s.dl.rows = kept.clone()
-        (!s.dl.clean.is_empty(), s.dl.clean_title.clone(), s.dl.cleaning)
+        s.dl.cleaning
     }
     show(w.empty, ids.is_empty())
     show(w.body, !ids.is_empty())
     show(w.add, w.page == PAGE_LIST && !ids.is_empty())
-    show(w.clean, clean)
-    put(w.clean_text, "The installer files for $title are still on disk")
+    show(w.clean, offer.is_some())
+    if offer is .Some(o) {
+        let said = if o.title.is_empty() { "Installer files are still on disk" } else { "The installer files for ${o.title} are still on disk" }
+        put(w.clean_text, said)
+        hint(w.clean_text, "$said\n${short(folder(o.setup))}")
+    }
     enable(w.clean_go, !cleaning)
+    enable(w.clean_keep, !cleaning)
 }
 
 priv fn dl_link_page() needs { Gtk } {
@@ -581,6 +599,13 @@ pub fn dl_link_dir(path: str) needs { Gtk } {
     hint(w.dest, path)
 }
 
+priv fn dl_link_wrong(why: str) needs { Gtk } {
+    let w = dl_win()
+    put(w.url_note, why)
+    show(w.url_note, true)
+    let _ = Gtk.focus(w.url)
+}
+
 priv fn dl_link_go() needs { Gtk, Cb } {
     let w = dl_win()
     if w.win == 0 || w.page != PAGE_LINK { return }
@@ -588,16 +613,19 @@ priv fn dl_link_go() needs { Gtk, Cb } {
     let trouble = link_trouble(link)
     if trouble.is_empty() && dl_has(link) { trouble = "That link is already in your downloads." }
     if !trouble.is_empty() {
-        put(w.url_note, trouble)
-        show(w.url_note, true)
-        let _ = Gtk.focus(w.url)
+        dl_link_wrong(trouble)
         return
     }
     let root = dl_link_from()
     let taken = std.hot.with_box_mut<S, Vec<str>>(st()) { mut s => [t.dir.clone() for t in s.dl.items] }
-    let dir = free_folder(std.path.join(root, link_folder(link)), taken)
+    let dir = unused_folder(std.path.join(root, link_folder(link)), taken, link_name(link))
+    let id = dl_add(Transfer { title: link_name(link), url: link, cover: "", dir, magnet: "", complete: false, direct: true })
+    if id == 0 {
+        dl_link_wrong("The download couldn't be added. Check that your data folder is writable.")
+        return
+    }
     dl_go(PAGE_LIST)
-    begin_transfer(Transfer { title: link_name(link), url: link, cover: "", dir, magnet: "", complete: false, direct: true }, false)
+    dl_resume(id)
     dl_focus_list()
 }
 
@@ -648,6 +676,7 @@ pub fn dl_choose(id: u64, fresh: bool) needs { Gtk, Cb } {
     let turn = std.hot.with_box_mut<S, u64>(st()) { mut s =>
         s.dl.choosing = id
         s.dl.fresh = fresh
+        s.dl.whole = false
         s.dl.files = []
         s.dl.checks = []
         s.dl.turn += 1
@@ -681,6 +710,22 @@ priv fn dl_files_state(waiting: bool, wrong: str) needs { Gtk } {
     show(w.files_sum, ready)
     show(w.files_all, ready)
     show(w.files_go, ready)
+    show(w.files_again, true)
+}
+
+priv fn dl_files_whole(n: u64) needs { Gtk } {
+    let w = dl_win()
+    let fresh = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.dl.whole = true
+        s.dl.fresh
+    }
+    dl_files_state(false, "This release has ${count(n, "file", "files")}, too many to choose from here. It downloads in full.")
+    show(w.files_again, false)
+    put(w.files_sum, "")
+    show(w.files_sum, fresh)
+    show(w.files_go, fresh)
+    enable(w.files_go, fresh)
+    if fresh { let _ = Gtk.focus(w.files_go) }
 }
 
 priv fn dl_turn(turn: u64) -> bool needs { Gtk } {
@@ -705,7 +750,7 @@ pub fn dl_files_ready(id: u64, turn: u64, ok: bool, said: str, wrong: str) needs
     if !ok { dl_files_failed(turn, last_lines(wrong, 300)); return }
     let files = parse_files(said) catch { std.json.Bad { .. } => [] }
     if files.is_empty() { dl_files_failed(turn, "The file list couldn't be read."); return }
-    if files.len() > DL_FILES_MOST { dl_files_failed(turn, "This release has ${count(files.len(), "file", "files")}, too many to choose from here. It downloads in full."); return }
+    if files.len() > DL_FILES_MOST { dl_files_whole(files.len()); return }
     let .Some(t) = dl_item(id) else { return }
     let w = dl_win()
     loop {
@@ -767,7 +812,8 @@ priv fn dl_files_all() needs { Gtk } {
 priv fn dl_files_save() needs { Gtk, Cb } {
     if dl_win().page != PAGE_FILES { return }
     let (files, skip) = dl_skipped()
-    if files.is_empty() || skip.len() >= files.len() { return }
+    let whole = std.hot.with_box_mut<S, bool>(st()) { mut s => s.dl.whole && s.dl.fresh }
+    if !whole && (files.is_empty() || skip.len() >= files.len()) { return }
     let (id, fresh) = std.hot.with_box_mut<S, (u64, bool)>(st()) { mut s =>
         if item_at(s.dl.items, s.dl.choosing) is .Some(i) { s.dl.items[i].skip = skip.clone() }
         (s.dl.choosing, s.dl.fresh)

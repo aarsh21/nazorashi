@@ -6,6 +6,18 @@ pub struct CleanPlan {
     pub token: str
 }
 
+@derive(std.Json)
+pub struct Offer {
+    pub setup: str
+    pub title: str
+}
+
+@derive(std.Json)
+pub struct CleanNote {
+    pub reviewed: Vec<str> = []
+    pub offers: Vec<Offer> = []
+}
+
 pub fn parse_clean(s: str) -> CleanPlan fails { std.json.Bad } { std.json.decode<CleanPlan>(s)? }
 
 pub fn clean_trouble(p: CleanPlan, setup: str, reviewed: Vec<str>, games: Vec<Game>) -> str {
@@ -16,27 +28,116 @@ pub fn clean_trouble(p: CleanPlan, setup: str, reviewed: Vec<str>, games: Vec<Ga
     ""
 }
 
+pub fn plain_path(path: str) -> bool {
+    if path.len() < 2 || !path.starts_with("/") || path.ends_with("/") { return false }
+    let parts = path.split("/")
+    for part in parts.slice(1, parts.len()) { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+pub fn parse_clean_note(s: str) -> CleanNote {
+    let n = std.json.decode<CleanNote>(s) catch { std.json.Bad { .. } => return CleanNote {} }
+    let reviewed = [dir.clone() for dir in n.reviewed if plain_path(dir)]
+    let offers: Vec<Offer> = []
+    for o in n.offers {
+        let ours = false
+        for dir in reviewed { if inside(o.setup, dir) { ours = true } }
+        if ours && plain_path(o.setup) { offers = with_offer(offers, o) }
+    }
+    CleanNote { reviewed, offers }
+}
+
+pub fn with_offer(offers: Vec<Offer>, o: Offer) -> Vec<Offer> {
+    let out = [e.clone() for e in offers if e.setup != o.setup]
+    out.push(o.clone())
+    out
+}
+
+pub fn folder_in_use(path: str, items: Vec<Transfer>) -> bool {
+    for t in items { if t.dir == path || inside(t.dir, path) || inside(path, t.dir) { return true } }
+    false
+}
+
+priv fn clean_note_path() -> str needs { Gtk } { "${data_folder()}/download-cleanup.json" }
+
+pub fn dl_clean_recall() needs { Gtk } {
+    let n = parse_clean_note(read_note(clean_note_path()))
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dl.reviewed = n.reviewed.clone()
+        s.dl.offers = n.offers.clone()
+    }
+}
+
+priv fn dl_clean_save() -> bool needs { Gtk } {
+    let body = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        if s.dl.reviewed.is_empty() { "" } else { std.json.encode(CleanNote { reviewed: s.dl.reviewed.clone(), offers: s.dl.offers.clone() }) }
+    }
+    if !body.is_empty() { return write_note(clean_note_path(), body) }
+    forget(clean_note_path())
+    true
+}
+
+pub fn dl_clean_keep_note() needs { Gtk } {
+    if !dl_clean_save() { dl_toast("The cleanup reminder couldn't be saved", c"", c"") }
+}
+
+pub fn dl_clean_offer() -> Option<Offer> needs { Gtk } {
+    let offers = std.hot.with_box_mut<S, Vec<Offer>>(st()) { mut s => s.dl.offers.clone() }
+    let last: Option<Offer> = .None
+    for o in offers { if is_file(o.setup) { last = .Some(o.clone()) } }
+    last
+}
+
 pub fn dl_offer_cleanup(setup: str, title: str) -> bool needs { Gtk } {
     let offered = std.hot.with_box_mut<S, bool>(st()) { mut s =>
         let ours = false
         for dir in s.dl.reviewed { if inside(setup, dir) { ours = true } }
-        if !ours || s.dl.cleaning { return false }
-        s.dl.clean = setup.clone()
-        s.dl.clean_title = title.clone()
-        true
+        if ours { s.dl.offers = with_offer(s.dl.offers, Offer { setup: setup.clone(), title: title.clone() }) }
+        ours
     }
-    if offered { dl_toast(if title.is_empty() { "Added to your library" } else { "Added $title" }, c"Clean up installer…", c"app.dl-clean") }
-    offered
+    if !offered { return false }
+    dl_clean_keep_note()
+    dl_toast(if title.is_empty() { "Added to your library" } else { "Added $title" }, c"Clean up installer…", c"app.dl-clean")
+    true
+}
+
+pub fn dl_clean_dismiss() needs { Gtk, Cb } {
+    let .Some(o) = dl_clean_offer() else { return }
+    let old = std.hot.with_box_mut<S, Vec<Offer>>(st()) { mut s =>
+        if s.dl.cleaning { return [] }
+        let was = s.dl.offers.clone()
+        s.dl.offers = [e.clone() for e in was if e.setup != o.setup]
+        was
+    }
+    if old.is_empty() { return }
+    if !dl_clean_save() {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.dl.offers = old.clone() }
+        dl_toast("The reminder couldn't be dismissed. Check your data folder.", c"", c"")
+        return
+    }
+    dl_sync()
+    if dl_open() { dl_focus_list() }
 }
 
 pub fn dl_clean_ask() needs { Gtk, Cb } {
-    let setup = std.hot.with_box_mut<S, str>(st()) { mut s =>
-        if s.dl.cleaning || s.installing || s.dlg.win != 0 || s.dl.clean.is_empty() { return "" }
-        s.dl.cleaning = true
-        s.dl.clean.clone()
+    let .Some(o) = dl_clean_offer() else {
+        dl_toast("There are no installer files to clean up", c"", c"")
+        return
     }
-    if setup.is_empty() { return }
+    let (busy, loaded) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (s.installing, s.loaded) }
+    if busy || !loaded {
+        dl_toast(if busy { "Wait for the current installer to finish" } else { "Your library needs to load before cleaning up" }, c"", c"")
+        return
+    }
+    let free = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if s.dl.cleaning || s.dlg.win != 0 { return false }
+        s.dl.cleaning = true
+        s.dl.clean = o.setup.clone()
+        true
+    }
+    if !free { return }
     dl_sync()
+    let setup = o.setup.clone()
     if !engine(["cleanup-plan", setup.clone()], Job.DlCleanPlan { setup }) { dl_clean_stop("The installer can't be cleaned up", MISSING, "") }
 }
 
@@ -56,7 +157,9 @@ pub fn dl_clean_planned(setup: str, ok: bool, said: str, wrong: str) needs { Gtk
         dl_clean_stop("The installer can't be cleaned up", "The engine's answer couldn't be read. Its files were kept.", "")
         return
     }
-    let trouble = std.hot.with_box_mut<S, str>(st()) { mut s => clean_trouble(p, setup, s.dl.reviewed, s.games) }
+    let trouble = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        if folder_in_use(p.path, s.dl.items) { "A download in your list uses this folder." } else { clean_trouble(p, setup, s.dl.reviewed, s.games) }
+    }
     if !trouble.is_empty() { dl_clean_stop("The installer can't be cleaned up", "$trouble Its files were kept.", one_line(p.path)); return }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.dl.clean_token = p.token.clone()
@@ -78,8 +181,9 @@ pub fn dl_clean_planned(setup: str, ok: bool, said: str, wrong: str) needs { Gtk
 
 pub fn dl_clean_answer(yes: bool) needs { Gtk, Cb } {
     let (setup, token) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.dl.clean.clone(), std.mem.take(mut s.dl.clean_token)) }
-    let busy = std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing }
-    if !yes || busy || token.is_empty() { dl_clean_stop("", "", ""); return }
+    let busy = std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing || folder_in_use(s.dl.clean_path, s.dl.items) }
+    if !yes || token.is_empty() { dl_clean_stop("", "", ""); return }
+    if busy { dl_clean_stop("The installer wasn't moved", "A download or installer is using its files.", ""); return }
     if !engine(["cleanup", setup, token], Job.DlClean) { dl_clean_stop("The installer wasn't moved", MISSING, "") }
 }
 
@@ -88,7 +192,7 @@ pub fn dl_cleaned(ok: bool, wrong: str) needs { Gtk, Cb } {
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         let gone = std.mem.take(mut s.dl.clean_path)
         s.dl.clean = ""
-        s.dl.clean_title = ""
+        s.dl.offers = [o.clone() for o in s.dl.offers if !inside(o.setup, gone)]
         s.dl.cleaning = false
         s.dl.reviewed = [dir.clone() for dir in s.dl.reviewed if dir != gone && !inside(dir, gone)]
         s.found = [p.clone() for p in s.found if !inside(p, gone)]
@@ -98,6 +202,7 @@ pub fn dl_cleaned(ok: bool, wrong: str) needs { Gtk, Cb } {
             s.scan_note = ""
         }
     }
+    dl_clean_keep_note()
     dl_sync()
     dl_toast("Moved the installer to the Trash", c"", c"")
     refill_setups()

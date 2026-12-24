@@ -125,7 +125,7 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
             sync_shelf()
             sync_found_cards()
             auto_library_ready()
-            if first && dlg().win == 0 && !lib_open() && !up_open() { let _ = Gtk.focus(ui().grid) }
+            if first && dlg().win == 0 && !lib_open() && !dl_open() && !up_open() { let _ = Gtk.focus(ui().grid) }
         },
         .Doctor => {
             let d = if ok { (try parse_doctor(said)).ok() } else { Option<Doctor>.None }
@@ -350,7 +350,14 @@ priv fn ask_remove() needs { Gtk, Cb } {
     }
 }
 
-priv fn open_folder() needs { Gtk } {
+@c_fn("naz_folder_shown")
+pub fn on_folder_shown(l: u64, res: u64, _d: u64) needs { Gtk } {
+    let err: u64 = 0
+    let done = Gtk.launcher_folder_done(l, res, mut err)
+    if went_wrong(done, err) && !is_closed() { toast("The folder didn't open. Check your default file manager.") }
+}
+
+priv fn open_folder() needs { Gtk, Cb } {
     let .Some(g) = selected() else { return }
     if !is_file(g.path) {
         toast("${g.title}'s file isn't at ${short(g.path)} any more")
@@ -359,7 +366,7 @@ priv fn open_folder() needs { Gtk } {
     provide { std.mem.Arena } {
         let f = Gtk.g_file(cs(g.path))
         let l = Gtk.launcher(f)
-        Gtk.launcher_folder(l, ui().win, 0, 0, 0)
+        Gtk.launcher_folder(l, ui().win, 0, Cb.folder_shown(), 0)
         Gtk.g_unref(l)
         Gtk.g_unref(f)
     }
@@ -659,7 +666,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
         A_FAV => {
             if !on_library { return }
             if selected() is .Some(g) { if is_held(g.id) { return }
-                let _ = engine(["favorite", g.id], Job.Favorite) }
+                if !engine(["favorite", g.id], Job.Favorite) { complain("That favorite wasn't saved", MISSING, "") } }
         },
         A_EDIT => if on_library { after_menu(T_EDIT) },
         A_OPTIONS => if on_library { after_menu(T_OPTIONS) },
@@ -1274,5 +1281,6 @@ pub fn on_activate(app: u64, _d: u64) needs { Gtk, Cb } {
     check_wine()
     recall_folder()
     recall_download()
+    dl_clean_recall()
     up_start()
 }

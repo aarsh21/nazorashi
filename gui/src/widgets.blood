@@ -6,6 +6,9 @@ const FILL: u32 = 0
 const START: u32 = 1
 const END: u32 = 2
 const CENTER: u32 = 3
+const DIALOG_CANCELLED: i32 = 1
+const DIALOG_DISMISSED: i32 = 2
+const IO_CANCELLED: i32 = 19
 
 pub fn cs(s: str) -> std.ffi.CStr needs { std.mem.Arena } {
     std.ffi.CStr.from_str(s) ?? (std.ffi.CStr.from_str(s.replace("\0", " ")) ?? c"")
@@ -140,6 +143,13 @@ pub fn toast(s: str) needs { Gtk } {
         Gtk.toast_secs(t, 4)
         Gtk.toasts_add(o, t)
     }
+}
+
+pub fn went_wrong(done: i32, err: u64) -> bool needs { Gtk } {
+    if err == 0 { return done == 0 }
+    let left = Gtk.g_error_is(err, Gtk.dialog_quark(), DIALOG_CANCELLED) != 0 || Gtk.g_error_is(err, Gtk.dialog_quark(), DIALOG_DISMISSED) != 0 || Gtk.g_error_is(err, Gtk.g_io_quark(), IO_CANCELLED) != 0
+    Gtk.g_error_free(err)
+    done == 0 && !left
 }
 
 pub fn log_label(s: str, wide: i32) -> u64 needs { Gtk } {

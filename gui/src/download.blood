@@ -72,6 +72,12 @@ pub struct DlRun {
 @derive(Copy, Eq)
 pub enum DlStage { Resolving, Running, Stopping, Waiting, Paused, Failed, Complete }
 
+pub struct Gone {
+    pub item: Transfer
+    pub ahead: Vec<u64>
+    pub behind: Vec<u64>
+}
+
 pub struct Dl {
     pub items: Vec<Transfer> = []
     pub runs: Vec<DlRun> = []
@@ -90,11 +96,12 @@ pub struct Dl {
     pub rows: Vec<DlRow> = []
     pub win: DlWin = DlWin {}
     pub link_dir: str = ""
-    pub removed: Option<Transfer> = .None
-    pub removed_at: u64 = 0
+    pub removed: Vec<Gone> = []
+    pub whole: bool = false
     pub reviewed: Vec<str> = []
+    pub reviewing: u64 = 0
+    pub offers: Vec<Offer> = []
     pub clean: str = ""
-    pub clean_title: str = ""
     pub clean_token: str = ""
     pub clean_path: str = ""
     pub cleaning: bool = false
@@ -170,6 +177,43 @@ pub fn free_folder(want: str, taken: Vec<str>) -> str {
     let n: u64 = 2
     while taken.contains("$want-$n") { n += 1 }
     "$want-$n"
+}
+
+pub fn unused_folder(want: str, taken: Vec<str>, name: str) -> str needs { Gtk } {
+    let used = taken.clone()
+    loop {
+        let dir = free_folder(want, used)
+        if !is_file(std.path.join(dir, name)) { return dir }
+        used.push(dir.clone())
+    }
+}
+
+pub fn taken_out(items: Vec<Transfer>, earlier: Vec<Gone>, i: u64) -> Gone {
+    let id = items[i].id
+    let ahead = [t.id for t in items.slice(0, i)]
+    let behind = [t.id for t in items.slice(i + 1, items.len())]
+    for g in earlier {
+        if g.behind.contains(id) { ahead.push(g.item.id) }
+        if g.ahead.contains(id) { behind.push(g.item.id) }
+    }
+    Gone { item: items[i].clone(), ahead, behind }
+}
+
+priv fn return_at(items: Vec<Transfer>, gone: Gone) -> u64 {
+    let at: u64 = 0
+    for i in 0..items.len() { if gone.ahead.contains(items[i].id) { at = i + 1 } }
+    if at > 0 { return at }
+    for i in 0..items.len() { if gone.behind.contains(items[i].id) { return i } }
+    items.len()
+}
+
+pub fn put_back(items: Vec<Transfer>, gone: Gone) -> Option<Vec<Transfer>> {
+    for o in items { if o.dir == gone.item.dir || o.url == gone.item.url { return .None } }
+    let at = return_at(items, gone)
+    let out = items.slice(0, at)
+    out.push(gone.item.clone())
+    for i in at..items.len() { out.push(items[i].clone()) }
+    .Some(out)
 }
 
 pub fn valid_item(t: Transfer) -> bool {
@@ -571,7 +615,7 @@ pub fn dl_ended(id: u64, ok: bool, wrong: str) needs { Gtk, Cb } {
         } else if !paused { s.dl.faults.insert(id, last_lines(wrong, 300)) }
         (paused, s.dl.items[i].title.clone(), s.dl.items.len() == 1)
     }
-    let _ = dl_save()
+    dl_keep()
     dl_pump()
     if Gtk.is_visible(ui().win) == 0 || title.is_empty() || dl_open() { return }
     if ok {
@@ -586,11 +630,11 @@ pub fn dl_remove(id: u64) needs { Gtk, Cb } {
     let gone = std.hot.with_box_mut<S, Option<Transfer>>(st()) { mut s =>
         if run_at(s.dl.runs, id).is_some() { return .None }
         let .Some(i) = item_at(s.dl.items, id) else { return .None }
-        let t = s.dl.items[i].clone()
+        let gone = taken_out(s.dl.items, s.dl.removed, i)
+        if s.dl.faults.remove(id).is_some() { gone.item.held = true }
         let _ = s.dl.items.try_remove(i)
-        if s.dl.faults.remove(id).is_some() { t.held = true }
-        s.dl.removed_at = i
-        s.dl.removed = .Some(t.clone())
+        let t = gone.item.clone()
+        s.dl.removed.push(move gone)
         .Some(t)
     }
     let .Some(t) = gone else { return }
@@ -598,7 +642,8 @@ pub fn dl_remove(id: u64) needs { Gtk, Cb } {
     dl_tidy()
     sync_transfer()
     sync_found_one()
-    dl_toast("Removed ${t.title}. Its files are still on disk.", c"Undo", c"app.dl-undo")
+    let said = if is_dir(t.dir) { "Removed ${t.title}. Its files are still on disk." } else { "Removed ${t.title}" }
+    provide { std.mem.Arena } { dl_toast(said, c"Undo", cs("app.dl-undo(uint64 $id)")) }
 }
 
 pub fn dl_tidy() needs { Gtk } {
@@ -610,14 +655,23 @@ pub fn dl_tidy() needs { Gtk } {
     }
 }
 
-pub fn dl_undo() needs { Gtk, Cb } {
-    let back = std.hot.with_box_mut<S, u64>(st()) { mut s =>
-        let .Some(t) = std.mem.take(mut s.dl.removed) else { return 0 }
-        for o in s.dl.items { if o.dir == t.dir || o.url == t.url { return 0 } }
-        s.dl.items.insert(std.num.min(s.dl.removed_at, s.dl.items.len()), t.clone()) catch { NotFound => return 0 }
-        t.id
+pub fn dl_undo(id: u64) needs { Gtk, Cb } {
+    let (back, title) = std.hot.with_box_mut<S, (bool, str)>(st()) { mut s =>
+        for i in 0..s.dl.removed.len() {
+            if s.dl.removed[i].item.id != id { continue }
+            let title = s.dl.removed[i].item.title.clone()
+            let items = put_back(s.dl.items, s.dl.removed[i])
+            let _ = s.dl.removed.try_remove(i)
+            let .Some(all) = move items else { return (false, title) }
+            s.dl.items = move all
+            return (true, title)
+        }
+        (false, "")
     }
-    if back == 0 { return }
+    if !back {
+        if !title.is_empty() { dl_toast("$title is already in your downloads", c"", c"") }
+        return
+    }
     dl_keep()
     dl_pump()
 }
@@ -628,13 +682,20 @@ pub fn dl_shift(id: u64, down: bool) needs { Gtk } {
     sync_transfer()
 }
 
-pub fn dl_show(id: u64) needs { Gtk } {
+@c_fn("naz_dl_shown")
+pub fn on_dl_shown(l: u64, res: u64, _d: u64) needs { Gtk } {
+    let err: u64 = 0
+    let done = Gtk.launch_file_done(l, res, mut err)
+    if went_wrong(done, err) && !is_closed() { dl_toast("The folder didn't open. Check your default file manager.", c"", c"") }
+}
+
+pub fn dl_show(id: u64) needs { Gtk, Cb } {
     let .Some(t) = dl_item(id) else { return }
     if !is_dir(t.dir) { dl_toast("The download folder has moved", c"", c""); return }
     provide { std.mem.Arena } {
         let f = Gtk.g_file(cs(t.dir))
         let l = Gtk.launcher(f)
-        Gtk.launch_file(l, ui().win, 0, 0, 0)
+        Gtk.launch_file(l, ui().win, 0, Cb.dl_shown(), 0)
         Gtk.g_unref(l)
         Gtk.g_unref(f)
     }
@@ -659,14 +720,28 @@ pub fn dl_finish(id: u64) needs { Gtk, Cb } {
     if !is_dir(t.dir) { dl_toast("The download folder has moved", c"", c""); return }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.carried = .Some(Match { title: t.title.clone(), cover: t.cover.clone() })
-        if item_at(s.dl.items, id) is .Some(i) { let _ = s.dl.items.try_remove(i) }
-        if !s.dl.reviewed.contains(t.dir) { s.dl.reviewed.push(t.dir.clone()) }
+        s.dl.reviewing = id
     }
-    dl_keep()
-    dl_tidy()
     dl_close()
-    sync_transfer()
-    sync_found_one()
     show_install()
     scan(t.dir)
+}
+
+pub fn dl_reviewed(dir: str, found: bool) -> bool needs { Gtk, Cb } {
+    let ours = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        let .Some(i) = item_at(s.dl.items, std.mem.take(mut s.dl.reviewing)) else { return false }
+        if s.dl.items[i].dir != dir { return false }
+        if found {
+            let _ = s.dl.items.try_remove(i)
+            if !s.dl.reviewed.contains(dir) { s.dl.reviewed.push(dir.clone()) }
+        }
+        true
+    }
+    if !ours || !found { return ours }
+    dl_clean_keep_note()
+    dl_keep()
+    dl_tidy()
+    sync_transfer()
+    sync_found_one()
+    true
 }

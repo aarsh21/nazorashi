@@ -214,6 +214,7 @@ pub fn scanned(dir: str, turn: u64, quiet: bool, paths: Option<Vec<str>>, wrong:
             s.found = []
             s.unread = []
         }
+        let _ = dl_reviewed(dir, false)
         fill_setups()
         sync_install()
         return
@@ -227,6 +228,9 @@ pub fn scanned(dir: str, turn: u64, quiet: bool, paths: Option<Vec<str>>, wrong:
         !was
     }
     if changed { fill_setups() }
+    if dl_reviewed(dir, !ps.is_empty()) && ps.is_empty() {
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.scan_note = "No installer in ${short(dir)}. The download is still in your list." }
+    }
     sync_install()
     let on_page = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 1 && s.setup.is_empty() && !s.found.is_empty() }
     if !quiet && on_page { enter_list(ui().scan_list) }

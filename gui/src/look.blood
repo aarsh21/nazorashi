@@ -597,5 +597,7 @@ pub fn open_store() needs { Gtk, Cb } {
 
 @c_fn("naz_web")
 pub fn on_web(l: u64, res: u64, _d: u64) needs { Gtk } {
-    if Gtk.web_opened(l, res, 0) == 0 && !is_closed() { toast("The page didn't open. Check your default browser.") }
+    let err: u64 = 0
+    let done = Gtk.web_opened(l, res, mut err)
+    if went_wrong(done, err) && !is_closed() { toast("The page didn't open. Check your default browser.") }
 }
