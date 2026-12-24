@@ -180,7 +180,7 @@ priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
     let now = s.settings.runner
     let known = now.is_empty()
     for r in s.doctor.runners { if r.path == now { known = true } }
-    choice(s, mut v, c, "automatic", "Automatic", "The best one on this computer", now.is_empty(), "")
+    choice(s, mut v, c, "automatic", "Automatic", if s.doctor_known && s.doctor.runners.is_empty() { "" } else { "The best one on this computer" }, now.is_empty(), "")
     for r in s.doctor.runners { choice(s, mut v, c, "runner-${r.path}", r.name, kind_name(r.kind), r.path == now, r.path) }
     if !s.doctor_known {
         v.col("looking", ui.Box { pad: ui.Insets.xy(SIDE, 10.0) }) { mut v => label(mut v, "text", "Looking for Wine and Proton", words(14.0, REGULAR, c.soft)) }
