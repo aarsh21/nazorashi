@@ -913,7 +913,17 @@ priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix:
     cmd
 }
 
+struct GameLaunch {
+    runner: str
+    command: std.sys.Command
+}
+
 pub fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    game_launch(game, dir, prefix)?.command
+}
+
+priv fn game_launch(game: Game, dir: str, prefix: str) -> GameLaunch
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let config = load_runtime_config(game.id)?
     let windows = is_windows_path(game.path)
@@ -922,7 +932,8 @@ pub fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
     } else {
         native_base_command(game, config, dir, prefix)?
     }
+    let runner = base.program.clone()
     let with_env = apply_runtime_environment(move base, config, windows)
     let wrapped = apply_runtime_wrappers(move with_env, config)?
-    prepared_command(move wrapped, dir, game.launch)?
+    GameLaunch { runner, command: prepared_command(move wrapped, dir, game.launch)? }
 }

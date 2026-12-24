@@ -229,6 +229,7 @@ printf setup >"$root/setup/setup.exe"
 cat > "$root/bin/wine" <<'SH'
 #!/bin/sh
 if [ "${1-}" = "--version" ]; then echo wine-test; exit 0; fi
+if [ "${1-}" = wineboot ]; then touch "$WINEPREFIX/system.reg"; exit 0; fi
 if [ -f "$HOME/installer-quick" ]; then exit 0; fi
 exec "$HOME/installer.sh" "$@"
 SH

@@ -11,6 +11,7 @@ mkdir -p "$HOME" "$root/tools" "$(dirname "$wine")" "$proton/files/bin" "$root/G
 touch "$root/Setup/setup.exe" "$root/Games/Example/Game.exe"
 cat > "$wine" <<'RUN'
 #!/bin/sh
+if [ "${1-}" = wineboot ]; then : > "$WINEPREFIX/system.reg"; exit 0; fi
 printf '%s\n' "$WINEPREFIX" "$@" > "$HOME/wine-run"
 echo tested
 echo diagnostic >&2

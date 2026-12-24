@@ -1,0 +1,68 @@
+namespace engine
+
+const PREFIX_LIMIT_NS: u64 = 180000000000
+const PREFIX_SETTLE_NS: u64 = 30000000000
+
+priv fn wine_setup_stamp(wine: str) -> str needs { std.sys.Fs } {
+    let path = std.path.join(parent_dir(parent_dir(wine)), "share/wine/wine.inf")
+    let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return "" }
+    let info = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return "" }
+    "${info.modified.ns / 1000000000i64}"
+}
+
+priv fn prefix_current(wine: str, prefix: str) -> bool needs { std.sys.Fs } {
+    if !is_regular_file(std.path.join(prefix, "system.reg")) { return false }
+    let wanted = wine_setup_stamp(wine)
+    if wanted.is_empty() { return true }
+    let stored = (session_read_text(std.path.join(prefix, ".update-timestamp")) ?? "").trim().clone()
+    stored == wanted || stored == "disable"
+}
+
+priv fn quiet_wine_command(wine: str, env: Vec<str>, prefix: str, log: str, limit: u64, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(wine)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    std.sys.in_dir(mut cmd, prefix)
+    std.sys.timeout(mut cmd, limit)
+    cmd.env = .Some(env.clone())
+    cmd.stdout = if log.is_empty() { .Null } else { .File { path: log.clone(), append: true } }
+    cmd.stderr = .MergeStdout
+    cmd
+}
+
+priv fn abandon_prefix(server: str, env: Vec<str>, prefix: str, fresh: bool)
+    needs { std.sys.Fs, std.sys.Process } {
+    let _ = session_remove_file(std.path.join(prefix, ".update-timestamp"))
+    if fresh && !server.is_empty() {
+        let _ = try std.sys.Process.run_status(quiet_wine_command(server, env, prefix, "", PREFIX_SETTLE_NS, ["-k"]))
+    }
+}
+
+fn prepare_prefix(root: str, token: str, wine: str, env: Option<Vec<str>>, prefix: str, log: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    if base_name(wine) == "umu-run" || prefix_current(wine, prefix) { return }
+    ensure_private_dir(prefix)?
+    if !log.is_empty() { ensure_private_dir(parent_dir(log))? }
+    let fresh = !is_regular_file(std.path.join(prefix, "system.reg"))
+    let quiet = env_list(env)
+    for name in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_RUNTIME_DIR"] {
+        quiet.retain(|entry| !entry.starts_with("$name="))
+    }
+    env_put(mut quiet, "WINEDLLOVERRIDES", "mscoree,mshtml=")
+    let server = executable_path(std.path.join(parent_dir(wine), "wineserver"))
+    let setup = quiet_wine_command(wine, quiet, prefix, log, PREFIX_LIMIT_NS, ["wineboot", "-u"])
+    let outcome = session_run_existing(root, token, move setup) catch {
+        std.sys.IoError { kind, .. } => {
+            abandon_prefix(server, quiet, prefix, fresh)
+            if kind is .TimedOut { fail play_failure("Preparing the Wine prefix took longer than three minutes.", log, 0) }
+            fail EngineError { text: process_message("Wine", std.sys.io(kind, wine)) }
+        }
+    }
+    if outcome is .Stopped {
+        abandon_prefix(server, quiet, prefix, fresh)
+        fail EngineError { text: STOPPED }
+    }
+    if server.is_empty() { return }
+    let settle = quiet_wine_command(server, quiet, prefix, "", PREFIX_SETTLE_NS, ["-w"])
+    let settled = session_run_existing(root, token, move settle) catch { std.sys.IoError { .. } => return }
+    if settled is .Stopped { fail EngineError { text: STOPPED } }
+}
