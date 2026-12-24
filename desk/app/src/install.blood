@@ -359,11 +359,11 @@ priv fn find_card(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink, w: f32) {
 }
 
 priv fn find_grid(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let w = cover_width(s.settings.cover_size)
+    let w = fitted_width(s.wide, s.columns)
     let n = s.install.found.len()
     let rows = (n + s.columns - 1) / s.columns
     v.scroll("finds", ui.Box { h: .Fill }) { mut v =>
-        v.col("grid", ui.Box { gap: 14.0, pad: ui.Insets { left: GUTTER - 7.0, top: 6.0, right: GUTTER - 7.0, bottom: 40.0 } }) { mut v =>
+        v.col("grid", ui.Box { gap: 14.0, pad: ui.Insets { left: GUTTER - 5.0, top: 6.0, right: GUTTER - 5.0, bottom: 40.0 } }) { mut v =>
             for r in 0..rows {
                 v.row_ix(r, ui.Box { gap: 12.0 }) { mut v =>
                     for k in 0..s.columns {

@@ -186,7 +186,7 @@ priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
             v.spacer("air", .Fill, .Fixed(6.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                press(mut v, "fav", if g.favorite { "★  Favorite" } else { "☆  Favorite" }, 122.0, 48.0, ui.Style { color: .Some(if g.favorite { c.trace } else { c.ink }), ..line_style(c) }, .Favorite)
+                press(mut v, "fav", if g.favorite { "★  Favorite" } else { "☆  Favorite" }, 122.0, 48.0, ui.Style { color: .Some(if g.favorite { c.trace } else { c.ink }), ..float_style(c) }, .Favorite)
             }
         }
     }

@@ -89,20 +89,21 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
     }
 }
 
-priv fn screen_id(tab: Tab) -> ui.Id {
-    ui.key("root").child(match tab {
-        .Library => "library",
-        .Page => "page",
-        .Install => "install",
-        .Settings => "settings",
-    })
+priv fn screen_id(s: S) -> ui.Id {
+    let root = ui.key("root")
+    match s.tab {
+        .Library => root.child("library"),
+        .Page => root.child("page"),
+        .Install => root.child("install").child(if s.install.place == .Computer { "finds" } else { "setup" }),
+        .Settings => root.child("settings-screen").child("settings"),
+    }
 }
 
-priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, tab: Tab) -> f32 {
+priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, id: ui.Id) -> f32 {
     let .Some(at) = r.find_slot(.Main) else { return 0.0 }
     let place: f32 = 0.0
     if r.take_slot(at) is .Some(w) {
-        place = w.session.scene.scroll_of(screen_id(tab))
+        place = w.session.scene.scroll_of(id)
         r.restore_slot(at, move w)
     }
     place
@@ -110,10 +111,9 @@ priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, tab: Tab) -> f32 {
 
 const FAR: f32 = 1000000.0
 
-priv fn scroll(mut r: ui.app.Runner<Win, Msg>, tab: Tab, to: f32) {
+priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     let .Some(at) = r.find_slot(.Main) else { return }
     if r.take_slot(at) is .Some(w) {
-        let id = screen_id(tab)
         let now = w.session.scene.now_ns
         let _ = w.session.scene.eph.pan(id, to - w.session.scene.scroll_of(id), FAR, FAR, now, .None)
         r.restore_slot(at, move w)
@@ -152,10 +152,10 @@ priv fn window(quick: std.sync.Channel<Req>, long: std.sync.Channel<Req>, done: 
         }
         if s.scroll_to is .Some(to) {
             s.scroll_to = .None
-            scroll(mut r, s.tab, to)
+            scroll(mut r, screen_id(s), to)
             fresh = true
         }
-        s.place = scroll_place(mut r, s.tab)
+        s.place = scroll_place(mut r, screen_id(s))
         let below = s.place > 24.0
         if below != s.scrolled {
             s.scrolled = below
