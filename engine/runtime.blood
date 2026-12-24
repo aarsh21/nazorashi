@@ -876,11 +876,17 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
     fail EngineError { text: "The selected runner \"${info.name}\" does not run Windows programs." }
 }
 
+priv fn emulator_command(program: str, target: str, dir: str) -> std.sys.Command {
+    let cmd = native_command(program, dir)
+    std.sys.arg(mut cmd, target)
+    cmd
+}
+
 priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix: str) -> std.sys.Command
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     if config.runner.is_empty() {
         if emulator_media(game.path) {
-            fail EngineError { text: "This game is a ROM and needs an emulator. Choose a discovered emulator or an emulator program." }
+            return emulator_command(fitting_emulator(game.path)?, game.path, dir)
         }
         return native_command(game.path, dir)
     }
@@ -898,12 +904,7 @@ priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix:
         if program.is_empty() {
             fail EngineError { text: "The selected runner \"${config.runner}\" was not found or is not executable." }
         }
-        let cmd = std.sys.command(program)
-        std.sys.arg(mut cmd, game.path)
-        std.sys.in_dir(mut cmd, dir)
-        cmd.stdout = std.sys.Stream.Null
-        cmd.stderr = std.sys.Stream.Null
-        return cmd
+        return emulator_command(program, game.path, dir)
     }
     let .Some(info) = select_runner(config.runner, runners) else {
         fail EngineError { text: "The selected runner \"${config.runner}\" was not found. Choose another runner or install it again." }
@@ -911,12 +912,7 @@ priv fn native_base_command(game: Game, config: RuntimeConfig, dir: str, prefix:
     if info.kind != "native" {
         fail EngineError { text: "The selected runner \"${info.name}\" runs Windows programs. Choose a native emulator for this game." }
     }
-    let cmd = std.sys.command(info.path)
-    std.sys.arg(mut cmd, game.path)
-    std.sys.in_dir(mut cmd, dir)
-    cmd.stdout = std.sys.Stream.Null
-    cmd.stderr = std.sys.Stream.Null
-    cmd
+    emulator_command(info.path, game.path, dir)
 }
 
 struct GameLaunch {

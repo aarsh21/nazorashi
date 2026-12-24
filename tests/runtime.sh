@@ -145,4 +145,39 @@ before=$(wc -l < "$calls")
 "$engine" runtime-list "$id" >/dev/null
 "$engine" runtime-save "$id" "$empty_cfg"
 test "$(wc -l < "$calls")" = "$before"
+refuse_rom() {
+    "$engine" edit "$rom_id" "$1" ROM '' ''
+    if "$engine" play "$rom_id" 2>"$root/error"; then exit 1; fi
+    grep -q "needs an emulator for $2" "$root/error"
+}
+rom_runs() {
+    "$engine" edit "$rom_id" "$1" ROM '' ''
+    rm -f "$HOME/emulator"
+    "$engine" play "$rom_id"
+    test "$(cat "$HOME/emulator")" = "$2 $1"
+}
+refuse_rom "$rom" NES
+for tool in mgba-qt dolphin-emu pcsx2-qt PPSSPPSDL; do
+    printf '%s\n' '#!/bin/sh' 'echo "$(basename "$0") $*" > "$HOME/emulator"' > "$root/bin/$tool"
+    chmod +x "$root/bin/$tool"
+done
+printf rom > "$root/Games/pocket.GBA"
+rom_runs "$root/Games/pocket.GBA" mgba-qt
+disc() {
+    truncate -s 40000 "$root/Games/$1.iso"
+    printf "$3" | dd of="$root/Games/$1.iso" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+disc cube 28 '\302\063\237\075'
+rom_runs "$root/Games/cube.iso" dolphin-emu
+disc wii 24 '\135\034\236\243'
+rom_runs "$root/Games/wii.iso" dolphin-emu
+disc two 32769 'CD001\001\000PLAYSTATION'
+rom_runs "$root/Games/two.iso" pcsx2-qt
+disc portable 32769 'CD001\001\000PSP GAME'
+rom_runs "$root/Games/portable.iso" PPSSPPSDL
+disc other 32769 'CD001\001\000LINUX'
+refuse_rom "$root/Games/other.iso" 'the console'
+rm "$root/bin/mgba-qt"
+refuse_rom "$root/Games/pocket.GBA" 'Game Boy'
+echo 'ROMs start in the emulator that fits, or name the kind they need.'
 echo 'Runtime discovery, atomic configuration, winetricks allowlist and runner commands passed.'
