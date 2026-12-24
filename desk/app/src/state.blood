@@ -8,6 +8,7 @@ pub enum Msg {
     Go { tab: Tab }
     Pick { id: str }
     Open { id: str }
+    Visit { id: str }
     Step { by: i64 }
     Scroll { pages: f32 }
     Enter
@@ -58,6 +59,7 @@ pub struct S {
     pub back: Tab = .Library
     pub games: Vec<Game> = []
     pub order: Vec<u64> = []
+    pub recent: Vec<u64> = []
     pub loaded: bool = false
     pub fail: str = ""
     pub selected: str = ""
@@ -82,8 +84,8 @@ pub struct S {
     pub beside: bool = true
     pub folded: bool = false
     pub scroll_to: Option<f32> = .None
-    pub scrolled: bool = false
     pub place: f32 = 0.0
+    pub list_place: f32 = 0.0
     pub busy: u64 = 0
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}
@@ -138,6 +140,7 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
     s.games = move games
     s.loaded = true
     s.fail = ""
+    s.recent = shelf(s.games, "", false)
     s.sort()
     let small = s.games.len() > 100
     for i in s.order.clone() {

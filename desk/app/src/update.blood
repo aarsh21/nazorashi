@@ -63,6 +63,13 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             pick(mut s, id)
             go(mut s, .Page)
         },
+        .Visit { id } => {
+            if s.tab == .Library && s.selected == id { go(mut s, .Page) } else {
+                pick(mut s, id)
+                if s.tab == .Page { page_open(mut s) } else if s.tab != .Library { go(mut s, .Library) }
+            }
+            s.scroll_to = .Some(0.0)
+        },
         .Step { by } => {
             step(mut s, by)
             if s.by_key { s.scroll_to = .Some(scroll_goal(s)) }

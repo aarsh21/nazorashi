@@ -36,14 +36,14 @@ pub fn ink_of(dark: bool) -> Ink {
     if dark {
         return Ink {
             canvas: rgb(0x0A0A0A), paper: rgb(0x141414), sheet: rgb(0x1C1C1C), raise: rgb(0x1C1C1C), ink: rgb(0xEDEDED), soft: rgb(0xA0A0A0),
-            rule: white(0.09), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
-            hover: white(0.05), press: white(0.08), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
+            rule: white(0.020), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
+            hover: white(0.010), press: white(0.020), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
         }
     }
     Ink {
         canvas: rgb(0xF5F5F5), paper: rgb(0xFFFFFF), sheet: rgb(0xFFFFFF), raise: rgb(0xFFFFFF), ink: rgb(0x171717), soft: rgb(0x666666),
-        rule: black(0.10), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
-        hover: black(0.04), press: black(0.07), focus: rgb(0x2F5288), bad: rgb(0xB3261A),
+        rule: black(0.20), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
+        hover: black(0.08), press: black(0.14), focus: rgb(0x2F5288), bad: rgb(0xB3261A),
     }
 }
 

@@ -5,6 +5,7 @@ pub const GUTTER: f32 = 32.0
 pub const SIDEBAR: f32 = 248.0
 pub const INSET: f32 = 8.0
 pub const TOP: f32 = 48.0
+pub const LINE: f32 = 30.0
 pub const ROOMY: f32 = 960.0
 
 pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
@@ -51,6 +52,49 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
         link(mut v, "library", "Library", s.tab == .Library || s.tab == .Page, .Library, c)
         link(mut v, "install", "Add games", s.tab == .Install, .Install, c)
         link(mut v, "settings", "Settings", s.tab == .Settings, .Settings, c)
+        if !s.games.is_empty() {
+            v.row("shelf", ui.Box { h: .Fixed(40.0), align: .End, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 6.0 } }) { mut v =>
+                label(mut v, "games", "Games", words(12.5, MEDIUM, c.soft))
+                v.space()
+                label(mut v, "count", "${s.games.len()}", words(12.0, MONO, c.soft))
+            }
+            games(s, mut v, c)
+        }
+    }
+}
+
+priv fn games(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.scroll("games", ui.Box { h: .Fill }) { mut v =>
+        let (first, end) = seen(s.list_place, s.tall, LINE, s.recent.len(), 10)
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * LINE)) }
+        for i in first..end { game_line(s, s.games[s.recent[i]], mut v, c) }
+        v.spacer("below", .Fill, .Fixed((s.recent.len() - end).to_f32() * LINE + 10.0))
+    }
+}
+
+pub fn thumb(s: S, g: Game, mut v: ui.View<Msg>, size: f32, over: bool) {
+    let image = s.picture("cover-${g.id}")
+    let look = v.style(ui.Style { radius: 4.0, clip_children: true, overlay: over, blocks_input: false, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
+    v.stack("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: look }) { mut v =>
+        let top = v.style(ui.Style { radius: 4.0, overlay: over, blocks_input: false })
+        if !image.is_none() { v.image_styled("art", ui.Size { w: size, h: size * 1.5 }, image, top) }
+    }
+}
+
+priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let chosen = g.id == s.selected
+    let open = chosen && s.tab == .Page
+    let near = chosen && s.tab == .Library
+    let row = v.style(ui.Style { bg: .Some(if open { c.press } else { ui.Color.clear() }), hover_bg: .Some(if open { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    v.row(g.id, ui.Box { h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
+        v.on_click(.Visit { id: g.id.clone() })
+        thumb(s, g, mut v, 20.0, false)
+        let name = v.style(ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.0, if open || near { MEDIUM } else { REGULAR }, if open || near { c.ink } else { c.soft }) })
+        v.text_box("name", g.title, .Fill, .Fixed(18.0), name)
+        if s.is_running(g.id) {
+            let dot = v.style(ui.Style { bg: .Some(c.trace), corners: .Circle })
+            v.rect("live", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot })
+        }
     }
 }
 

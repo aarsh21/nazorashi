@@ -166,6 +166,7 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
+    let shown: (i64, i64) = (0, 0)
     while r.next(mut s, shell, draw, update) {
         if r.has_open_error(.Main) { return 2 }
         for req in std.mem.take(mut s.out) {
@@ -196,9 +197,10 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
             fresh = true
         }
         s.place = scroll_place(mut r, screen_id(s))
-        let below = s.place > 24.0
-        if below != s.scrolled {
-            s.scrolled = below
+        s.list_place = if s.beside { scroll_place(mut r, ui.key("root").child("wide").child("side").child("games")) } else { 0.0 }
+        let near = ((s.place / 100.0).to_i64(), (s.list_place / LINE).to_i64())
+        if near != shown {
+            shown = near
             fresh = true
         }
         if fresh { r.invalidate_all() }

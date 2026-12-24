@@ -14,6 +14,20 @@ pub fn columns_for(wide: f32, card: f32) -> u64 {
     if n == 0 { 1 } else { n }
 }
 
+pub fn seen(place: f32, tall: f32, row: f32, rows: u64, spare: u64) -> (u64, u64) {
+    let top = if place > 0.0 { (place / row).to_u64() } else { 0 }
+    let first = if top > spare { top - spare } else { 0 }
+    let end = top + (tall / row).to_u64() + 2 + spare
+    (if first < rows { first } else { rows }, if end < rows { end } else { rows })
+}
+
+test "only rows near the window are drawn" {
+    assert seen(0.0, 300.0, 30.0, 600, 4) == (0, 16)
+    assert seen(3000.0, 300.0, 30.0, 600, 4) == (96, 116)
+    assert seen(17900.0, 300.0, 30.0, 600, 4) == (592, 600)
+    assert seen(900.0, 300.0, 30.0, 3, 4) == (3, 3)
+}
+
 pub fn fitted_width(wide: f32, columns: u64) -> f32 { std.f32.floor((wide - GUTTER * 2.0 + GAP) / columns.to_f32() - GAP) }
 
 test "covers fill the row whatever the window's width" {
@@ -114,14 +128,17 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
     let w = fitted_width(s.wide, s.columns)
     let rows = (s.order.len() + s.columns - 1) / s.columns
     v.col("grid", ui.Box { gap: ROW_GAP, pad: ui.Insets { left: GUTTER - 5.0, top: 4.0, right: GUTTER - 5.0, bottom: 40.0 } }) { mut v =>
-        for r in 0..rows {
-            v.row_ix(r, ui.Box { gap: GAP - 10.0 }) { mut v =>
+        let (first, end) = seen(s.place - LEAD - SHELF_HEAD, s.tall, row_height(w) + ROW_GAP, rows, 2)
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (row_height(w) + ROW_GAP) - ROW_GAP)) }
+        for r in first..end {
+            v.row_ix(r, ui.Box { h: .Fixed(row_height(w)), gap: GAP - 10.0 }) { mut v =>
                 for k in 0..s.columns {
                     let at = r * s.columns + k
                     if at < s.order.len() { card(s, s.games[s.order[at]], mut v, c, w) }
                 }
             }
         }
+        if end < rows { v.spacer("below", .Fill, .Fixed((rows - end).to_f32() * (row_height(w) + ROW_GAP) - ROW_GAP)) }
     }
 }
 
