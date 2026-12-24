@@ -38,6 +38,7 @@ pub struct Inspect {
 struct Candidate {
     path: str
     bytes: u64
+    changed: i64 = 0
 }
 
 struct EngineError {
@@ -67,9 +68,9 @@ const SCAN_MAX_DIRS: u64 = 4096
 const SCAN_MAX_ENTRIES: u64 = 200000
 const SCAN_MAX_RESULTS: u64 = 512
 const CAND_MAX_DEPTH: u64 = 16
-const CAND_MAX_DIRS: u64 = 4096
+const CAND_MAX_DIRS: u64 = 16384
 const CAND_MAX_ENTRIES: u64 = 200000
-const CAND_MAX_RESULTS: u64 = 512
+const CAND_MAX_RESULTS: u64 = 4096
 
 priv fn has_nul(s: str) -> bool {
     std.text.find_byte_in(s, 0, s.len, 0u8) < s.len
@@ -351,6 +352,15 @@ priv fn candidate_paths(prefix_raw: str) -> Vec<str>
     } else {
         normalized_prefix(prefix_raw, "")?
     }
+    let found = program_files(prefix)
+    found.sort_by { a, b =>
+        let size_order = b.bytes.cmp(a.bytes)
+        if size_order is .Equal { a.path.cmp(b.path) } else { size_order }
+    }
+    [c.path.clone() for c in found]
+}
+
+priv fn program_files(prefix: str) -> Vec<Candidate> needs { std.sys.Fs } {
     let root = std.path.join(prefix, "drive_c")
     let root_stat = std.sys.Fs.stat(root) catch {
         std.sys.IoError { .. } => return [],
@@ -383,19 +393,13 @@ priv fn candidate_paths(prefix_raw: str) -> Vec<str>
                         std.sys.IoError { .. } => continue,
                     }
                     if st.kind is std.sys.FileKind.File {
-                        found.push(Candidate { path: full, bytes: st.len })
+                        found.push(Candidate { path: full, bytes: st.len, changed: st.changed.ns })
                     }
                 }
             }
         }
     }
-    found.sort_by { a, b =>
-        let size_order = b.bytes.cmp(a.bytes)
-        if size_order is .Equal { a.path.cmp(b.path) } else { size_order }
-    }
-    let paths: Vec<str> = []
-    for c in found { paths.push(c.path.clone()) }
-    paths
+    found
 }
 
 priv fn abs_path(raw: str) -> str needs { std.sys.Fs } fails { EngineError } {
@@ -865,16 +869,17 @@ priv fn process_message(context: str, error: std.sys.IoError) -> str {
     }
 }
 
-priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
+priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallReport
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let setup = resolve_file(setup_raw, "installer")?
     if !is_windows_path(setup) {
         fail EngineError { text: "Choose a Windows .exe installer." }
     }
     let storage = storage_paths()?
-    let prefix = normalized_prefix(prefix_raw, storage.prefix)?
-    let dir = parent_dir(setup)
     let config = setup_settings(options)?
+    let title = setup_title(setup, config.title)
+    let (prefix, own) = install_prefix(storage, setup, prefix_raw, title)?
+    let dir = parent_dir(setup)
     let runtime = default_runtime_config()
     runtime.runner = config.runner.clone()
     let cmd = windows_base_command(setup, runtime, dir, prefix)?
@@ -885,6 +890,8 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
         .Err(e) => fail EngineError { text: "The installer session couldn't be started: ${e.kind.message()}" },
     }
     defer finish_installer(storage.root, session_token)
+    install_phase(storage, "prepare")
+    defer install_phase(storage, "")
     if installer_stop_requested(storage.root, session_token) {
         fail EngineError { text: STOPPED }
     }
@@ -897,6 +904,13 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
     ensure_private_file(log)?
     cmd.stdout = .File { path: log }
     cmd.stderr = .MergeStdout
+    let marked = env_list(cmd.env)
+    env_put(mut marked, SETUP_MARK, session_token)
+    cmd.env = .Some(marked)
+    let before = program_files(prefix)
+    let links = link_files(prefix)
+    install_phase(storage, "setup")
+    let problem = ""
     let result: Result<RunOutcome, std.sys.IoError> = try { run_installer_session(storage.root, session_token, move cmd)? }
     match result {
         .Err(e) => {
@@ -906,16 +920,25 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> ()
             fail EngineError { text: process_message("Wine", e) }
         },
         .Ok(outcome) => match outcome {
-            .Stopped => fail EngineError { text: STOPPED },
-            .Finished { output: out } => match out.status {
-                std.sys.Exit.Code { code } => if code != 0u8 {
-                    fail EngineError { text: "The installer exited with code $code." }
-                },
-                std.sys.Exit.Signal { number } => fail EngineError { text: "The installer stopped with signal $number." },
-                std.sys.Exit.Unknown => fail EngineError { text: "The installer did not finish." },
+            .Stopped => {
+                end_setup_children(session_token)
+                fail EngineError { text: STOPPED }
+            },
+            .Finished { output: out } => problem = match out.status {
+                std.sys.Exit.Code { code } => if code == 0u8 { "" } else { "The installer exited with code $code." },
+                std.sys.Exit.Signal { number } => "The installer stopped with signal $number.",
+                std.sys.Exit.Unknown => "The installer did not finish.",
             },
         },
     }
+    install_phase(storage, "finish")
+    if !wait_for_setup(storage, session_token) {
+        end_setup_children(session_token)
+        fail EngineError { text: STOPPED }
+    }
+    let report = install_report(prefix, own, before, links, title, problem)
+    if !problem.is_empty() && report.programs.is_empty() { fail EngineError { text: problem } }
+    report
 }
 
 priv fn play_game(id: str) -> ()
@@ -1169,7 +1192,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
         defer std.sys.Fs.close_quiet(move gate)
         if args.len() != 3 && args.len() != 4 { fail EngineError { text: "Usage: install SETUP_PATH PREFIX" } }
-        install_setup(args[1], args[2], args.get_cloned(3) ?? "")?
+        write_json(install_setup(args[1], args[2], args.get_cloned(3) ?? "")?)?
         return
     }
     fail EngineError { text: "Unknown command. Use list, add, edit, favorite, remove, uninstall-plan, uninstall, play, install, scan, inspect, candidates or doctor." }

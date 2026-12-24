@@ -58,6 +58,7 @@ smoke: all
 	sh tests/catalog.sh
 	sh tests/storage.sh
 	sh tests/install-checks.sh
+	sh tests/install-result.sh
 	sh tests/smoke.sh
 	sh tests/launch.sh
 	sh tests/uninstall.sh
