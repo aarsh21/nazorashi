@@ -510,9 +510,9 @@ pub fn looked_up(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
         return
     }
     let previous = found_chosen()
-    let at: u64 = 0
+    let at = exact_match(list, std.hot.with_box_mut<S, str>(st()) { mut s => s.asked.clone() ?? "" }) ?? 0
     if previous is .Some(f) {
-        for i in 0..list.len() { if list[i].id == f.id { at = i; break } }
+        for i in 0..list.len() { if list[i].id == f.id && same_title(f.title, list[at].title) { at = i; break } }
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.look_fail = why.clone()
