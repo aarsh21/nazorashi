@@ -8,10 +8,12 @@ pub enum Msg {
     Go { tab: Tab }
     Pick { id: str }
     Open { id: str }
+    Visit { id: str }
     Step { by: i64 }
     Scroll { pages: f32 }
     Enter
     Back
+    Fold
     Play
     Stop
     Favorite
@@ -19,12 +21,14 @@ pub enum Msg {
     Search { text: str }
     Hush { turn: u64 }
     Theme { name: str }
+    Sort { name: str }
     CoverSize { name: str }
     AfterLaunch { name: str }
     UseRunner { path: str }
     Flag { name: str }
     Page { msg: PageMsg }
     Install { msg: InstallMsg }
+    Command { msg: CommandMsg }
 }
 
 pub enum Tag {
@@ -57,6 +61,7 @@ pub struct S {
     pub back: Tab = .Library
     pub games: Vec<Game> = []
     pub order: Vec<u64> = []
+    pub recent: Vec<u64> = []
     pub loaded: bool = false
     pub fail: str = ""
     pub selected: str = ""
@@ -76,15 +81,18 @@ pub struct S {
     pub toast_new: bool = false
     pub by_key: bool = false
     pub columns: u64 = 6
-    pub wide: f32 = 1280.0
-    pub tall: f32 = 860.0
+    pub wide: f32 = 1022.0
+    pub tall: f32 = 842.0
+    pub beside: bool = true
+    pub folded: bool = false
     pub scroll_to: Option<f32> = .None
-    pub scrolled: bool = false
     pub place: f32 = 0.0
+    pub list_place: f32 = 0.0
     pub busy: u64 = 0
     pub out: Vec<Req> = []
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
+    pub command: CommandState = CommandState {}
 }
 
 pub fn S.dark(s: S) -> bool { if s.settings.theme == "system" { s.system_dark } else { s.settings.theme == "dark" } }
@@ -119,7 +127,7 @@ pub fn S.say(mut s: S, text: str, bad: bool) {
 }
 
 pub fn S.sort(mut s: S) {
-    s.order = shelf(s.games, s.query, s.only_favorites)
+    s.order = shelf(s.games, s.query, s.only_favorites, s.settings.sort)
     let kept = false
     for i in s.order { if s.games[i].id == s.selected { kept = true } }
     if !kept && !s.order.is_empty() { s.selected = s.games[s.order[0]].id.clone() }
@@ -135,6 +143,7 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
     s.games = move games
     s.loaded = true
     s.fail = ""
+    s.recent = shelf(s.games, "", false, "recent")
     s.sort()
     let small = s.games.len() > 100
     for i in s.order.clone() {

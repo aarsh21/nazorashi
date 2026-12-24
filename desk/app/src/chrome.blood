@@ -1,7 +1,12 @@
 namespace desk
 
-pub const BAR: f32 = 60.0
+pub const BAR: f32 = 44.0
 pub const GUTTER: f32 = 32.0
+pub const SIDEBAR: f32 = 248.0
+pub const INSET: f32 = 8.0
+pub const TOP: f32 = 48.0
+pub const LINE: f32 = 30.0
+pub const ROOMY: f32 = 960.0
 
 pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     let id = v.style(style)
@@ -21,39 +26,102 @@ priv fn mark(mut v: ui.View<Msg>, dark: bool) {
     let sun = ui.Color.from_rgb(if dark { 0xE5452F } else { 0xD63A26 }, 1.0)
     let hill = ui.Color.from_rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }, 1.0)
     let round = v.style(ui.Style { bg: .Some(sun), corners: .Circle, clip_children: true })
-    v.stack("mark", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), style: round }) { mut v =>
+    v.stack("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: round }) { mut v =>
         let low = v.style(ui.Style { bg: .Some(hill) })
-        v.col("sky", ui.Box { h: .Fixed(24.0) }) { mut v =>
-            v.spacer("air", .Fill, .Fixed(15.0))
-            v.rect("hill", ui.Box { h: .Fixed(9.0), style: low })
+        v.col("sky", ui.Box { h: .Fixed(20.0) }) { mut v =>
+            v.spacer("air", .Fill, .Fixed(12.5))
+            v.rect("hill", ui.Box { h: .Fixed(7.5), style: low })
+        }
+    }
+}
+
+priv fn link(mut v: ui.View<Msg>, key: str, text: str, on: bool, to: Tab, c: Ink) {
+    let row = v.style(ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
+        v.on_click(.Go { tab: to })
+        label(mut v, "text", text, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })
+    }
+}
+
+pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("side", ui.Box { w: .Fixed(SIDEBAR), h: .Fill, gap: 2.0, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+        v.row("brand", ui.Box { h: .Fixed(52.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            mark(mut v, s.dark())
+            label(mut v, "name", "Nazorashi", words(14.0, SEMIBOLD, c.ink))
+        }
+        let seek = v.style(ui.Style { bg: .Some(c.hover), hover_bg: .Some(c.press), pressed_bg: .Some(c.press), radius: 6.0 })
+        v.row("seek", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: seek }) { mut v =>
+            v.on_click(.Command { msg: .Toggle })
+            label(mut v, "text", "Search", words(13.5, REGULAR, c.soft))
+            v.space()
+            label(mut v, "keys", "Ctrl K", words(12.0, MONO, c.soft))
+        }
+        v.spacer("air", .Fill, .Fixed(8.0))
+        link(mut v, "library", "Library", s.tab == .Library, .Library, c)
+        link(mut v, "install", "Add games", s.tab == .Install, .Install, c)
+        link(mut v, "settings", "Settings", s.tab == .Settings, .Settings, c)
+        if !s.games.is_empty() {
+            v.row("shelf", ui.Box { h: .Fixed(40.0), align: .End, pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 6.0 } }) { mut v =>
+                label(mut v, "games", "Games", words(12.5, MEDIUM, c.soft))
+                v.space()
+                label(mut v, "count", "${s.games.len()}", words(12.0, MONO, c.soft))
+            }
+            games(s, mut v, c)
+        }
+    }
+}
+
+priv fn games(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.scroll("games", ui.Box { h: .Fill }) { mut v =>
+        let (first, end) = seen(s.list_place, s.tall, LINE, s.recent.len(), 10)
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * LINE)) }
+        for i in first..end { game_line(s, s.games[s.recent[i]], mut v, c) }
+        v.spacer("below", .Fill, .Fixed((s.recent.len() - end).to_f32() * LINE + 10.0))
+    }
+}
+
+pub fn thumb(s: S, g: Game, mut v: ui.View<Msg>, size: f32, over: bool) {
+    let image = s.picture("cover-${g.id}")
+    let look = v.style(ui.Style { radius: 4.0, clip_children: true, overlay: over, blocks_input: false, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
+    v.stack("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: look }) { mut v =>
+        let top = v.style(ui.Style { radius: 4.0, overlay: over, blocks_input: false })
+        if !image.is_none() { v.image_styled("art", ui.Size { w: size, h: size * 1.5 }, image, top) }
+    }
+}
+
+priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let chosen = g.id == s.selected
+    let open = chosen && s.tab == .Page
+    let near = chosen && s.tab == .Library
+    let row = v.style(ui.Style { bg: .Some(if open { c.press } else { ui.Color.clear() }), hover_bg: .Some(if open { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 })
+    v.row(g.id, ui.Box { h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
+        v.on_click(.Visit { id: g.id.clone() })
+        thumb(s, g, mut v, 20.0, false)
+        let name = v.style(ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.0, if open || near { MEDIUM } else { REGULAR }, if open || near { c.ink } else { c.soft }) })
+        v.text_box("name", g.title, .Fill, .Fixed(18.0), name)
+        if s.is_running(g.id) {
+            let dot = v.style(ui.Style { bg: .Some(c.trace), corners: .Circle })
+            v.rect("live", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot })
         }
     }
 }
 
 priv fn tab(mut v: ui.View<Msg>, key: str, text: str, w: f32, on: bool, to: Tab, c: Ink) {
     let base = quiet_style(c)
-    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(ui.Color.with_alpha(c.ink, 0.74)), hover_color: .Some(c.ink), ..base } }
-    press(mut v, key, text, w, 34.0, style, .Go { tab: to })
+    let style = if on { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.press), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..base } }
+    press(mut v, key, text, w, 30.0, style, .Go { tab: to })
 }
 
-pub fn bar(s: S, mut v: ui.View<Msg>, c: Ink) {
-    if s.scrolled {
-        let back = v.style(ui.Style { bg: .Some(c.paper), fade_enter: true, fade_exit: true, transition: .Curve(ui.motion.SWIFT.enter) })
-        v.rect("bar-back", ui.Box { h: .Fixed(BAR), style: back })
-    }
-    v.row("bar", ui.Box { h: .Fixed(BAR), align: .Center, gap: 6.0, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+pub fn top_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 4.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
         mark(mut v, s.dark())
-        v.spacer("a", .Fixed(4.0), .Fixed(1.0))
-        label(mut v, "name", "Nazorashi", words(15.0, SEMIBOLD, c.ink))
-        v.spacer("b", .Fixed(14.0), .Fixed(1.0))
-        tab(mut v, "library", "Library", 78.0, s.tab == .Library || s.tab == .Page, .Library, c)
-        tab(mut v, "install", "Add games", 98.0, s.tab == .Install, .Install, c)
-        tab(mut v, "settings", "Settings", 84.0, s.tab == .Settings, .Settings, c)
+        v.spacer("air", .Fixed(8.0), .Fixed(1.0))
+        tab(mut v, "library", "Library", 74.0, s.tab == .Library || s.tab == .Page, .Library, c)
+        tab(mut v, "install", "Add games", 94.0, s.tab == .Install, .Install, c)
+        tab(mut v, "settings", "Settings", 80.0, s.tab == .Settings, .Settings, c)
         v.space()
-        if s.tab == .Library && !s.games.is_empty() {
-            let field = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(c.sheet, 0.82)), color: .Some(c.ink), border: .Some(c.rule), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, REGULAR) })
-            v.field("search", "Search your games", s.query, ui.FieldSpec { w: .Fixed(260.0), h: .Fixed(36.0), style: field }) { move text => .Search { text: move text } }
-        }
+        press(mut v, "seek", "Search", 74.0, 30.0, ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) }, .Command { msg: .Toggle })
+        label(mut v, "keys", "Ctrl K", words(12.0, MONO, c.soft))
     }
 }
 

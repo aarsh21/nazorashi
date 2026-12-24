@@ -63,18 +63,26 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             pick(mut s, id)
             go(mut s, .Page)
         },
+        .Visit { id } => {
+            if s.tab == .Library && s.selected == id { go(mut s, .Page) } else {
+                pick(mut s, id)
+                if s.tab == .Page { page_open(mut s) } else if s.tab != .Library { go(mut s, .Library) }
+            }
+            s.scroll_to = .Some(0.0)
+        },
         .Step { by } => {
             step(mut s, by)
             if s.by_key { s.scroll_to = .Some(scroll_goal(s)) }
         },
         .Scroll { pages } => s.scroll_to = .Some(std.num.max(0.0, s.place + pages * s.tall)),
-        .Enter => if s.tab == .Library && s.game().is_some() { play(mut s) },
+        .Enter => if s.tab == .Library && !s.order.is_empty() && s.game().is_some() { play(mut s) },
         .Back => {
             if s.tab == .Library && !s.query.is_empty() {
                 s.query = ""
                 s.sort()
             } else if s.tab != .Library { s.tab = .Library }
         },
+        .Fold => s.folded = !s.folded,
         .Play => play(mut s),
         .Stop => s.tool(.Quiet { why: "The game couldn't be stopped" }, ["engine", "stop", s.selected.clone()]),
         .Favorite => {
@@ -95,6 +103,11 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings.theme = move name
             s.keep_settings()
         },
+        .Sort { name } => {
+            s.settings.sort = move name
+            s.keep_settings()
+            s.sort()
+        },
         .CoverSize { name } => {
             s.settings.cover_size = move name
             s.keep_settings()
@@ -110,6 +123,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Flag { name } => flag(mut s, name),
         .Page { msg } => page_update(mut s, move msg),
         .Install { msg } => install_update(mut s, move msg),
+        .Command { msg } => command_update(mut s, move msg, mut cmds),
     }
     if s.toast_new {
         s.toast_new = false
