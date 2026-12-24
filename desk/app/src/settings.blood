@@ -1,5 +1,209 @@
 namespace desk
 
+const PAGE_W: f32 = 860.0
+const TILE_GAP: f32 = 16.0
+const EDGE: f32 = 6.0
+
+priv fn page_width(s: S) -> f32 { if s.wide - GUTTER * 2.0 < PAGE_W { s.wide - GUTTER * 2.0 } else { PAGE_W } }
+
+priv fn tile_width(s: S) -> f32 { std.f32.floor((page_width(s) + EDGE * 2.0 - TILE_GAP * 2.0) / 3.0) }
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str, c: Ink) {
+    v.col(key, ui.Box { pad: ui.Insets { left: 0.0, top: 46.0, right: 0.0, bottom: 10.0 } }) { mut v => label(mut v, "text", text, words(23.0, BOLD, c.ink)) }
+}
+
+priv fn named(mut v: ui.View<Msg>, key: str, text: str, note: str, c: Ink) {
+    v.col(key, ui.Box { gap: 3.0, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+        label(mut v, "text", text, words(15.5, MEDIUM, c.ink))
+        if !note.is_empty() { label(mut v, "note", note, words(13.5, REGULAR, c.soft)) }
+    }
+}
+
+priv fn place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.Style) {
+    let look = v.style(style)
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v => v.rect("it", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) }
+}
+
+priv fn hill(mut p: ui.canvas.Ctx, w: f32, h: f32, left: f32, top: f32, right: f32, high: f32, ink: ui.Color) {
+    let foot = h * 0.62
+    let a = ui.canvas.Pt.new(w * left, foot)
+    let b = ui.canvas.Pt.new(w * top, h * high)
+    let d = ui.canvas.Pt.new(w * right, foot)
+    p.tri_solid(a, b, d, ink, 0)
+    let edge = ui.canvas.StrokeStyle { width: 1.5, ink }
+    p.line(a, b, edge)
+    p.line(b, d, edge)
+}
+
+priv fn scene(mut v: ui.View<Msg>, key: str, w: f32, h: f32, dark: bool) {
+    let c = ink_of(dark)
+    let sun = ui.Color.from_rgb(if dark { 0xE5452F } else { 0xD63A26 }, 1.0)
+    let near = ui.Color.from_rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }, 1.0)
+    let far = ui.Color.from_rgb(if dark { 0x57534C } else { 0xA9B4C6 }, 1.0)
+    let paper = v.style(ui.Style { bg: .Some(c.paper) })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: paper }) { mut v =>
+        let d = w * 0.19
+        place(mut v, "sun", w * 0.60, h * 0.11, d, d, ui.Style { bg: .Some(sun), corners: .Circle })
+        v.canvas_static("hills", ui.Size { w, h }) { mut p =>
+            hill(mut p, w, h, 0.36, 0.55, 0.76, 0.34, far)
+            hill(mut p, w, h, 0.50, 0.78, 1.06, 0.21, near)
+        }
+        place(mut v, "title", w * 0.07, h * 0.33, w * 0.24, h * 0.06, ui.Style { bg: .Some(c.ink), corners: .Capsule })
+        place(mut v, "act", w * 0.07, h * 0.45, w * 0.13, h * 0.09, ui.Style { bg: .Some(c.trace), radius: 4.0 })
+        let names: [str; 5] = ["Echo", "Dune", "Fern", "Gale", "Harbor"]
+        for i in 0..5u64 {
+            place(mut v, "cover-$i", w * (0.07 + i.to_f32() * 0.178), h * 0.70, w * 0.15, h * 0.40, ui.Style { radius: 4.0, ..wash(sky_of(names[i]), ground_of(names[i]), true) })
+        }
+    }
+}
+
+priv fn both(mut v: ui.View<Msg>, w: f32, h: f32) {
+    scene(mut v, "dark", w, h, true)
+    let half = v.style(ui.Style { clip_children: true })
+    v.stack("half", ui.Box { w: .Fixed(std.f32.floor(w * 0.5)), h: .Fixed(h), style: half }) { mut v => scene(mut v, "light", w, h, false) }
+}
+
+priv fn radio(mut v: ui.View<Msg>, on: bool, c: Ink) {
+    let look = v.style(ui.Style { corners: .Circle, border_w: if on { 5.5 } else { 1.5 }, border: .Some(if on { c.trace } else { c.soft }), bg: .Some(if on { c.on_trace } else { ui.Color.clear() }) })
+    v.rect("mark", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: look })
+}
+
+priv fn tile(s: S, mut v: ui.View<Msg>, c: Ink, key: str, text: str, tall: f32, on: bool, move msg: Msg, picture: |mut ui.View<Msg>, f32| -> ()) {
+    let w = tile_width(s)
+    let ring = v.style(ui.Style {
+        radius: 17.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }),
+        transition: .Curve(ui.motion.SWIFT.enter),
+    })
+    v.col(key, ui.Box { w: .Fixed(w), gap: 12.0 }) { mut v =>
+        v.on_click(move msg)
+        v.col("ring", ui.Box { pad: ui.Insets.all(EDGE), style: ring }) { mut v =>
+            let inner = w - EDGE * 2.0
+            let frame = v.style(ui.Style { radius: 12.0, clip_children: true })
+            v.stack("frame", ui.Box { w: .Fixed(inner), h: .Fixed(tall), style: frame }) { mut v => picture(mut v, inner) }
+            let line = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(c.rule) })
+            let _ = line
+        }
+        v.row("name", ui.Box { gap: 9.0, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+            radio(mut v, on, c)
+            label(mut v, "text", text, words(14.5, if on { SEMIBOLD } else { MEDIUM }, if on { c.ink } else { c.soft }))
+        }
+    }
+}
+
+priv fn tiles(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { gap: TILE_GAP }) { mut v => body(mut v) }
+}
+
+priv fn themes(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let w = tile_width(s) - EDGE * 2.0
+    let h = std.f32.floor(w * 0.62)
+    let now = s.settings.theme
+    tiles(mut v, "themes") { mut v =>
+        tile(s, mut v, c, "system", "System", h, now == "system", .Theme { name: "system" }) { mut v, w => both(mut v, w, h) }
+        tile(s, mut v, c, "light", "Light", h, now == "light", .Theme { name: "light" }) { mut v, w => scene(mut v, "scene", w, h, false) }
+        tile(s, mut v, c, "dark", "Dark", h, now == "dark", .Theme { name: "dark" }) { mut v, w => scene(mut v, "scene", w, h, true) }
+    }
+}
+
+priv fn sample(s: S, mut v: ui.View<Msg>, c: Ink, size: str, wide: f32, tall: f32) {
+    let w = std.f32.floor(cover_width(size) * 0.44)
+    let ground = v.style(ui.Style { bg: .Some(c.hover) })
+    v.row("covers", ui.Box { w: .Fixed(wide), h: .Fixed(tall), gap: 9.0, align: .Center, justify: .Center, style: ground }) { mut v =>
+        let names: [str; 5] = ["Echo", "Dune", "Fern", "Gale", "Harbor"]
+        let n = ((wide - 14.0) / (w + 9.0)).to_u64()
+        for i in 0..(if n > 5 { 5 } else { n }) {
+            let image = if i < s.order.len() { s.picture("cover-${s.games[s.order[i]].id}") } else { ui.ImageId.none() }
+            let look = v.style(ui.Style { radius: 5.0, clip_children: true, ..wash(sky_of(names[i]), ground_of(names[i]), true) })
+            v.stack("cover-$i", ui.Box { w: .Fixed(w), h: .Fixed(w * 1.5), style: look }) { mut v =>
+                if !image.is_none() {
+                    let round = v.style(ui.Style { radius: 5.0 })
+                    v.image_styled("art", ui.Size { w, h: w * 1.5 }, image, round)
+                }
+            }
+        }
+    }
+}
+
+priv fn sizes(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let now = s.settings.cover_size
+    tiles(mut v, "sizes") { mut v =>
+        tile(s, mut v, c, "small", "Small", 152.0, now == "small", .CoverSize { name: "small" }) { mut v, w => sample(s, mut v, c, "small", w, 152.0) }
+        tile(s, mut v, c, "medium", "Medium", 152.0, now != "small" && now != "large", .CoverSize { name: "medium" }) { mut v, w => sample(s, mut v, c, "medium", w, 152.0) }
+        tile(s, mut v, c, "large", "Large", 152.0, now == "large", .CoverSize { name: "large" }) { mut v, w => sample(s, mut v, c, "large", w, 152.0) }
+    }
+}
+
+priv fn row_style(c: Ink) -> ui.Style {
+    ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: .Curve(ui.motion.SWIFT.enter) }
+}
+
+priv fn toggle(mut v: ui.View<Msg>, c: Ink, name: str, text: str, note: str, on: bool) {
+    let look = v.style(row_style(c))
+    v.row(name, ui.Box { w: .Fill, gap: 20.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Flag { name: name.clone() })
+        named(mut v, "words", text, note, c)
+        let at = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.GLIDE)
+        let off = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.soft, 0.42)) })
+        v.stack("track", ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: off }) { mut v =>
+            let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.trace, at)) })
+            v.rect("fill", ui.Box { w: .Fixed(46.0), h: .Fixed(26.0), style: fill })
+            place(mut v, "knob", 3.0 + at * 20.0, 3.0, 20.0, 20.0, ui.Style { corners: .Circle, bg: .Some(c.on_trace), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.22 })
+        }
+    }
+}
+
+priv fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, path: str) {
+    let look = v.style(row_style(c))
+    v.row(key, ui.Box { gap: 14.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(.UseRunner { path: path.clone() })
+        radio(mut v, on, c)
+        named(mut v, "words", text, note, c)
+    }
+}
+
+priv fn kind_name(kind: str) -> str {
+    match kind {
+        "wine" => "Wine",
+        "proton" => "Proton",
+        _ => kind.clone(),
+    }
+}
+
+priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let now = s.settings.runner
+    let known = now.is_empty()
+    for r in s.doctor.runners { if r.path == now { known = true } }
+    choice(mut v, c, "automatic", "Automatic", "The best one on this computer", now.is_empty(), "")
+    for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, kind_name(r.kind), r.path == now, r.path) }
+    if !s.doctor_known {
+        v.col("looking", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => label(mut v, "text", "Looking for Wine and Proton", words(14.0, REGULAR, c.soft)) }
+        return
+    }
+    if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", true, now) }
+    if s.doctor.runners.is_empty() {
+        v.col("none", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => label(mut v, "text", "No Windows runner is installed. Games made for Windows need Wine or Proton.", words(14.0, REGULAR, c.soft)) }
+    }
+}
+
 pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
-    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(GUTTER, BAR) }) { mut v => label(mut v, "title", "Settings", words(34.0, BOLD, c.ink)) }
+    v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets { left: GUTTER, top: BAR + 26.0, right: GUTTER, bottom: 72.0 } }) { mut v =>
+        v.col("title", ui.Box {}) { mut v => label(mut v, "text", "Settings", words(42.0, BOLD, c.ink)) }
+        v.col("page", ui.Box { w: .Fixed(page_width(s) + 12.0) }) { mut v =>
+            heading(mut v, "appearance", "Appearance", c)
+            themes(s, mut v, c)
+            v.spacer("air", .Fixed(1.0), .Fixed(20.0))
+            named(mut v, "size-name", "Cover size", "", c)
+            sizes(s, mut v, c)
+            heading(mut v, "library", "Library", c)
+            toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art)
+            heading(mut v, "playing", "Playing", c)
+            toggle(mut v, c, "gamemode", "GameMode", "Asks the system for full performance, if GameMode is installed", s.settings.gamemode)
+            toggle(mut v, c, "mangohud", "MangoHud", "Shows frame rate and temperatures over the game, if MangoHud is installed", s.settings.mangohud)
+            toggle(mut v, c, "gamescope", "Gamescope", "Runs the game in a display of its own, if Gamescope is installed", s.settings.gamescope)
+            heading(mut v, "windows", "Windows games", c)
+            toggle(mut v, c, "own_prefix", "Own Windows folder for each game", "Keeps one game’s changes away from the others", s.settings.own_prefix)
+            named(mut v, "runner-name", "Default runner", "Used unless a game has its own", c)
+            runners(s, mut v, c)
+        }
+    }
 }
