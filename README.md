@@ -179,7 +179,7 @@ Put environment variables first. Use `%command%` once, as a separate word, to pl
 
 If a game folder contains a configured save or local backup location, move those files and update the location before uninstalling. This check only covers locations registered with Nazorashi.
 
-For a standalone AppImage, Nazorashi offers to move just that file to Trash. For a dedicated folder under Games, Program Files, Program Files (x86) or a Wine C: drive, the folder name must match the title or executable name. Moving the folder to Trash includes everything inside it. You can restore it with your file manager and add the game again. If Trash is unavailable, the operation stops. Nazorashi refuses ambiguous, protected or shared locations and keeps the entry on failure or if the game executable remains.
+For a standalone AppImage or ROM, Nazorashi offers to move just that file to Trash. For a CUE sheet, review the disc files in your file manager. For a dedicated folder under Games, Program Files, Program Files (x86) or a Wine C: drive, the folder name must match the title or executable name. Moving the folder to Trash includes everything inside it. You can restore it with your file manager and add the game again. If Trash is unavailable, the operation stops. Nazorashi refuses ambiguous, protected or shared locations and keeps the entry on failure or if the game executable remains.
 
 ## Library and catalog
 

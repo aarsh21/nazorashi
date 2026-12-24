@@ -137,7 +137,8 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
     if resolved != g.path { return unavailable("The game file now points to a different location.") }
     let file = std.sys.Fs.stat(g.path) catch { std.sys.IoError { .. } => return unavailable("The game file can't be read.") }
     if !(file.kind is .File) { return unavailable("The game file is no longer a regular file.") }
-    let standalone = ascii_ends_with(g.path, ".appimage")
+    if ascii_ends_with(g.path, ".cue") { return unavailable("This disc may use several files. Review them in your file manager or remove the library entry.") }
+    let standalone = ascii_ends_with(g.path, ".appimage") || emulator_media(g.path)
     let root = if standalone { g.path.clone() } else { game_root(g) }
     if !standalone && reserved_directory(root, storage, g) {
         return unavailable("The game is in a shared or protected folder. Use its own uninstaller or remove the library entry.")

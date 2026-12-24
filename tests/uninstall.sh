@@ -42,6 +42,20 @@ plan trash "$image"
 finish
 test -x "$XDG_DATA_HOME/Trash/files/Orbit.AppImage"
 echo 'Remove kept files. Uninstall refused stale confirmation and moved only the reviewed AppImage to Trash.'
+album="$root/Games/Orbit"
+mkdir "$album"
+touch "$album/Orbit.nes" "$album/Orbit.sav" "$album/Orbit.cue" "$album/Orbit.bin"
+cp /usr/bin/false "$album/uninstall.sh"
+add "$album/Orbit.nes" Orbit
+plan trash "$album/Orbit.nes"
+finish
+test -f "$XDG_DATA_HOME/Trash/files/Orbit.nes"
+test -f "$album/Orbit.sav"
+add "$album/Orbit.cue" Orbit
+plan none
+"$engine" remove "$id"
+test -f "$album/Orbit.cue" && test -f "$album/Orbit.bin"
+echo 'ROM removal preserved adjacent saves and ignored unrelated uninstallers and multi-file discs.'
 dir="$root/Games/Far Shore"
 mkdir -p "$dir/bin"
 cp /usr/bin/true "$dir/bin/launch"
