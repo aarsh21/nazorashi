@@ -29,6 +29,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
     if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
+    if s.tab == .Install { install_keys(s, mut v) }
     if s.tab == .Library {
         v.key(.Down, ui.Mods {}, .Step { by: s.columns.to_i64() })
         v.key(.Up, ui.Mods {}, .Step { by: 0 - s.columns.to_i64() })
@@ -56,6 +57,7 @@ priv fn slow(req: Req) -> bool {
 
 priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let s = S {}
+    s.install.home = std.sys.Env.var("HOME") ?? ""
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
     if s.settings.theme == "system" { s.system_dark = system_is_dark() }
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
