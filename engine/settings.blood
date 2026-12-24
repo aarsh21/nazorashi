@@ -1,5 +1,8 @@
 namespace engine
 
+const SLOWEST_LIMIT: u64 = 10000
+const FASTEST_LIMIT: u64 = 10000000000
+
 @derive(std.Json, Eq)
 pub struct Settings {
     pub theme: str = "system"
@@ -11,10 +14,17 @@ pub struct Settings {
     pub mangohud: bool = false
     pub gamescope: bool = false
     pub own_prefix: bool = true
+    pub download_limit: std.json.Value = std.json.Value.Null
 }
 
 fn parse_settings(text: str) -> Settings {
     (try std.json.decode<Settings>(text)).ok() ?? Settings {}
+}
+
+fn speed_limit(raw: std.json.Value) -> u64 {
+    let .Number { value } = raw else { return 0 }
+    let bytes = std.num.parse_u64(value.text) ?? 0
+    if bytes < SLOWEST_LIMIT || bytes > FASTEST_LIMIT { 0 } else { bytes }
 }
 
 fn load_settings(storage: Storage) -> Settings needs { std.sys.Fs } {
@@ -30,4 +40,13 @@ test "settings survive missing, partial and damaged files" {
     assert parse_settings("{\"theme\":3}") == Settings {}
     let some = parse_settings("{\"theme\":\"dark\",\"own_prefix\":false}")
     assert some.theme == "dark" && !some.own_prefix && some.online_art
+}
+
+test "a missing or damaged speed limit means unlimited and keeps the other settings" {
+    assert speed_limit(parse_settings("{}").download_limit) == 0
+    assert speed_limit(parse_settings("{\"download_limit\":5000000}").download_limit) == 5000000
+    for bad in ["\"fast\"", "-5", "1.5", "0", "12", "99999999999999999999999", "null", "[1]", "{\"a\":1}", "true"] {
+        let some = parse_settings("{\"theme\":\"dark\",\"download_limit\":$bad}")
+        assert some.theme == "dark" && speed_limit(some.download_limit) == 0
+    }
 }

@@ -36,7 +36,10 @@ cat >"$root/mock/curl" <<'MOCK'
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+echo "$*" >>calls
+from=0
 while test "$1" != --; do
+    if test "$1" = --continue-at; then from=$2; fi
     if test "$1" = --output; then shift; output=$1; fi
     shift
 done
@@ -45,7 +48,14 @@ case "$2" in
     https://api.github.com/repos/aarsh21/nazorashi/releases/latest) cat feed ;;
     https://github.com/aarsh21/nazorashi/releases/download/v9.8.[78]/nazorashi-linux-x86_64.tar.gz)
         if test -f interrupt; then head -c 20 archive >"$output"; exit 18; fi
-        cp archive "$output"
+        if test -f slow; then
+            head -c 4000 archive >"$output"
+            sleep 1
+            cp "$XDG_DATA_HOME/nazorashi/download-update.json" progress
+            exec sleep 30
+        fi
+        test "$from" = "$(stat -c %s "$output" 2>/dev/null || echo 0)"
+        tail -c "+$((from + 1))" archive >>"$output"
         if test -f corrupt; then printf broken | dd of="$output" conv=notrunc status=none; fi ;;
     *) exit 2 ;;
 esac
@@ -80,13 +90,37 @@ mv "$root/valid" "$root/feed"
 rm "$data/launcher-update.tar.gz"
 touch "$root/interrupt"
 reject update-stage 9.8.7
+grep -q 'interrupted' "$root/error"
 rm "$root/interrupt"
+"$engine" update-check local | jq -e '.partial==20 and (.ready|not)' >/dev/null
+requests=$(wc -l <"$root/requests")
+"$engine" update-check auto | jq -e '.partial==20' >/dev/null
+test "$(wc -l <"$root/requests")" = "$requests"
 touch "$root/corrupt"
 reject update-stage 9.8.7
 rm "$root/corrupt"
+grep -q 'checksum' "$root/error"
+tail -n 1 "$root/calls" | grep -q -- '--continue-at 20 '
+"$engine" update-check local | jq -e '.partial==0' >/dev/null
 test ! -e "$data/launcher-update.tar.gz"
+echo '{"download_limit":750000}' >"$data/settings.json"
+touch "$root/slow"
+"$engine" update-stage 9.8.7 >"$root/out" 2>"$root/error" &
+stage=$!
+tries=0
+while ! test -s "$root/progress" && test "$tries" -lt 100; do sleep 0.1; tries=$((tries + 1)); done
+jq -e --argjson bytes "$bytes" '.stage=="fetch" and .name=="9.8.7" and .done==4000 and .total==$bytes' "$root/progress" >/dev/null
+"$engine" stop update
+code=0
+wait "$stage" || code=$?
+test "$code" = 3
+test ! -s "$root/error"
+rm "$root/slow"
+tail -n 1 "$root/calls" | grep -q -- '--limit-rate 750000 '
+"$engine" update-check local | jq -e '.partial==4000' >/dev/null
 "$engine" update-auto on >/dev/null
-"$engine" update-check auto | jq -e '.ready and .automatic' >/dev/null
+"$engine" update-check auto | jq -e '.ready and .automatic and .partial==0' >/dev/null
+tail -n 1 "$root/calls" | grep -q -- '--continue-at 4000 '
 requests=$(wc -l <"$root/requests")
 "$engine" update-check auto | jq -e '.ready' >/dev/null
 test "$(wc -l <"$root/requests")" = "$requests"
@@ -111,4 +145,4 @@ test -z "$(find "$lib/.." -maxdepth 1 -name '.nazorashi-stage-*')"
 test "$(find "$lib/.." -maxdepth 1 -name ".nazorashi-previous-$version-*" | wc -l)" -eq 1
 test -f "$data/updates.json"
 test ! -e "$data/launcher-update.tar.gz"
-echo 'Update checks, preferences, retry, integrity, active game protection and atomic switching passed.'
+echo 'Update checks, preferences, retry, resume, speed limit, Stop, integrity, active game protection and atomic switching passed.'

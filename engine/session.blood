@@ -182,7 +182,7 @@ priv fn session_decode_record(text: str) -> Option<SessionRecord> {
 
 priv fn session_live(record: SessionRecord, boot_id: str) -> bool needs { std.sys.Fs } {
     if record.token.is_empty() || record.pid == 0u64 { return false }
-    if record.kind != "game" && record.kind != "installer" { return false }
+    if record.kind != "game" && record.kind != "installer" && record.kind != "download" { return false }
     if record.boot_id != boot_id { return false }
     let .Some(info) = session_proc(record.pid) else { return false }
     if info.state == "Z" || info.state == "X" { return false }
@@ -300,7 +300,7 @@ priv fn session_try_stop(root: str, kind: str, target: str) -> bool
         let matches = if kind == "installer" {
             record.kind == "installer"
         } else {
-            record.kind == "game" && record.target == target
+            record.kind == kind && record.target == target
         }
         if !matches { continue }
         let .Some(owner) = session_proc(record.pid) else { continue }
@@ -319,7 +319,7 @@ priv fn session_try_stop(root: str, kind: str, target: str) -> bool
 pub fn stop(target: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { EngineError } {
     if target.is_empty() { fail EngineError { text: "Choose a game ID or installer to stop." } }
     let storage = storage_paths()?
-    let kind = if target == "installer" { "installer" } else { "game" }
+    let kind = if target == "installer" { "installer" } else if target == "runner" || target == "update" { "download" } else { "game" }
     let found: Result<bool, std.sys.IoError> = try {
         loop (attempt: u64 = 0) {
             if session_try_stop(storage.root, kind, target)? { break true }
@@ -335,6 +335,7 @@ pub fn stop(target: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys
             if kind == "installer" {
                 fail EngineError { text: "No installer is running." }
             }
+            if kind == "download" { fail EngineError { text: "Nothing is downloading." } }
             fail EngineError { text: "That game is not running." }
         },
     }
@@ -453,6 +454,11 @@ priv fn session_stop_requested(root: str, token: str, watcher: std.sys.SignalWat
 
 priv fn session_run_existing(root: str, token: str, move cmd: std.sys.Command) -> RunOutcome
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    session_run_watched(root, token, move cmd) { false }?
+}
+
+priv fn session_run_watched(root: str, token: str, move cmd: std.sys.Command, enough: () -> bool) -> RunOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let settings = std.sys.SpawnOptions {
         stdin: std.sys.StdinMode.Inherit
         stdout: cmd.stdout.clone()
@@ -464,13 +470,7 @@ priv fn session_run_existing(root: str, token: str, move cmd: std.sys.Command) -
     provide { std.sys.Signals.Live } {
         let watcher = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit])?
         defer {
-            let closed: Result<(), std.sys.IoError> = try {
-                std.sys.Signals.close(move watcher)?
-            }
-            match closed {
-                .Ok => (),
-                .Err(std.sys.IoError { .. }) => (),
-            }
+            let _ = try std.sys.Signals.close(move watcher)
         }
         if session_stop_requested(root, token, watcher) {
             return .Stopped
@@ -478,7 +478,7 @@ priv fn session_run_existing(root: str, token: str, move cmd: std.sys.Command) -
         let child = std.sys.spawn_io(cmd, settings)?
         let pgid = std.sys.IoChild.pid(child).to_u64()
         loop {
-            if session_stop_requested(root, token, watcher) {
+            if session_stop_requested(root, token, watcher) || enough() {
                 session_stop_child(move child, pgid)?
                 return .Stopped
             }

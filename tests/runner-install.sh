@@ -8,10 +8,13 @@ if [ ! -x "$engine" ]; then
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+server=
+trap 'if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 
 real_sha=$(command -v sha256sum)
 real_tar=$(command -v bsdtar)
+real_curl=$(command -v curl)
+sleep=$(command -v sleep)
 mkdir -p "$work/bin" "$work/empty" "$work/fixtures" "$work/source"
 
 cat > "$work/bin/curl" <<'SH'
@@ -235,4 +238,138 @@ grep -q "special file" "$work/err"
 test ! -e "$home_fifo/.local/share/Steam/compatibilitytools.d/GE-Proton-fifo-x86_64"
 assert_no_staging "$home_fifo/.local/share/Steam/compatibilitytools.d"
 
-echo 'Runner install verification, staging, no-clobber and rejection cases passed.'
+
+(cd tests/serve-fixture && "${BLOOD:-blood}" build -o "$work/serve")
+"$work/serve" "$work/fixtures" "$work/port" &
+server=$!
+while [ ! -s "$work/port" ]; do "$sleep" 0.05; done
+mkdir -p "$work/real"
+cp "$work/bin/sha256sum" "$work/bin/bsdtar" "$work/real/"
+cat > "$work/real/curl" <<SH
+#!/bin/bash
+printf '%s\n' "\$*" >> "\$RI_LOG"
+url="\${@: -1}"
+case "\$url" in
+    https://api.github.com/*) exec /bin/cat "\$RI_DIR/proton-release.json" ;;
+esac
+args=()
+for arg in "\$@"; do args+=("\${arg/#=https/=http}"); done
+args[-1]="http://127.0.0.1:$(cat "$work/port")/\${url##*/}"
+exec "$real_curl" "\${args[@]}"
+SH
+chmod +x "$work/real/curl"
+
+mkdir -p "$work/source/GE-Proton-large"
+printf '#!/bin/sh\n' > "$work/source/GE-Proton-large/proton"
+chmod +x "$work/source/GE-Proton-large/proton"
+head -c 24000000 /dev/urandom > "$work/source/GE-Proton-large/data"
+large=GE-Proton-large.tar.gz
+"$real_tar" -czf "$work/fixtures/$large" -C "$work/source" GE-Proton-large
+large_size=$(wc -c < "$work/fixtures/$large" | tr -d ' ')
+write_proton_release "$large" "$(sha256sum "$work/fixtures/$large" | cut -d' ' -f1)" "$large_size"
+
+limit() {
+    printf '{"theme":"dark","download_limit":%s}' "$1" > "$data/nazorashi/settings.next"
+    mv "$data/nazorashi/settings.next" "$data/nazorashi/settings.json"
+}
+fresh() {
+    home="$work/home-$1"
+    data="$work/data-$1"
+    mkdir -p "$home" "$data/nazorashi"
+    : > "$work/log"
+}
+engine() { HOME="$home" XDG_DATA_HOME="$data" RI_DIR="$work/fixtures" RI_LOG="$work/log" PATH="$work/real" "$engine" "$@"; }
+start() {
+    engine runner-install ge-proton > "$work/out" 2> "$work/err" &
+    install=$!
+}
+kept() { find "$data/nazorashi/downloads" -name 'ge-proton-*.part' -printf '%s\n' 2>/dev/null | head -n 1; }
+now() { date +%s%3N; }
+wait_for() {
+    tries=0
+    while [ "$(kept || true)" = "" ] || [ "$(kept)" -lt "$1" ]; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 400 ]; then echo "The download never reached $1 bytes" >&2; cat "$work/err" >&2; exit 1; fi
+        "$sleep" 0.05
+    done
+}
+rate_over() {
+    from=$(kept)
+    began=$(now)
+    "$sleep" "$1"
+    rate=$((($(kept) - from) * 1000 / ($(now) - began)))
+}
+between() {
+    if [ "$1" -lt "$2" ] || [ "$1" -gt "$3" ]; then echo "$4: $1 is not between $2 and $3" >&2; exit 1; fi
+}
+
+fresh limited
+limit 2000000
+start
+wait_for 1000000
+rate_over 3
+between "$rate" 1200000 2900000 'Speed under a 2 MB/s limit'
+echo "Limit 2000000 B/s, measured $rate B/s"
+jq -e --argjson total "$large_size" '.stage=="fetch" and .name=="GE-Proton-large" and .total==$total and .done>0 and .speed>0 and .speed<3000000' "$data/nazorashi/download-runner.json" >/dev/null
+engine stop runner
+code=0
+wait "$install" || code=$?
+test "$code" = 3
+test ! -s "$work/err"
+test ! -e "$data/nazorashi/download-runner.json"
+stopped=$(kept)
+between "$stopped" 1000000 23900000 'Bytes kept after Stop'
+test "$(engine doctor | jq .partial)" = "$stopped"
+assert_no_staging "$home/.local/share/Steam/compatibilitytools.d"
+limit 1000000
+: > "$work/log"
+start
+"$sleep" 1
+rate_over 3
+between "$rate" 500000 1450000 'Speed under a 1 MB/s limit after resuming'
+echo "Resumed at $stopped with limit 1000000 B/s, measured $rate B/s"
+grep -q -- "--continue-at $stopped " "$work/log"
+limit '"fast"'
+wait "$install"
+grep -q -- '--limit-rate 1000000' "$work/log"
+grep -- '--continue-at' "$work/log" | tail -n 1 | grep -vq -- '--limit-rate'
+test "$(cat "$work/out")" = "$home/.local/share/Steam/compatibilitytools.d/GE-Proton-large/proton"
+cmp "$work/source/GE-Proton-large/data" "$home/.local/share/Steam/compatibilitytools.d/GE-Proton-large/data"
+test -z "$(kept)"
+test "$(engine doctor | jq -r '.idle[0].name, .umu, .partial' | xargs)" = 'GE-Proton-large false 0'
+
+fresh shared
+limit 2000000
+mkdir -p "$data/nazorashi"
+(
+    flock -x 9
+    start
+    wait_for 500000
+    rate_over 3
+    between "$rate" 500000 1450000 'Speed while another download shares a 2 MB/s limit'
+    engine stop runner
+    wait "$install" || true
+) 9>"$data/nazorashi/download-update.lock"
+
+fresh cut
+touch "$work/fixtures/cut"
+start
+wait "$install" && exit 1
+grep -q 'interrupted' "$work/err"
+between "$(kept)" 1 1000000 'Bytes kept after an interruption'
+rm "$work/fixtures/cut"
+touch "$work/fixtures/whole"
+expect=$home/.local/share/Steam/compatibilitytools.d/GE-Proton-large/data
+start
+wait "$install"
+cmp "$work/source/GE-Proton-large/data" "$expect"
+rm "$work/fixtures/whole"
+fresh offline
+kill "$server"
+wait "$server" 2>/dev/null || true
+server=
+start
+wait "$install" && exit 1
+grep -q "couldn't be reached" "$work/err"
+
+echo 'Runner install verification, staging, no-clobber, rejection, speed limit and resume cases passed.'

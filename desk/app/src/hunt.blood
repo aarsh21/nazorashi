@@ -64,9 +64,10 @@ pub fn exact_match(all: Vec<Match>, title: str) -> Option<Match> {
     .None
 }
 
-priv fn curl(url: str, to: str) -> Option<str> needs { std.sys.Process } {
+priv fn curl(home: str, url: str, to: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
     let cmd = std.sys.command("curl")
-    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--compressed", "--connect-timeout", "8", "--max-time", "25", "--max-filesize", "4194304"] { std.sys.arg(mut cmd, a) }
+    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--compressed", "--connect-timeout", "8", "--max-filesize", "4194304"] { std.sys.arg(mut cmd, a) }
+    for a in art_pace(home) { std.sys.arg(mut cmd, a) }
     if !to.is_empty() { for a in ["--remove-on-error", "--output", to.clone()] { std.sys.arg(mut cmd, a) } }
     for a in ["--", url.clone()] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Capture
@@ -81,7 +82,7 @@ priv fn keep(home: str, id: str, appid: str, name: str, end: str) -> str needs {
     if (try std.sys.Fs.exists(path)).ok() ?? false { return path }
     let _ = try std.sys.Fs.make_dir_all("$home/covers")
     let part = "$path.$id.part"
-    if curl("https://shared.steamstatic.com/store_item_assets/steam/apps/$appid/$name", part).is_none() { return "" }
+    if curl(home, "https://shared.steamstatic.com/store_item_assets/steam/apps/$appid/$name", part).is_none() { return "" }
     if (try std.sys.Fs.rename(part, path)).is_ok() { path } else { "" }
 }
 
@@ -92,7 +93,7 @@ pub fn hunt(home: str, cache: str, id: str, title: str, appid: str) -> Rep needs
     let last = std.num.parse_u64(read_note(missed).trim()) ?? 0
     if last <= now && now - last < MISS_AGE { return nothing }
     let name = searched_title(title)
-    let .Some(said) = curl(hunt_url(name, appid), "") else { return nothing }
+    let .Some(said) = curl(home, hunt_url(name, appid), "") else { return nothing }
     let all = (try parse_matches(said)).ok() ?? []
     let found = if appid.is_empty() { exact_match(all, name) } else if all.is_empty() { Option<Match>.None } else { Option<Match>.Some(all[0].clone()) }
     let .Some(m) = found else {
