@@ -19,7 +19,8 @@ fn parse_settings(text: str) -> Settings {
 
 fn load_settings(storage: Storage) -> Settings needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(std.path.join(storage.root, "settings.json")) catch {
-        _ => return Settings {},
+        std.sys.IoError { .. } => return Settings {},
+        std.Malformed { .. } => return Settings {},
     }
     parse_settings(text)
 }

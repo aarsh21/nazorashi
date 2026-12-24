@@ -364,7 +364,7 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
             launch: launch
             cwd: ""
         }
-        let plain = runtime_command(game, dir, prefix)?
+        let plain = game_launch(game, dir, prefix)?.command
         assert plain.program == gamemoderun
         assert plain.args == [umu.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
         assert plain.cwd == dir && plain.stdout is .Null && plain.stderr is .Null
@@ -373,11 +373,11 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
         assert rt_count_prefix(plain_env, "WINEPREFIX=") == 1u64
         std.sys.Fs.make_dir_all(prefix)?
         std.sys.Fs.write(std.path.join(prefix, "system.reg"), [1u8])?
-        assert runtime_command(game, dir, prefix)?.args[0] == wine
+        assert game_launch(game, dir, prefix)?.command.args[0] == wine
 
         let full_runner = rt_config_text(custom_wine, true, true, true, true, true, true, true, "1", 4u64)
         assert runtime_cli(["runtime-save", "rt-win", full_runner])?
-        let full = runtime_command(game, dir, prefix)?
+        let full = game_launch(game, dir, prefix)?.command
         assert full.program == gamemoderun
         assert full.args == [gamescope.clone(), "--", gamemoderun.clone(), mangohud.clone(), taskset.clone(), "-c", "0-3", custom_wine.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
         let full_env = full.env ?? []
@@ -401,13 +401,13 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
             cwd: ""
         }
         assert runtime_cli(["runtime-save", "rt-win", rt_config_text(custom_wine, false, false, false, false, false, true, false, "", 0u64)])?
-        let outer = runtime_command(one_game, dir, prefix)?
+        let outer = game_launch(one_game, dir, prefix)?.command
         assert outer.program == gamemoderun
         assert outer.args == [mangohud.clone(), custom_wine.clone(), game_path.clone(), "-tail"]
         assert (outer.env ?? []).contains("LOCAL=1")
 
         assert runtime_cli(["runtime-save", "rt-win", rt_config_text(proton, false, false, false, false, false, false, false, "", 0u64)])?
-        let proton_cmd = runtime_command(game, dir, prefix)?
+        let proton_cmd = game_launch(game, dir, prefix)?.command
         assert proton_cmd.program == gamemoderun
         assert proton_cmd.args == [umu.clone(), game_path.clone(), "-dx11", "C:\\Save Games"]
         let proton_env = proton_cmd.env ?? []
@@ -418,7 +418,7 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
         std.sys.Env.Test.set("PATH", std.path.join(home, "emptybin"))
         std.sys.Fs.make_dir_all(std.path.join(home, "emptybin"))?
         let no_umu = try {
-            let _ = runtime_command(game, dir, prefix)?
+            let _ = game_launch(game, dir, prefix)?.command
             ""
         } catch {
             EngineError { text } => text,
@@ -429,7 +429,7 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
         assert runtime_cli(["runtime-save", "rt-win", rt_config_text("", false, false, false, false, false, false, false, "", 0u64)])?
         std.sys.Env.Test.set("PATH", std.path.join(home, "emptybin"))
         let no_wine = try {
-            let _ = runtime_command(game, dir, prefix)?
+            let _ = game_launch(game, dir, prefix)?.command
             ""
         } catch {
             EngineError { text } => text,
@@ -482,7 +482,7 @@ test "runtime commands wrap native games, ROMs and missing tools" {
             cwd: ""
         }
         let no_emulator = try {
-            let _ = runtime_command(game, dir, "")?
+            let _ = game_launch(game, dir, "")?.command
             ""
         } catch {
             EngineError { text } => text,
@@ -490,12 +490,12 @@ test "runtime commands wrap native games, ROMs and missing tools" {
         assert no_emulator.contains("needs an emulator")
 
         assert runtime_cli(["runtime-save", "rt-rom", rt_config_text(retroarch, false, false, false, false, false, false, false, "", 0u64)])?
-        let emulated = runtime_command(game, dir, "")?
+        let emulated = game_launch(game, dir, "")?.command
         assert emulated.program == retroarch && emulated.args == [rom_path.clone(), "-fullscreen"]
         assert emulated.env is .None
 
         assert runtime_cli(["runtime-save", "rt-rom", rt_config_text("retroarch", false, false, false, false, true, true, true, "0", 2u64)])?
-        let wrapped = runtime_command(game, dir, "")?
+        let wrapped = game_launch(game, dir, "")?.command
         assert wrapped.program == gamescope
         assert wrapped.args == ["--", gamemoderun.clone(), mangohud.clone(), taskset.clone(), "-c", "0-1", retroarch.clone(), rom_path.clone(), "-fullscreen"]
         let wrapped_env = wrapped.env ?? []
@@ -511,7 +511,7 @@ test "runtime commands wrap native games, ROMs and missing tools" {
         }
         assert wine_path_result.is_empty()
         let wrong_kind = try {
-            let _ = runtime_command(game, dir, "")?
+            let _ = game_launch(game, dir, "")?.command
             ""
         } catch {
             EngineError { text } => text,
@@ -531,7 +531,7 @@ test "runtime commands wrap native games, ROMs and missing tools" {
             assert runtime_cli(["runtime-save", native_id.clone(), config.clone()])?
             std.sys.Env.Test.set("PATH", empty_bin)
             let why = try {
-                let _ = runtime_command(game, dir, "")?
+                let _ = game_launch(game, dir, "")?.command
                 ""
             } catch {
                 EngineError { text } => text,
