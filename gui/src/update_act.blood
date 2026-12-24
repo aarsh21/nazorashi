@@ -265,6 +265,7 @@ pub fn up_sync() needs { Gtk } {
     swap_class(brand.dot, c"in", pending)
     hint(brand.brand, tip)
     up_announce()
+    set_sync()
     if w.win == 0 { return }
     put(w.head, face.head)
     put(w.meta, face.meta)

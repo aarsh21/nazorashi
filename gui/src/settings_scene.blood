@@ -1,0 +1,119 @@
+namespace naz
+
+pub const DRAW_VEIL: u64 = 20
+pub const DRAW_THEME: u64 = 21
+const OUT_CUBIC: i32 = 5
+
+@derive(Copy)
+struct Hour { paper: u32, ink: u32, high: u32, low: u32, orb: u32, far: u32, mid: u32, near: u32 }
+
+const DAY: Hour = Hour { paper: 0xFBFAF8, ink: 0x1B1916, high: 0xF3C9A0, low: 0xF8E9D6, orb: 0xDB452F, far: 0xA9B4C6, mid: 0x6F86A6, near: 0x1D2F50 }
+const NIGHT: Hour = Hour { paper: 0x131210, ink: 0xF4F1EC, high: 0x141B33, low: 0x4A4668, orb: 0xF4E6CB, far: 0x4B557C, mid: 0x2B3659, near: 0x0D1427 }
+
+priv fn pill(cr: u64, x: f64, y: f64, w: f64, h: f64, c: u32, a: f64) needs { Gtk } {
+    let r = h / 2.0
+    Gtk.move_to(cr, x + r, y)
+    Gtk.arc(cr, x + w - r, y + r, r, -1.570796327, 1.570796327)
+    Gtk.arc(cr, x + r, y + r, r, 1.570796327, 4.712388980)
+    Gtk.close(cr)
+    pen(cr, hex(c), a)
+    Gtk.fill(cr)
+}
+
+priv fn orb(cr: u64, w: f64, h: f64, t: f64, c: Hour, night: bool) needs { Gtk } {
+    let x = w * (0.70 - 0.03 * t)
+    let y = h * (0.40 - 0.15 * t)
+    let r = h * 0.17
+    let glow = Gtk.set_radial(x, y, r * 0.6, x, y, r * 3.4)
+    let halo = hex(c.orb)
+    Gtk.stop(glow, 0.0, halo.r, halo.g, halo.b, 0.22 + 0.16 * t)
+    Gtk.stop(glow, 1.0, halo.r, halo.g, halo.b, 0.0)
+    Gtk.source(cr, glow)
+    Gtk.paint(cr)
+    Gtk.pattern_free(glow)
+    if !night {
+        Gtk.arc(cr, x, y, r, 0.0, 6.283185307)
+        pen(cr, halo, 1.0)
+        Gtk.fill(cr)
+        return
+    }
+    for i in 0..14 {
+        let k = i.to_f64()
+        let sx = (k * 0.381966 + 0.07) % 1.0
+        let sy = (k * 0.237 + 0.05) % 0.62
+        let shine = if i % 3 == 0 { 0.45 + 0.5 * t } else { 0.75 - 0.35 * t }
+        Gtk.arc(cr, sx * w, sy * h, if i % 4 == 0 { 1.2 } else { 0.8 }, 0.0, 6.283185307)
+        pen(cr, hex(0xFFF7E6), shine)
+        Gtk.fill(cr)
+    }
+    Gtk.group(cr)
+    Gtk.arc(cr, x, y, r * 0.86, 0.0, 6.283185307)
+    pen(cr, halo, 1.0)
+    Gtk.fill(cr)
+    Gtk.blend(cr, 8)
+    Gtk.arc(cr, x + r * (0.42 + 0.10 * t), y - r * 0.22, r * 0.74, 0.0, 6.283185307)
+    Gtk.rgba(cr, 0.0, 0.0, 0.0, 1.0)
+    Gtk.fill(cr)
+    Gtk.group_done(cr)
+    Gtk.paint(cr)
+}
+
+priv fn window_scene(cr: u64, w: f64, h: f64, t: f64, night: bool) needs { Gtk } {
+    let c = if night { NIGHT } else { DAY }
+    pen(cr, hex(c.paper), 1.0)
+    Gtk.paint(cr)
+    let tall = h * 0.66
+    Gtk.save(cr)
+    Gtk.move_to(cr, 0.0, 0.0)
+    Gtk.line_to(cr, w, 0.0)
+    Gtk.line_to(cr, w, tall)
+    Gtk.line_to(cr, 0.0, tall)
+    Gtk.close(cr)
+    Gtk.clip(cr)
+    let top = hex(c.high)
+    let foot = hex(c.low)
+    let sky = Gtk.gradient(0.0, 0.0, 0.0, tall)
+    Gtk.stop(sky, 0.0, top.r, top.g, top.b, 1.0)
+    Gtk.stop(sky, 1.0, foot.r, foot.g, foot.b, 1.0)
+    Gtk.source(cr, sky)
+    Gtk.paint(cr)
+    Gtk.pattern_free(sky)
+    orb(cr, w, tall, t, c, night)
+    ridge(cr, w, tall, 0.78, 0.30, 0.22 + 0.03 * t, hex(c.far), between(hex(c.far), foot, 0.6))
+    ridge(cr, w, tall, 0.92, 0.32, 0.71 + 0.06 * t, hex(c.mid), between(hex(c.mid), foot, 0.35))
+    ridge(cr, w, tall, 1.08, 0.36, 1.18 + 0.10 * t, hex(c.near), between(hex(c.near), hex(c.mid), 0.2))
+    Gtk.restore(cr)
+    pill(cr, 10.0, 9.0, 7.0, 7.0, 0xD63A26, 1.0)
+    for i in 0..3 { pill(cr, w / 2.0 - 33.0 + i.to_f64() * 23.0, 10.5, 18.0, 4.0, c.ink, if i == 0 { 0.75 } else { 0.32 }) }
+    pill(cr, 12.0, tall - 32.0, 52.0, 6.0, 0xFFFFFF, 0.92)
+    pill(cr, 12.0, tall - 20.0, 30.0, 11.0, 0xD93E2A, 1.0)
+    let gap = 8.0
+    let each = (w - 24.0 - gap * 4.0) / 5.0
+    for i in 0..5 {
+        Gtk.save(cr)
+        Gtk.translate(cr, 12.0 + i.to_f64() * (each + gap), tall + 10.0)
+        Gtk.move_to(cr, 0.0, 0.0)
+        Gtk.line_to(cr, each, 0.0)
+        Gtk.line_to(cr, each, each * 1.33)
+        Gtk.line_to(cr, 0.0, each * 1.33)
+        Gtk.close(cr)
+        Gtk.clip(cr)
+        blank_cover(cr, each, each * 1.33, ["Dune", "Echo", "Fern", "Gale", "Harbor"][i])
+        Gtk.restore(cr)
+    }
+}
+
+pub fn theme_draw(cr: u64, w: f64, h: f64, which: u64) needs { Gtk } {
+    let t = std.hot.with_box_mut<S, f64>(st()) { mut s => s.set.live[which] }
+    window_scene(cr, w, h, t, which == 2)
+    if which != 0 { return }
+    Gtk.save(cr)
+    Gtk.move_to(cr, w * 0.62, 0.0)
+    Gtk.line_to(cr, w, 0.0)
+    Gtk.line_to(cr, w, h)
+    Gtk.line_to(cr, w * 0.38, h)
+    Gtk.close(cr)
+    Gtk.clip(cr)
+    window_scene(cr, w, h, t, true)
+    Gtk.restore(cr)
+}

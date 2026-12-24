@@ -151,7 +151,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
                 }
                 rt_setup_runners(old)
                 sync_wine()
-            } else { put(ui().wine_body, "Wine couldn't be checked.\n\n${last_lines(wrong, 300)}") }
+            } else if set_showing() { toast("Wine couldn't be checked. ${last_lines(wrong, 160).trim()}") }
         },
         .Add { title } => {
             if !ok {
@@ -377,7 +377,7 @@ priv fn go_to(tab: u32) needs { Gtk } {
     sync_page()
     let u = ui()
     let shelf_up = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && !s.order.is_empty() }
-    let _ = Gtk.focus(if shelf_up { u.grid } else if tab == 1 { u.tab_install } else { u.tab_library })
+    let _ = Gtk.focus(if shelf_up { u.grid } else if tab == 1 { u.tab_install } else if tab == TAB_SETTINGS { u.gear } else { u.tab_library })
     if tab == 2 { look_focus() }
 }
 
@@ -742,7 +742,7 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
         if code == A_DL_LINK_DIR { pick(P_DL_DIR, c"Choose a download folder", dl_link_from()) } else if dlg().win == 0 { dl_action(code, _p) }
         return
     }
-    if lib_takes(code, _p) || rt_takes(code) { return }
+    if lib_takes(code, _p) || rt_takes(code) || set_takes(code, _p) { return }
     if dc_viewing() && code < A_DC_OPEN && code != A_QUIT { return }
     let open = dlg().win != 0
     if open && (code < A_D_PATH || code == A_OPTIONS || code == A_UNINSTALL || code == A_STOP || code == A_STOP_SETUP) && code != A_QUIT { return }
@@ -965,7 +965,7 @@ pub fn on_event(o: u64, code: u64) needs { Gtk, Cb } {
 priv fn fold_window(narrow: bool, low: bool, tight: bool) needs { Gtk, Cb } {
     let u = ui()
     hold_focus()
-    show(u.wine_label, !narrow)
+    set_fold(narrow)
     show(u.add_label, !tight)
     show(u.wordmark, !narrow)
     show(u.shown, !narrow)
@@ -1350,6 +1350,8 @@ pub fn on_draw(area: u64, cr: u64, wi: i32, hi: i32, what: u64) needs { Gtk } {
             }
             blank_cover(cr, w, h, title)
         },
+        DRAW_VEIL => sweep_draw(cr, w, h),
+        x if x >= DRAW_THEME && x < DRAW_THEME + 3 => theme_draw(cr, w, h, x - DRAW_THEME),
         DRAW_HERO => hero_draw(cr, w, h, area, dark),
         DRAW_DLG => blank_cover(cr, w, h, typed(dlg().title)),
         _ => {

@@ -105,12 +105,6 @@ pub fn rt_setup_runner(runners: Vec<RtRunner>, wine: str, at: u64) -> str {
     runners[at].path.clone()
 }
 
-pub fn wine_about(wine: str, runners: Vec<RtRunner>) -> str {
-    if !wine.is_empty() { return "Windows games run with ${wine_name(wine)} unless Compatibility says otherwise." }
-    if runners.is_empty() { return "No Wine or Proton runner was found, so Windows games and installers can't run yet. Linux games still can." }
-    "Wine isn't installed, but installers can run with ${runners[0].name}. Choose a runner for other Windows games in Compatibility."
-}
-
 pub fn rt_runner_choice(runners: Vec<RtRunner>, at: u64, custom: str) -> str {
     if at == 0 { return "" }
     if at <= runners.len() { runners[at - 1].path.clone() } else { custom.clone() }

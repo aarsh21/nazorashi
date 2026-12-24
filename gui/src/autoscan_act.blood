@@ -121,6 +121,7 @@ pub fn auto_landed(turn: u64, revision: u64, manual: bool, ok: bool, said: str, 
         return
     }
     if settled { auto_learn(r) }
+    set_sync()
     let looked = manual || r.automatic
     let now = Gtk.g_mono()
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
@@ -166,7 +167,7 @@ pub fn auto_saved(args: Vec<str>, ok: bool, said: str, wrong: str) needs { Gtk, 
     }
     if !saved {
         let why = if ok { LIB_UNREADABLE } else { last_lines(wrong, 240) }
-        if auto_dlg().nav != 0 { auto_note(why) } else { complain("Where to look wasn't saved", "Nothing in your library changed.", why) }
+        if auto_dlg().nav != 0 { auto_note(why) } else if !set_said(why) { complain("Where to look wasn't saved", "Nothing in your library changed.", why) }
     }
     if !idle {
         auto_pump()
@@ -202,7 +203,7 @@ pub fn auto_add(path: str) needs { Gtk, Cb } {
         s.lib.folder = path.clone()
         s.lib.auto.folders.contains(path)
     }
-    if known { auto_note("That folder is already on your list.") } else { auto_send(["discovery", "add", path.clone()]) }
+    if known { if set_showing() { toast("That folder is already on your list") } else { auto_note("That folder is already on your list.") } } else { auto_send(["discovery", "add", path.clone()]) }
 }
 
 priv fn auto_drop(at: u64) needs { Gtk, Cb } {
@@ -220,6 +221,7 @@ priv fn auto_toggled(check: u64, on_word: str, off_word: str) needs { Gtk, Cb } 
 }
 
 pub fn auto_sync_where() needs { Gtk } {
+    set_sync()
     let a = auto_dlg()
     if a.nav == 0 { return }
     let (automatic, folders, shown, dropped, idle) = std.hot.with_box_mut<S, (bool, Vec<str>, Vec<str>, Option<u64>, bool)>(st()) { mut s =>

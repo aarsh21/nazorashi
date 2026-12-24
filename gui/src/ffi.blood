@@ -398,6 +398,43 @@ extern service Gtk {
     fn up_exec(path: std.ffi.CStr, @ptr argv: [u64]) -> i32 = "execv";
     fn translate(cr: u64, x: f64, y: f64) = "cairo_translate";
     fn scale(cr: u64, x: f64, y: f64) = "cairo_scale";
+    fn set_radial(ax: f64, ay: f64, ar: f64, bx: f64, by: f64, br: f64) -> u64 = "cairo_pattern_create_radial";
+    fn set_clamp_tight(c: u64, n: i32) = "adw_clamp_set_tightening_threshold";
+    fn set_width(w: u64) -> i32 = "gtk_widget_get_width";
+    fn set_height(w: u64) -> i32 = "gtk_widget_get_height";
+    fn set_ratio(w: u64) -> i32 = "gtk_widget_get_scale_factor";
+    fn set_native_renderer(w: u64) -> u64 = "gtk_native_get_renderer";
+    fn set_paintable(w: u64) -> u64 = "gtk_widget_paintable_new";
+    fn set_still(p: u64) -> u64 = "gdk_paintable_get_current_image";
+    fn set_snap() -> u64 = "gtk_snapshot_new";
+    fn set_snap_scale(s: u64, x: f32, y: f32) = "gtk_snapshot_scale";
+    fn set_snap_color(s: u64, @ptr tone: [f32], @ptr area: [f32]) = "gtk_snapshot_append_color";
+    fn set_snap_paint(p: u64, s: u64, w: f64, h: f64) = "gdk_paintable_snapshot";
+    fn set_snap_node(s: u64) -> u64 = "gtk_snapshot_free_to_node";
+    fn set_render(r: u64, node: u64, area: u64) -> u64 = "gsk_renderer_render_texture";
+    fn set_node_free(n: u64) = "gsk_render_node_unref";
+    fn set_download(t: u64, to: u64, stride: u64) = "gdk_texture_download";
+    fn set_dirty(s: u64) = "cairo_surface_mark_dirty";
+    fn set_device(s: u64, x: f64, y: f64) = "cairo_surface_set_device_scale";
+    fn set_surface(cr: u64, s: u64, x: f64, y: f64) = "cairo_set_source_surface";
+    fn set_rule(cr: u64, how: i32) = "cairo_set_fill_rule";
+    fn set_lift(cr: u64) = "cairo_new_sub_path";
+    fn set_thick(cr: u64, w: f64) = "cairo_set_line_width";
+    fn set_stroke(cr: u64) = "cairo_stroke";
+    fn set_place(from: u64, to: u64, x: f64, y: f64, mut tx: f64, mut ty: f64) -> i32 = "gtk_widget_translate_coordinates";
+    fn set_switch() -> u64 = "gtk_switch_new";
+    fn set_switch_put(s: u64, on: i32) = "gtk_switch_set_active";
+    fn set_switch_get(s: u64) -> i32 = "gtk_switch_get_active";
+    fn set_keys_shown(w: u64) -> i32 = "gtk_window_get_focus_visible";
+    fn set_hover() -> u64 = "gtk_event_controller_motion_new";
+    fn set_stack_even(s: u64, on: i32) = "gtk_stack_set_vhomogeneous";
+    fn set_anim_target(cb: std.ffi.CFn<u64>, data: u64, destroy: u64) -> u64 = "adw_callback_animation_target_new";
+    fn set_anim(w: u64, a: f64, b: f64, ms: u32, target: u64) -> u64 = "adw_timed_animation_new";
+    fn set_anim_ease(a: u64, how: i32) = "adw_timed_animation_set_easing";
+    fn set_anim_from(a: u64, v: f64) = "adw_timed_animation_set_value_from";
+    fn set_anim_to(a: u64, v: f64) = "adw_timed_animation_set_value_to";
+    fn set_anim_reset(a: u64) = "adw_animation_reset";
+    fn set_anim_play(a: u64) = "adw_animation_play";
 }
 
 extern service Cb {
@@ -435,4 +472,10 @@ extern service Cb {
     @c_symbol("naz_rc_notify") fn rc_notify() -> std.ffi.CFn<u64>;
     @c_symbol("naz_rc_key") fn rc_key() -> std.ffi.CFn<u64>;
     @c_symbol("naz_rc_timer") fn rc_timer() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_notify") fn set_notify() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_typed") fn set_typed() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_key") fn set_key() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_enter") fn set_enter() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_leave") fn set_leave() -> std.ffi.CFn<u64>;
+    @c_symbol("naz_set_live") fn set_live() -> std.ffi.CFn<u64>;
 }
