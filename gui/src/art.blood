@@ -1,6 +1,7 @@
 namespace naz
 
 pub const DRAW_CARD: u64 = 1
+pub const DRAW_THUMB: u64 = 2
 pub const DRAW_MARK: u64 = 4
 pub const DRAW_DLG: u64 = 5
 pub const DRAW_CELL: u64 = 6

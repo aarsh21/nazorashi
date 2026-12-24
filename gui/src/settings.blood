@@ -37,7 +37,7 @@ pub fn wear_theme(theme: str) needs { Gtk } { Gtk.adw_style_scheme(Gtk.adw_style
 
 pub fn shelf_resize() needs { Gtk, Cb } { sync_shelf() }
 
-pub fn art_catch_up() needs { Gtk, Cb } { sync_cards() }
+pub fn art_catch_up() needs { Gtk, Cb } { hunt_games() }
 
 test "settings read partial files and keep defaults" {
     let some = parse_settings("{\"theme\":\"light\",\"mangohud\":true}")

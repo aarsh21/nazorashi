@@ -111,8 +111,8 @@ priv fn up_say(said: str, label: std.ffi.CStr, action: std.ffi.CStr) needs { Gtk
 
 priv fn up_announce() needs { Gtk } {
     let (fresh, ready, r) = std.hot.with_box_mut<S, (bool, bool, UpReport)>(st()) { mut s =>
-        if !s.running.is_empty() || s.up.w.win != 0 { return (false, false, UpReport {}) }
-        (s.up.fresh_due, s.up.ready_due, s.up.report.clone())
+        if !s.running.is_empty() || s.up.w.win != 0 || !s.loaded { return (false, false, UpReport {}) }
+        (s.up.fresh_due && !s.games.is_empty() && !s.lib.newcomer, s.up.ready_due, s.up.report.clone())
     }
     if (!fresh && !ready) || Gtk.is_visible(ui().win) == 0 || Gtk.dl_visible_dialog(ui().win) != 0 { return }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>

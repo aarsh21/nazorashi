@@ -72,6 +72,7 @@ pub fn show_sources() needs { Gtk, Cb } {
     let picks = std.hot.with_box_mut<S, Map<str, bool>>(st()) { mut s => s.lib.auto.picks.clone() }
     let list = vbox(0, c"sources")
     let checks: Vec<u64> = []
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.lib.thumbs = [] }
     for f in found {
         let row = source_row(f, picks.lookup(f.path) ?? is_sure(f))
         checks.push(row)
@@ -89,6 +90,7 @@ pub fn show_sources() needs { Gtk, Cb } {
     }
     show_page(c"list", true)
     sync_ticks()
+    hunt_sources(found)
 }
 
 priv fn ticked() -> (u64, u64) needs { Gtk } {

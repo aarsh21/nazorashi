@@ -37,7 +37,7 @@ pub fn auto_empty(mut u: Ui) -> u64 needs { Gtk } {
     Gtk.append(wait, spin)
     Gtk.append(wait, text(c"Looking for games", c"small"))
     Gtk.stack_add(slot, wait, c"wait")
-    let go = button(c"", c"line", c"app.auto-review")
+    let go = button(c"Add game", c"line", c"app.add")
     Gtk.stack_add(slot, go, c"found")
     u.auto.slot = slot
     u.auto.slot_go = go

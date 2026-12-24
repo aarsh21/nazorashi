@@ -109,16 +109,21 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             let first = std.hot.with_box_mut<S, bool>(st()) { mut s => (!s.loaded || s.games.is_empty()) && s.tab == 0 && !gs.is_empty() }
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
                 if s.pick_new {
+                    let first = ""
                     for g in gs {
                         let old = false
                         for o in s.games { if o.id == g.id { old = true } }
-                        if !old { s.selected = g.id.clone() }
+                        if !old && (first.is_empty() || fold(g.title).cmp(first) is .Less) {
+                            first = fold(g.title)
+                            s.selected = g.id.clone()
+                        }
                     }
                     s.pick_new = false
                     s.query = ""
                     s.favorites = false
                     s.lib.collection = ""
                 } else if !s.loaded { s.selected = "" }
+                if !s.loaded && gs.is_empty() { s.lib.newcomer = true }
                 s.games = gs.clone()
                 s.loaded = true
                 s.fail = ""
@@ -128,6 +133,7 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
             sync_shelf()
             sync_found_cards()
             auto_library_ready()
+            hunt_soon()
             if first && dlg().win == 0 && !lib_open() && !dl_open() && !up_open() { let _ = Gtk.focus(ui().grid) }
         },
         .Doctor => {
@@ -257,6 +263,8 @@ priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { 
         .DcShot { turn, at, large, path, part } => dc_shot_landed(turn, at, large, path, part, ok),
         .Library { task } => lib_finished(task, ok, said, wrong),
         .Rt { what, id, title, arg, turn } => rt_finished(what, id, title, arg, turn, ok, said, wrong),
+        .Hunt { hunt, step, part } => hunt_answered(hunt, step, part, ok, said, wrong),
+        .HuntSaved { id, cover, hero, appid } => hunt_saved(id, cover, hero, appid, ok),
         .Up { step } => up_finished(step, ok, said, wrong),
         .Rc { what, item, turn } => rc_finished(what, item, turn, ok, said, wrong),
     }
@@ -857,6 +865,16 @@ pub fn on_event(o: u64, code: u64) needs { Gtk, Cb } {
             }
             if !same { sync_shelf() }
         },
+        E_SEARCH_PLAY => {
+            let q = typed(o)
+            let stale = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+                let was = s.query != q
+                s.query = q.clone()
+                was
+            }
+            if stale { sync_shelf() }
+            if (std.hot.with_box_mut<S, bool>(st()) { mut s => !s.order.is_empty() }) { play() }
+        },
         E_SEARCH_STOP => {
             Gtk.entry_set(o, c"")
             std.hot.with_box_mut<S, ()>(st()) { mut s => s.query = "" }
@@ -983,6 +1001,10 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
+    if what == T_HUNT {
+        art_catch_up()
+        return 0
+    }
     if what == T_STARTED {
         started()
         return 0
@@ -1188,6 +1210,15 @@ pub fn on_cover(_o: u64, res: u64, job: u64) needs { Gtk, Cb } {
             }
         }
     }
+    let thumbs = std.hot.with_box_mut<S, Vec<u64>>(st()) { mut s =>
+        let out: Vec<u64> = []
+        for i in 0..s.lib.sources.len() { if s.lib.sources[i].cover == path { for v in s.lib.thumbs { if v.path == s.lib.sources[i].path { out.push(v.pic) } } } }
+        out
+    }
+    for pic in thumbs {
+        Gtk.picture_set(pic, t)
+        show(pic, true)
+    }
     for c in users {
         let pic = Gtk.g_get(c, c"pic")
         Gtk.picture_set(pic, t)
@@ -1258,6 +1289,13 @@ pub fn on_draw(area: u64, cr: u64, wi: i32, hi: i32, what: u64) needs { Gtk } {
         DRAW_LOOK => if found_chosen() is .Some(f) { blank_cover(cr, w, h, f.title) },
         DRAW_CELL => if selected() is .Some(g) { blank_cover(cr, w, h, g.title) },
         DRAW_SETUP => draw_setup(cr, w, h),
+        DRAW_THUMB => {
+            let title = std.hot.with_box_mut<S, str>(st()) { mut s =>
+                for t in s.lib.thumbs { if t.art == area { return t.title.clone() } }
+                ""
+            }
+            blank_cover(cr, w, h, title)
+        },
         DRAW_HERO => hero_draw(cr, w, h, area, dark),
         DRAW_DLG => blank_cover(cr, w, h, typed(dlg().title)),
         _ => {
