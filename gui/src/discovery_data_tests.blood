@@ -88,6 +88,7 @@ test "facts name the makers, players and controller, and leave out what Steam do
     assert dc_hero_url(v.id, v.hero) == "https://shared.steamstatic.com/store_item_assets/steam/apps/7/ab12/library_hero.jpg"
     let .Some(bare) = dc_parse(dc_sample(",\"assets\":{\"library_hero\":\"../../x.jpg\"}"), "7")? else { assert false; return }
     assert bare.players.is_empty() && bare.controller.is_empty() && bare.developer.is_empty() && bare.hero.is_empty() && bare.released == 0
+    assert dc_players([2, 1, 9, 38, 48, 39, 24]) == "Single-player, online, shared screen and LAN co-op"
     assert dc_players([1]) == "Multiplayer" && dc_players([1, 49]) == "PvP" && dc_players([2]) == "Single-player"
 }
 
