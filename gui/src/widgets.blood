@@ -142,18 +142,22 @@ pub fn toast(s: str) needs { Gtk } {
     }
 }
 
-pub fn log_box(s: str, wide: i32) -> u64 needs { Gtk } {
+pub fn log_label(s: str, wide: i32) -> u64 needs { Gtk } {
     let l = prose(c"", c"log")
     put(l, s)
     Gtk.label_selectable(l, 1)
     Gtk.can_focus(l, 0)
     Gtk.label_width(l, wide)
     Gtk.label_max(l, 56)
+    l
+}
+
+priv fn log_box(s: str) -> u64 needs { Gtk } {
     let sc = Gtk.scroll()
     Gtk.scroll_policy(sc, 2, 1)
     Gtk.scroll_max(sc, 200)
     Gtk.scroll_natural(sc, 1)
-    Gtk.scroll_child(sc, l)
+    Gtk.scroll_child(sc, log_label(s, 44))
     Gtk.css(sc, c"log-box")
     sc
 }
@@ -162,7 +166,7 @@ pub fn complain(head: str, body: str, detail: str) needs { Gtk } {
     provide { std.mem.Arena } {
         let d = Gtk.alert(cs(head), cs(body))
         if !detail.trim().is_empty() {
-            Gtk.alert_extra(d, log_box(last_lines(detail, 1600), 44))
+            Gtk.alert_extra(d, log_box(last_lines(detail, 1600)))
         }
         Gtk.alert_response(d, c"close", c"Close")
         Gtk.alert_close(d, c"close")

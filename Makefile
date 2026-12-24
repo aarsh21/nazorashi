@@ -105,7 +105,7 @@ uninstall:
 
 package: all
 	mkdir -p dist
-	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(PROGRAMS) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) $(ART_FILES) README.md Makefile
+	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(PROGRAMS) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) $(ART_FILES) docs/light-library.png docs/dark-library.png README.md Makefile
 	cd dist && sha256sum "$(ARCHIVE).tar.gz" > "$(ARCHIVE).tar.gz.sha256"
 
 clean:

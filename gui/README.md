@@ -74,6 +74,12 @@ Steam is available for store searches, covers and matching existing installers o
   `$XDG_DATA_HOME/nazorashi/covers`, so clearing the cache leaves the library intact.
 - A result already in the library opens that game's details instead of adding it twice.
 
+## Game details
+
+The game menu opens Launch options in the edit dialog. The `launch` and `cwd` fields default to empty strings for older library entries. The engine validates launch syntax and prepares the command. When the working directory is blank the game starts beside its executable.
+
+Remove from library only forgets a record. Uninstall first requests a plan from the engine. The dialog shows the target and defaults to Cancel. The engine checks the confirmation token against the current plan before starting the uninstaller or moving files to Trash. While that action runs the library disables changes to that game.
+
 ## Keys
 
 Arrows and Enter on the shelf, type to search, Ctrl+F find, Ctrl+N add, Ctrl+O choose an installer,
@@ -82,6 +88,6 @@ In Discover, Enter searches, Down moves to the results and Enter uses the chosen
 
 ## Closing
 
-Closing the window while a game or installer runs hides it. The app leaves once that ends, so playtime is saved.
+Closing the window while a game, installer or uninstaller runs hides it. The app leaves once that ends, so playtime is saved.
 Once the window is really going, `mark_closed` is set first. Programs, pickers and pictures that finish after that
 release what they hold and leave the destroyed widgets alone.

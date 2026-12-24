@@ -163,3 +163,19 @@ missing "$windows" no-such-wrapper
 missing "$native" plain-file
 missing "$native" ./no-such-wrapper
 echo 'Invalid launch options and missing wrappers were refused.'
+
+mkdir "$root/temporary"
+"$engine" edit "$id" "$native" Backward '' '' '-preserve' "$root/temporary"
+"$engine" edit "$id" "$native" Retitled '' ''
+"$engine" list | jq -e --arg cwd "$root/temporary" '.[0].title == "Retitled" and .[0].launch == "-preserve" and .[0].cwd == $cwd' >/dev/null
+rmdir "$root/temporary"
+if "$engine" play "$id" 2>"$root/error"; then exit 1; fi
+grep -q "working folder" "$root/error"
+test ! -e "$root/run-game"
+if "$engine" edit "$id" "$native" Game '' '' '-changed' "$native" 2>"$root/error"; then exit 1; fi
+grep -q "must be a directory" "$root/error"
+"$engine" list | jq -e '.[0].title == "Retitled" and .[0].launch == "-preserve"' >/dev/null
+launch "$native" ''
+expect_args game
+expect_value game "cwd=$pack"
+echo 'Older edits preserved launch options. Missing folders were refused and defaults restored.'

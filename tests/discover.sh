@@ -90,9 +90,12 @@ if test "$mode" = download; then
     xdotool type --clearmodifiers --delay 5 "$profile/Selected drive"
     sleep 0.4
     xdotool key Return
-    sleep 0.8
-    xdotool windowfocus "$window"
-    xdotool key Tab space
+    timeout 10 sh -c 'while xdotool search --onlyvisible --name "Choose a download folder" >/dev/null; do sleep 0.1; done'
+    xdotool windowfocus --sync "$window"
+    sleep 0.6
+    xdotool key --clearmodifiers Tab
+    sleep 0.2
+    xdotool key space
     expect_file "$HOME/resolved"
     expect_file "$data/progress.json" 20
     jq -e '.title == "Summit" and .complete == false and .magnet == "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"' "$data/download.json" >/dev/null

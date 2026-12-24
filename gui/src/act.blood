@@ -9,6 +9,8 @@ const P_D_COVER: u64 = 6
 const P_D_PREFIX: u64 = 7
 const P_DESTINATION: u64 = 8
 const P_D_CWD: u64 = 9
+const T_EDIT: u64 = 4
+const T_OPTIONS: u64 = 5
 
 priv fn wants_folder(what: u64) -> bool {
     what == P_DESTINATION || what == P_SCAN || what == P_PREFIX || what == P_D_PREFIX || what == P_D_CWD
@@ -461,7 +463,7 @@ pub fn open_dialog(old: Option<Game>, path: str, prefix: str) needs { Gtk, Cb } 
         type_in(d.launch, g.launch)
         type_in(d.cwd, g.cwd)
         Gtk.expander_set(d.options, if g.launch.is_empty() && g.cwd.is_empty() { 0 } else { 1 })
-        start_at(d.title)
+        Gtk.dlg_focus(d.win, d.title)
     } else {
         type_in(d.prefix, prefix)
         type_in(d.path, path)
@@ -471,17 +473,12 @@ pub fn open_dialog(old: Option<Game>, path: str, prefix: str) needs { Gtk, Cb } 
     Gtk.dlg_present(d.win, ui().win)
 }
 
-priv fn start_at(field: u64) needs { Gtk, Cb } {
-    std.hot.with_box_mut<S, ()>(st()) { mut s => s.dlg.start = field }
-    Gtk.dlg_focus(dlg().win, field)
-    let _ = Gtk.g_timeout(30, Cb.timer(), 4)
-}
+priv fn after_menu(what: u64) needs { Gtk, Cb } { let _ = Gtk.g_timeout(60, Cb.timer(), what) }
 
-priv fn settle_focus() needs { Gtk } {
-    let d = dlg()
-    if d.win == 0 || d.start == 0 { return }
-    let now = Gtk.focused(ui().win)
-    if now == 0 || Gtk.parent(now) != d.start { Gtk.dlg_focus(d.win, d.start) }
+priv fn open_chosen(options: bool) needs { Gtk, Cb } {
+    let here = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.loaded && s.removing.is_empty() && s.leaving.is_none() }
+    if !here { return }
+    if options { open_options() } else if selected() is .Some(g) { open_dialog(Option<Game>.Some(g.clone()), "", "") }
 }
 
 priv fn fit_dialog() needs { Gtk } {
@@ -499,7 +496,7 @@ priv fn open_options() needs { Gtk, Cb } {
     let d = dlg()
     if d.win == 0 { return }
     Gtk.expander_set(d.options, 1)
-    start_at(d.launch)
+    Gtk.dlg_focus(d.win, d.launch)
 }
 
 priv fn cwd_changed() needs { Gtk } {
@@ -508,6 +505,7 @@ priv fn cwd_changed() needs { Gtk } {
     swap_class(d.cwd_note, c"bad", false)
     put(d.cwd_note, "")
     show(d.cwd_note, false)
+    fit_dialog()
 }
 
 priv fn close_dialog() needs { Gtk } {
@@ -524,6 +522,7 @@ priv fn dialog_failed(why: str) needs { Gtk } {
     enable(d.save, true)
     if !typed(d.launch).is_empty() || !typed(d.cwd).is_empty() { Gtk.expander_set(d.options, 1) }
     put(d.note, last_lines(why, 240))
+    fit_dialog()
 }
 
 priv fn path_changed() needs { Gtk } {
@@ -534,6 +533,7 @@ priv fn path_changed() needs { Gtk } {
     swap_class(d.path_note, c"bad", false)
     put(d.path_note, "")
     show(d.path_note, false)
+    fit_dialog()
     let beside = folder(path)
     provide { std.mem.Arena } { Gtk.entry_hint(d.cwd, cs(if beside.is_empty() { "The game's folder" } else { short(beside) })) }
     let (adding, guess) = std.hot.with_box_mut<S, (bool, str)>(st()) { mut s => (s.dlg_id.is_empty(), s.dlg_guess.clone()) }
@@ -556,6 +556,7 @@ priv fn dialog_cover() needs { Gtk, Cb } {
     swap_class(d.cover_note, c"bad", false)
     put(d.cover_note, "")
     show(d.cover_note, false)
+    fit_dialog()
 }
 
 priv fn save_dialog() needs { Gtk, Cb } {
@@ -572,6 +573,7 @@ priv fn save_dialog() needs { Gtk, Cb } {
         put(d.path_note, bad_path)
         show(d.path_note, true)
         Gtk.css(d.path_note, c"bad")
+        fit_dialog()
         let _ = Gtk.focus(d.path)
         return
     }
@@ -579,6 +581,7 @@ priv fn save_dialog() needs { Gtk, Cb } {
         put(d.cover_note, "There's no image at that path.")
         show(d.cover_note, true)
         Gtk.css(d.cover_note, c"bad")
+        fit_dialog()
         let _ = Gtk.focus(d.cover)
         return
     }
@@ -586,6 +589,7 @@ priv fn save_dialog() needs { Gtk, Cb } {
         put(d.cwd_note, "There's no folder at that path.")
         show(d.cwd_note, true)
         Gtk.css(d.cwd_note, c"bad")
+        fit_dialog()
         Gtk.expander_set(d.options, 1)
         let _ = Gtk.focus(d.cwd)
         return
@@ -613,8 +617,8 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
             if selected() is .Some(g) { if is_held(g.id) { return }
                 let _ = engine(["favorite", g.id], Job.Favorite) }
         },
-        A_EDIT => if on_library { if selected() is .Some(g) { open_dialog(Option<Game>.Some(g.clone()), "", "") } },
-        A_OPTIONS => if on_library { open_options() },
+        A_EDIT => if on_library { after_menu(T_EDIT) },
+        A_OPTIONS => if on_library { after_menu(T_OPTIONS) },
         A_UNINSTALL => if on_library { ask_uninstall() },
         A_REMOVE => if on_library { ask_remove() },
         A_FOLDER => open_folder(),
@@ -864,11 +868,11 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 }
 
 @c_fn("naz_timer")
-pub fn on_timer(what: u64) -> i32 needs { Gtk } {
+pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
-    if what == 4 {
-        settle_focus()
+    if what == T_EDIT || what == T_OPTIONS {
+        open_chosen(what == T_OPTIONS)
         return 0
     }
     if what == 1 {

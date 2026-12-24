@@ -34,6 +34,10 @@ activate options
 options='MODE=warm %command% -windowed "two words"'
 xdotool type --delay 15 "$options"
 xdotool key Tab
+xdotool type --delay 15 "~/Folder That Does Not Exist"
+activate d-save
+"$engine" list | jq -e '.[0].launch == "" and .[0].cwd == ""' >/dev/null
+xdotool key --clearmodifiers ctrl+a
 xdotool type --delay 15 "~/Working Folder"
 activate d-save
 "$engine" list | jq -e --arg opts "$options" --arg cwd "$HOME/Working Folder" '.[0].launch == $opts and .[0].cwd == $cwd' >/dev/null
@@ -48,7 +52,7 @@ sleep 0.5
 test -x "$game"
 "$engine" list | jq -e 'length == 1' >/dev/null
 activate uninstall
-xdotool key --clearmodifiers shift+Tab
+xdotool key --clearmodifiers Tab
 sleep 0.2
 xdotool key space
 timeout 8 sh -c 'while test -f "$1"; do sleep 0.1; done' sh "$game"

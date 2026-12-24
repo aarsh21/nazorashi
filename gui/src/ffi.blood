@@ -93,6 +93,7 @@ extern service Gtk {
     fn alert_look(d: u64, id: std.ffi.CStr, look: u32) = "adw_alert_dialog_set_response_appearance";
     fn alert_default(d: u64, id: std.ffi.CStr) = "adw_alert_dialog_set_default_response";
     fn alert_close(d: u64, id: std.ffi.CStr) = "adw_alert_dialog_set_close_response";
+    fn alert_wide(d: u64, on: i32) = "adw_alert_dialog_set_prefer_wide_layout";
     fn alert_extra(d: u64, w: u64) = "adw_alert_dialog_set_extra_child";
     fn toasts() -> u64 = "adw_toast_overlay_new";
     fn toasts_child(o: u64, c: u64) = "adw_toast_overlay_set_child";

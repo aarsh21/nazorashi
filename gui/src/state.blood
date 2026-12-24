@@ -137,7 +137,6 @@ pub struct Dlg {
     pub note: u64 = 0
     pub save: u64 = 0
     pub body: u64 = 0
-    pub start: u64 = 0
 }
 
 @derive(Eq)

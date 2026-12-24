@@ -117,6 +117,13 @@ priv fn removal_target(g: Game, kind: str, path: str, file: std.sys.Stat) -> Uni
     UninstallPlan { kind: kind.clone(), path: path.clone(), reason: "", token: std.enc.hex_32(std.hash.blake3(identity)) }
 }
 
+priv fn uninstall_prefix(storage: Storage, g: Game) -> str needs { std.sys.Fs } fails { EngineError } {
+    let prefix = if g.prefix.is_empty() { storage.prefix.clone() } else { g.prefix.clone() }
+    let st = std.sys.Fs.stat(prefix) catch { std.sys.IoError { .. } => fail EngineError { text: "The Wine prefix is missing. Check the folder in the game details." } }
+    if !(st.kind is .Dir) { fail EngineError { text: "The Wine prefix isn't a folder. Check the game details." } }
+    prefix
+}
+
 priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> UninstallPlan needs { std.sys.Fs, std.sys.Env } {
     if protected_path(g.path) { return unavailable("This program is in a protected location. Use its package manager or remove the library entry.") }
     let resolved = std.sys.Fs.resolve(g.path) catch { std.sys.IoError { .. } => return unavailable("The game file is missing. You can remove the library entry.") }
@@ -147,7 +154,10 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
     }
     if !uninstaller.is_empty() {
         if uninstaller == g.path { return unavailable("The library entry already points to an uninstaller.") }
-        if windows && find_wine().is_none() { return unavailable("Install Wine to run this game's uninstaller.") }
+        if windows {
+            if find_wine().is_none() { return unavailable("Install Wine to run this game's uninstaller.") }
+            let _ = uninstall_prefix(storage, g) catch { EngineError { text } => return unavailable(text) }
+        }
         return removal_target(g, if windows { "wine" } else { "native" }, uninstaller, file)
     }
     if matches_install(root, g) {
@@ -159,10 +169,7 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
 priv fn execute_uninstall(plan: UninstallPlan, g: Game, storage: Storage) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { EngineError } {
     let dir = parent_dir(plan.path)
     let cmd = if plan.kind == "wine" {
-        let prefix = if g.prefix.is_empty() { storage.prefix.clone() } else { g.prefix.clone() }
-        let st = std.sys.Fs.stat(prefix) catch { std.sys.IoError { .. } => fail EngineError { text: "The Wine prefix is missing." } }
-        if !(st.kind is .Dir) { fail EngineError { text: "The Wine prefix isn't a folder." } }
-        wine_command(prefix, plan.path, dir)?
+        wine_command(uninstall_prefix(storage, g)?, plan.path, dir)?
     } else if plan.kind == "native" {
         native_command(plan.path, dir)
     } else {

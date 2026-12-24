@@ -127,6 +127,10 @@ SH
 chmod +x "$root/bin/wine"
 touch "$dir/Play.exe" "$dir/Unins000.EXE"
 add "$dir/Play.exe" Windows "$root/Prefix"
+rmdir "$root/Prefix"
+plan none
+test ! -d "$root/Prefix"
+mkdir "$root/Prefix"
 plan wine "$dir/Unins000.EXE"
 finish
 test ! -e "$dir/Play.exe" && test -d "$root/Prefix"

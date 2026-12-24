@@ -4,6 +4,13 @@
 
 A Linux desktop launcher for native games and Windows repacks. The GTK 4 interface, library engine, FitGirl catalog and BitTorrent client are written in [Blood](https://github.com/anomalyco/blood). Nazorashi is an independent project.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dark-library.png">
+  <img src="docs/light-library.png" alt="Nazorashi’s Linux library on first launch, with Add game, Install and Discover">
+</picture>
+
+[Build on Linux](#build-on-linux) · [Install a package](#installing-a-packaged-build) · [Launch options](#per-game-launch-options) · [Uninstall a game](#removing-and-uninstalling-games)
+
 ## Download and install a game
 
 1. Open **Discover** and search FitGirl or choose **Latest repacks**. Use the arrows to browse more results. Switch to Steam for cover art and store information.
