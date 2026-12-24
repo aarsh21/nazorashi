@@ -101,7 +101,7 @@ priv fn shell(s: S, mut sh: ui.app.Shell<Win, Msg>) {
 }
 
 priv fn slow(req: Req) -> bool {
-    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (["play", "install", "runner-install", "move-game", "runtime-setup"].contains(args[1]) || args[1].starts_with("update-")) }
+    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install" || args[1] == "runner-install" || args[1] == "move-game" || args[1] == "runtime-setup" || args[1].starts_with("update-")) }
     false
 }
 
