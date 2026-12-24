@@ -22,6 +22,7 @@ pub struct Settings {
     pub theme: str = "system"
     pub cover_size: str = "medium"
     pub online_art: bool = true
+    pub proton_ratings: bool = true
     pub after_launch: str = "keep"
     pub runner: str = ""
     pub gamemode: bool = false
@@ -47,7 +48,11 @@ pub struct Doctor {
 }
 
 pub fn parse_games(s: str) -> Option<Vec<Game>> { (try std.json.decode<Vec<Game>>(s)).ok() }
-pub fn parse_settings(s: str) -> Settings { (try std.json.decode<Settings>(s)).ok() ?? Settings {} }
+pub fn parse_settings(s: str) -> Settings {
+    let out = (try std.json.decode<Settings>(s)).ok() ?? Settings {}
+    if !s.contains("\"proton_ratings\"") { out.proton_ratings = out.online_art }
+    out
+}
 pub fn parse_doctor(s: str) -> Doctor { (try std.json.decode<Doctor>(s)).ok() ?? Doctor {} }
 
 pub fn fold(s: str) -> str {
@@ -137,6 +142,11 @@ test "the shelf puts recent games first and searches by every word" {
     assert shelf(all, "", false, "played") == [0, 1, 2]
     assert shelf(all, "cells DEAD", false, "recent") == [0]
     assert shelf(all, "", true, "recent") == [1]
+}
+
+test "ratings start off for a player who already turned Steam artwork off" {
+    assert parse_settings("{}").proton_ratings && !parse_settings("{\"online_art\":false}").proton_ratings
+    assert parse_settings("{\"online_art\":false,\"proton_ratings\":true}").proton_ratings && !parse_settings("{\"proton_ratings\":false}").proton_ratings
 }
 
 test "playtime reads naturally at its boundaries" {

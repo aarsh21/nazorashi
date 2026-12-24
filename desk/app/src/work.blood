@@ -141,6 +141,7 @@ pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbo
             },
             .Details { appid, online } => details(cache, appid, online),
             .Shot { name, large, online } => shot(cache, name, large, online),
+            .Ratings { appids, online } => ratings(cache, appids, online),
             .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
             .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
         }

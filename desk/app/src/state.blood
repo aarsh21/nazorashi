@@ -51,6 +51,7 @@ pub enum Req {
     Hunt { id: str, title: str, appid: str }
     Details { appid: str, online: bool }
     Shot { name: str, large: bool, online: bool }
+    Ratings { appids: Vec<str>, online: bool }
 }
 
 pub enum Rep {
@@ -58,6 +59,7 @@ pub enum Rep {
     Said { tag: Tag, ok: bool, out: str, wrong: str }
     Saved { ok: bool }
     Art { id: str, cover: str, hero: str, appid: str }
+    Ratings { online: bool, all: Vec<RatingNote> }
 }
 
 pub struct S {
@@ -94,6 +96,7 @@ pub struct S {
     pub list_place: f32 = 0.0
     pub busy: u64 = 0
     pub out: Vec<Req> = []
+    pub proton: ProtonState = ProtonState {}
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
     pub prefs: PrefState = PrefState {}
@@ -133,6 +136,7 @@ pub fn S.say(mut s: S, text: str, bad: bool) {
 
 pub fn S.sort(mut s: S) {
     s.order = shelf(s.games, s.query, s.only_favorites, s.settings.sort)
+    if s.settings.sort == "rating" && s.settings.proton_ratings { s.order = s.best_first() }
     let kept = false
     for i in s.order { if s.games[i].id == s.selected { kept = true } }
     if !kept && !s.order.is_empty() { s.selected = s.games[s.order[0]].id.clone() }
@@ -156,6 +160,7 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
         s.want("cover-${g.id}", g.cover, if small { 150 } else { 300 }, if small { 225 } else { 450 })
     }
     s.hunt()
+    s.rate()
 }
 
 pub fn S.hunt(mut s: S) {
@@ -178,6 +183,7 @@ pub fn S.dress(mut s: S, id: str, cover: str, hero: str, appid: str) {
         if !art.is_empty() { s.games[i].cover = art.clone() }
         if !wide.is_empty() { s.games[i].hero = wide.clone() }
         s.games[i].appid = appid.clone()
+        s.rate()
         s.tool(.Quiet { why: "The artwork couldn't be saved" }, ["engine", "art", id.clone(), art.clone(), wide.clone(), appid.clone()])
         s.want("cover-$id", art, 300, 450)
     }

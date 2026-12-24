@@ -30,6 +30,17 @@ The command palette opens with Ctrl+K as a floating sheet near the top of the wi
 
 Use vermilion only for Play, selection, switches that are on, and running state.
 
+ProtonDB tiers have their own colors, used only in a small round mark. Always put the tier’s name beside the mark, so color never carries the rating alone.
+
+| Tier | Dark | Light |
+| --- | --- | --- |
+| Native | `6DBB8A` | `2C7F4E` |
+| Platinum | `8FC1EA` | `3F7CAE` |
+| Gold | `E0AE3C` | `A97908` |
+| Silver | `B3B8BF` | `7C838B` |
+| Bronze | `B9794A` | `8C5126` |
+| Borked | `C07FD0` | `87409A` |
+
 ## Type
 
 | Face | Use |
@@ -49,6 +60,8 @@ Give one action visual priority at each step. A selected game offers Play. An em
 Omit actions that cannot work. If something missing blocks the main task, name it and offer a way forward. Show progress where the action started. Preserve the search, selection and scroll position across refreshes. Escape dismisses the current layer.
 
 Lead the library and the game page with the game’s wide artwork, and keep its title and actions readable over any picture in both themes. Covers are images with a title below and no container around them. Reserve space for images before they load. Keep long names readable.
+
+Put a game’s ProtonDB tier on its own quiet line under the title, never over the cover. The game page gives it one line above the facts, with the number of reports, the confidence, and the trending tier when it differs. Only a real tier and Native get a colored mark. Pending is a word without a mark. In the library, leave the line blank for a game without a rating. On its page, say whether ProtonDB has no reports, is still being checked or couldn’t be reached. Call a Linux build Native and never give it a Proton tier. Don’t reorder the shelf while ratings are still arriving.
 
 ## Library, adding games and settings
 

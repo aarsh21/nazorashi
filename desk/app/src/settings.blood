@@ -425,7 +425,10 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
                 segments(mut v, "sizes", s.dark(), c, [size_part(s, "small", "Small"), size_part(s, "medium", "Medium"), size_part(s, "large", "Large")])
             }
         },
-        .Library => toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, .Flag { name: "online_art" }),
+        .Library => {
+            toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, .Flag { name: "online_art" })
+            toggle(mut v, c, "proton_ratings", "Ratings from ProtonDB", "The Steam app IDs of Windows games are sent to ProtonDB", s.settings.proton_ratings, .Flag { name: "proton_ratings" })
+        },
         .Playing => {
             helper(s, mut v, c, "gamemode", "gamemoderun", "GameMode", "Asks the system for full performance", s.settings.gamemode)
             helper(s, mut v, c, "mangohud", "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", s.settings.mangohud)
