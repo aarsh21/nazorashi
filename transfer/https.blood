@@ -93,7 +93,7 @@ fn direct_download(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.
     }
     defer std.sys.Fs.close_quiet(move fd)
     let stat = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => return direct_error("Could not check the partial download.") }
-    let check = std.sys.command("/usr/bin/stat")
+    let check = std.sys.command("stat")
     for arg in ["-c", "%h:%i", "--", temp.clone()] { std.sys.arg(mut check, arg) }
     let links = std.sys.Process.run_status(check) catch { std.sys.IoError { .. } => return direct_error("Could not inspect the partial download.") }
     if !(stat.kind is .File) || links.stdout.trim() != "1:${stat.inode}" { return direct_error("Unsafe partial download location.") }
@@ -137,7 +137,7 @@ priv fn direct_fetch(url: str, temp: str, target: str, progress: str, owner: str
             let _ = std.sys.IoChild.wait(move child) catch { std.sys.IoError { .. } => return direct_error("Could not finish the download.") }
             if offset > 0 && status is .Code(33) { return 33 }
             if !(status is .Code(0)) || done == 0 || (remote.size > 0 && done != remote.size) { return direct_error("The download was incomplete. Check the link and retry.") }
-            let link = std.sys.command("/usr/bin/mv")
+            let link = std.sys.command("mv")
             for arg in ["-nT", "--", temp.clone(), target.clone()] { std.sys.arg(mut link, arg) }
             let published = std.sys.Process.run_status(link) catch { std.sys.IoError { .. } => return direct_error("Could not save this file.") }
             if !(published.status is .Code(0)) || (std.sys.Fs.exists(temp) ?? true) { return direct_error("Cannot save the file here. Check for an existing file or choose another drive.") }

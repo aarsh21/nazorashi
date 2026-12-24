@@ -21,6 +21,8 @@ curl -fsSL https://github.com/aarsh21/nazorashi/releases/latest/download/install
 
 The [installer](packaging/install.sh.in) verifies the archive against its embedded SHA-256 checksum and installs under `~/.local`. Open **Nazorashi** from the app menu or run `~/.local/bin/nazorashi`. If you installed version 0.1.0 this way, run the command once more to get automatic updates. For Arch and Debian, see [packaged builds](#installing-a-packaged-build).
 
+To remove a personal installation, close Nazorashi, extract the Linux archive from the [release page](https://github.com/aarsh21/nazorashi/releases/latest) and run `make uninstall` from the extracted folder. This keeps your games, settings, library and saved backups. Remove any per-game desktop shortcuts before uninstalling if you no longer need them.
+
 ## Find games already installed
 
 Open the library to see how many games Nazorashi found on this computer. Press **Ctrl+I** to review matches and choose which ones to import. Scans run locally and never launch a game. Already imported games are filtered out.
@@ -35,7 +37,7 @@ Use **Where to look** to switch off the wider search, include a folder on anothe
 
 Press **Ctrl+U** to see what changed, check now or turn off automatic updates. The default is to check GitHub for stable releases every 12 hours while the app is in use. Set `NAZORASHI_OFFLINE=1` to skip background checks. Manual checks still work.
 
-Personal installs in `~/.local` download updates in the background. Choose **Restart to update** when you’re ready. Finish playing or installing and pause active downloads first. Nazorashi verifies the archive against GitHub’s SHA-256 digest, checks system libraries and tests the new engine before switching the program directory atomically. The previous build stays in `~/.local/lib/.nazorashi-previous-VERSION`. Games and settings live separately.
+Personal installs in `~/.local` download updates in the background. Choose **Restart to update** when you’re ready. Finish playing or installing and pause active downloads first. Nazorashi verifies the archive against GitHub’s SHA-256 digest, checks system libraries and tests the new engine before switching the program directory atomically. Each previous build stays in `~/.local/lib/.nazorashi-previous-VERSION`. You can remove older backup folders after verifying that the new version works. Games and settings live separately.
 
 System packages and custom locations get release notifications. Update them with the same method you used to install them.
 
@@ -46,7 +48,7 @@ System packages and custom locations get release notifications. Update them with
 3. The bottom of the window shows the transfer across all tabs. You can pause and resume it. Closing the app pauses it. Dismissing a paused transfer leaves files on disk. Starting the same download in the same folder rechecks existing files. Open **Downloads** to reorder, remove or edit what’s waiting, or choose **Add link…** to save a file from a direct HTTPS link.
 4. Choose **Review installer** when the transfer finishes. Select the setup program, check the Wine prefix and choose **Run installer** only if you trust it. When setup exits, choose the game executable and save it to your library. Nothing you download runs automatically.
 
-The desktop runs one transfer at a time unless you allow up to four in **Downloads** settings, where you can also limit the speed of each transfer. Limits apply when a transfer starts or resumes. After you add a game from a reviewed download, **Clean up installer…** offers to move its installer folder to Trash. The app never deletes a download on its own. Torrents use the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. The queue is recorded in `$XDG_DATA_HOME/nazorashi/download.json` and its settings in `download-settings.json` beside it.
+The desktop runs one transfer at a time unless you allow up to four in **Downloads** settings, where you can also limit the speed of each transfer. Limits apply when a transfer starts or resumes. After you add a game from a reviewed download, **Clean up installer…** offers to move its installer folder to Trash. If a scan finds no installer, the download remains in the queue. Cleanup reminders survive restarts until you dismiss them or move the installer to Trash. The app never deletes a download on its own. Torrents use the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. The queue is recorded in `$XDG_DATA_HOME/nazorashi/download.json` and its settings in `download-settings.json` beside it.
 
 **Release status.** The built-in transfer client is experimental. [btorrent 0.1.0](https://github.com/nexxeln/btorrent/tree/d442a5ce63c1868b9a41815b7b968781b19eb6c7) warns against production deployment. Local installation and the game library work offline.
 
@@ -153,7 +155,9 @@ Closing the window during play or installation keeps the launcher running in the
 
 **Compatibility…** lets each game use a different Wine build, a Proton build through `umu-run`, or an emulator you have installed. Add a ROM as a game and choose its emulator before pressing Play. Some emulators also require launch arguments or a core.
 
-**Get a build** downloads Wine-GE or GE-Proton from the upstream GitHub release, checks the published digest, and extracts it with `bsdtar`. Choose **Use build** to select it. Wine-GE goes under `$XDG_DATA_HOME/lutris/runners/wine` and GE-Proton under `~/.local/share/Steam/compatibilitytools.d`. Older Wine builds may need 32-bit libraries. These builds are shared with other launchers and remain installed if you remove Nazorashi.
+**Get a build** downloads Wine-GE or GE-Proton from the upstream GitHub release, checks the published digest, and extracts it with `bsdtar`. Choose **Use build** to select it. Wine-GE goes under `$XDG_DATA_HOME/lutris/runners/wine` and GE-Proton under `~/.local/share/Steam/compatibilitytools.d`. Older Wine builds may need 32-bit libraries. These builds are shared with other launchers and remain installed if you remove Nazorashi. Proton requires `umu-run` for both installation and play.
+
+If an existing library entry points inside Steam’s `steamapps/compatdata` folder, choose a separate Wine prefix before installing components or launching the game. Nazorashi refuses to modify prefixes managed by Steam. Installer output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log` (by default `~/.local/share/nazorashi/logs/installer.log`).
 
 Use **Windows components** to install dependencies in the selected Wine prefix with Winetricks. DXVK and VKD3D switches set DLL preferences. Install the components in the prefix before enabling them. Esync and Fsync depend on the runner. GPU selection sets `DRI_PRIME`. GameMode, MangoHud, Gamescope and CPU affinity use the corresponding installed programs. **Last launch log** shows up to 64 KiB of the last run’s output. Check logs for private information before sharing them.
 

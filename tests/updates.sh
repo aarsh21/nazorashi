@@ -57,6 +57,8 @@ reject() {
 }
 "$source_engine" update-check local | jq -e '.fresh and .managed and .automatic and (.current_notes|length>0)' >/dev/null
 "$engine" update-check local | jq -e '(.fresh or .managed or .ready) == false' >/dev/null
+ln -s "$HOME" "$root/home-link"
+HOME="$root/home-link" "$engine" update-check local | jq -e '.managed == false' >/dev/null
 NAZORASHI_OFFLINE=1 "$engine" update-check auto | jq -e '.checked == 0' >/dev/null
 "$engine" update-auto off >/dev/null
 "$engine" update-check auto | jq -e '.automatic == false' >/dev/null
@@ -71,6 +73,7 @@ jq '.tag_name="v9.8.8" | .assets[0].browser_download_url |= sub("9.8.7";"9.8.8")
 "$engine" update-stage 9.8.8 | jq -e '.ready' >/dev/null
 reject update-apply 9.8.8
 grep -q "does not match" "$root/error"
+test ! -e "$lib/../.nazorashi-previous-$version"
 mv "$root/valid" "$root/feed"
 "$engine" update-check manual >/dev/null
 rm "$data/launcher-update.tar.gz"
@@ -97,6 +100,13 @@ test "$("$engine" update-apply 9.8.7)" = "$lib/nazorashi"
 test "$("$engine" update-version)" = 9.8.7
 test "$(cat "$lib/art/maps/extra.bin")" = future
 test "$("$lib/../.nazorashi-previous-$version/nazorashi-engine" update-version)" = "$version"
+cp "$source_engine" "$lib/nazorashi-engine"
+touch "$lib/../.nazorashi-previous-$version/keep"
+"$engine" update-stage 9.8.7 | jq -e '.ready' >/dev/null
+test "$("$engine" update-apply 9.8.7)" = "$lib/nazorashi"
+test -f "$lib/../.nazorashi-previous-$version/keep"
+test -z "$(find "$lib/.." -maxdepth 1 -name '.nazorashi-stage-*')"
+test "$(find "$lib/.." -maxdepth 1 -name ".nazorashi-previous-$version-*" | wc -l)" -eq 1
 test -f "$data/updates.json"
 test ! -e "$data/launcher-update.tar.gz"
 echo 'Update checks, preferences, retry, integrity, active game protection and atomic switching passed.'
