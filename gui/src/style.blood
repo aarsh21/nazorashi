@@ -99,6 +99,7 @@ button.go:hover { filter: brightness(1.06); }
 button.go:active { filter: brightness(.95); transform: scale(.97); }
 button.go:disabled { background: var(--press); color: var(--soft); box-shadow: none; filter: none; }
 button.go.busy, button.line.busy { background: var(--press); color: var(--soft); box-shadow: none; filter: none; }
+button.line.big { min-height: 44px; padding: 0 22px 0 18px; font-size: 11.25pt; font-weight: 600; border-radius: 11px; }
 button.go.big { min-height: 44px; padding: 0 22px 0 18px; font-size: 11.25pt; border-radius: 11px; }
 .big-tool button.tool, .big-tool .tool > button { min-width: 44px; min-height: 44px; border-radius: 11px; }
 
@@ -110,8 +111,8 @@ button.go.big { min-height: 44px; padding: 0 22px 0 18px; font-size: 11.25pt; bo
 .stage .cover, .look-side .cover { border-radius: 9px; box-shadow: var(--object-far); }
 
 gridview { background: none; padding: 6px 20px 28px 20px; }
-gridview > child { padding: 0; margin: 0 0 12px 0; background: none; border-radius: 12px; outline: none; }
-gridview > child:hover, gridview > child:selected { background: none; color: var(--ink); }
+gridview > child { padding: 0; margin: 0 0 12px 0; background: none; border-radius: 12px; outline: none; box-shadow: none; }
+gridview > child:hover, gridview > child:selected { background: none; box-shadow: none; outline: none; color: var(--ink); }
 .game { padding: 8px; border-radius: 12px; }
 .game .cover { transition: transform 160ms cubic-bezier(.23,1,.32,1), box-shadow 160ms ease; }
 gridview > child:hover .game .cover { transform: translateY(-2px); box-shadow: var(--object-near); }

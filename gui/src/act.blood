@@ -83,16 +83,17 @@ pub fn on_proc(p: u64, res: u64, id: u64) needs { Gtk, Cb } {
     let said = bytes_text(out)
     let wrong = bytes_text(errs)
     let ok = Gtk.g_proc_ok(p) != 0
+    let halted = !ok && Gtk.g_proc_exited(p) != 0 && Gtk.g_proc_code(p) == STOP_CODE
     let job = std.hot.with_box_mut<S, Option<Job>>(st()) { mut s => s.jobs.remove(id) }
     let .Some(j) = move job else { return }
     if is_closed() { return }
-    finished(j, ok, said, if wrong.trim().is_empty() { "The engine stopped without saying why." } else { wrong })
+    finished(j, ok, halted, said, if wrong.trim().is_empty() { "The engine stopped without saying why." } else { wrong })
     lib_report()
     up_sync()
     leave_if_done()
 }
 
-priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+priv fn finished(j: Job, ok: bool, halted: bool, said: str, wrong: str) needs { Gtk, Cb } {
     match j {
         .List => {
             if !ok {
@@ -104,6 +105,7 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
                 library_failed("The engine's answer couldn't be read.")
                 return
             }
+            let before = std.hot.with_box_mut<S, Vec<Game>>(st()) { mut s => s.games.clone() }
             let first = std.hot.with_box_mut<S, bool>(st()) { mut s => (!s.loaded || s.games.is_empty()) && s.tab == 0 && !gs.is_empty() }
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
                 if s.pick_new {
@@ -121,6 +123,7 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
                 s.loaded = true
                 s.fail = ""
             }
+            carry_runner(before, gs)
             sync_page()
             sync_shelf()
             sync_found_cards()
@@ -130,12 +133,16 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
         .Doctor => {
             let d = if ok { (try parse_doctor(said)).ok() } else { Option<Doctor>.None }
             if d is .Some(v) {
+                let old = std.hot.with_box_mut<S, Vec<RtRunner>>(st()) { mut s => s.runners.clone() }
                 std.hot.with_box_mut<S, ()>(st()) { mut s =>
                     s.wine = v.wine.trim().clone()
                     s.shared_prefix = v.prefix.clone()
                     s.library = v.library.clone()
                     s.wine_known = true
+                    s.runners = v.runners.clone()
+                    s.installer_log = v.installer_log.clone()
                 }
+                rt_setup_runners(old)
                 sync_wine()
             } else { put(ui().wine_body, "Wine couldn't be checked.\n\n${last_lines(wrong, 300)}") }
         },
@@ -144,6 +151,7 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
                 dialog_failed(wrong)
                 return
             }
+            let added = long(typed(dlg().path))
             close_dialog()
             let setup = std.hot.with_box_mut<S, str>(st()) { mut s => if s.dlg_setup { s.setup.clone() } else { "" } }
             std.hot.with_box_mut<S, ()>(st()) { mut s =>
@@ -151,6 +159,8 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
                 s.look_for = ""
                 s.look_setup = ""
                 if s.dlg_setup {
+                    s.new_runner = s.install_runner.clone()
+                    s.new_path = added.clone()
                     s.setup = ""
                     s.installed = false
                     s.exes = []
@@ -197,14 +207,18 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
                 for r in s.running { if r != id { left.push(r.clone()) } }
                 s.running = move left
             }
-            if !ok {
+            let ended = stop_over(id)
+            let on_purpose = !ok && (halted || ended)
+            if on_purpose { toast("Stopped $title") } else if !ok {
                 Gtk.present(ui().win)
-                complain("$title stopped with an error", "This is the last thing it said.", wrong)
+                play_failed(title, wrong)
             }
             sync_cards()
             sync_stage()
+            if on_purpose && home_free() && Gtk.focused(ui().win) == 0 { let _ = Gtk.focus(ui().grid) }
             refresh()
         },
+        .Stop { id, turn } => stop_answered(id, turn, ok, wrong),
         .Plan { id, title } => plan_ready(id, title, ok, said, wrong),
         .Uninstall { id, title, kind } => uninstall_done(id, title, kind, ok, wrong),
         .Install => {
@@ -212,12 +226,18 @@ priv fn finished(j: Job, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
                 s.installing = false
                 s.installed = ok
             }
+            let on_purpose = stop_over(STOP_SETUP) && !ok || halted
             sync_install()
+            if on_purpose {
+                let _ = Gtk.focus(ui().run)
+                toast("Installer stopped. It may have left incomplete files.")
+                return
+            }
             if ok { ask_games() }
             Gtk.present(ui().win)
             if ok { let _ = Gtk.focus(ui().last) }
             if !ok { let _ = Gtk.focus(ui().run) }
-            if !ok { complain("The installer didn't finish", "Nothing was added to your library. You can run it again.", wrong) }
+            if !ok { installer_failed(wrong) }
         },
         .Scan { dir, turn, quiet } => {
             let paths = if ok { (try parse_paths(said)).ok() } else { Option<Vec<str>>.None }
@@ -260,9 +280,8 @@ pub fn play() needs { Gtk, Cb } {
     let away = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab != 0 }
     if !away && rt_warn(g.id) { return }
     if up_applying() || away || is_running(g.id) || is_held(g.id) { return }
-    let no_wine = std.hot.with_box_mut<S, bool>(st()) { mut s => s.wine_known && s.wine.is_empty() }
-    if no_wine && is_windows(g.path) {
-        complain("${g.title} needs Wine", "Install Wine from your package manager, then check again from the Wine menu.", "")
+    if is_unsupported(g.path) {
+        complain("${g.title} can't run here", "$EXE_ONLY Edit its details to choose another file.", "")
         return
     }
     if !engine(["play", g.id.clone()], Job.Play { id: g.id.clone(), title: g.title.clone() }) {
@@ -270,8 +289,21 @@ pub fn play() needs { Gtk, Cb } {
         return
     }
     std.hot.with_box_mut<S, ()>(st()) { mut s => s.running.push(g.id.clone()) }
+    mark_starting(g.id)
     sync_cards()
     sync_stage()
+}
+
+priv fn play_failed(title: str, wrong: str) needs { Gtk } {
+    if wrong.contains("Wine is not installed") {
+        complain("$title needs a runner", "Wine isn't installed. Choose another runner in this game's Compatibility settings, or install Wine.", "")
+        return
+    }
+    complain("$title stopped with an error", "This is the last thing it said.", wrong)
+}
+
+priv fn home_free() -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.dlg.win == 0 && s.rt.w.win == 0 && !s.order.is_empty() } && !lib_open() && !dl_open() && !up_open()
 }
 
 priv fn reset_filters() needs { Gtk } {
@@ -432,7 +464,7 @@ pub fn on_picked(d: u64, res: u64, what: u64) needs { Gtk, Cb } {
     }
     let w = dlg()
     match what {
-        P_SETUP => choose_setup(path),
+        P_SETUP => if is_windows(path) { choose_setup(path) } else { complain("That file can't be used as an installer", EXE_ONLY, "") },
         P_SCAN => scan(path),
         P_DESTINATION => change_destination(path),
         P_DL_DIR => dl_link_dir(path),
@@ -611,7 +643,7 @@ priv fn save_dialog() needs { Gtk, Cb } {
     let prefix = if is_windows(path) { long(typed(d.prefix)) } else { "" }
     let launch: str = typed(d.launch).trim().clone()
     let cwd = long(typed(d.cwd))
-    let bad_path = if path.is_empty() { "Choose the file that starts the game." } else if !is_file(path) { "There's no file at that path." } else { "" }
+    let bad_path = if path.is_empty() { "Choose the file that starts the game." } else if !is_file(path) { "There's no file at that path." } else if is_unsupported(path) { EXE_ONLY } else { "" }
     if !bad_path.is_empty() {
         put(d.path_note, bad_path)
         show(d.path_note, true)
@@ -658,11 +690,13 @@ pub fn on_action(_a: u64, _p: u64, code: u64) needs { Gtk, Cb } {
     if lib_takes(code, _p) || rt_takes(code) { return }
     if dc_viewing() && code < A_DC_OPEN && code != A_QUIT { return }
     let open = dlg().win != 0
-    if open && (code < A_D_PATH || code == A_OPTIONS || code == A_UNINSTALL) && code != A_QUIT { return }
+    if open && (code < A_D_PATH || code == A_OPTIONS || code == A_UNINSTALL || code == A_STOP || code == A_STOP_SETUP) && code != A_QUIT { return }
     if !open && rc_takes(code) { return }
     let on_library = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 && s.loaded && !s.games.is_empty() }
     match code {
         A_PLAY => play(),
+        A_STOP => ask_stop_game(),
+        A_STOP_SETUP => ask_stop_setup(),
         A_FAV => {
             if !on_library { return }
             if selected() is .Some(g) { if is_held(g.id) { return }
@@ -949,6 +983,14 @@ pub fn on_close(w: u64, _d: u64) -> i32 needs { Gtk } {
 pub fn on_timer(what: u64) -> i32 needs { Gtk, Cb } {
     if is_closed() { return 0 }
     if what == 3 { return transfer_tick() }
+    if what == T_STARTED {
+        started()
+        return 0
+    }
+    if stop_is_timer(what) {
+        stop_check(what)
+        return 0
+    }
     if what == T_UP_TICK || what == T_UP_OPEN || what == T_UP_NEWS { return up_timer(what) }
     if what == T_DC_CENTER {
         dc_center()
@@ -992,6 +1034,11 @@ pub fn on_response(_d: u64, said: u64, _x: u64) needs { Gtk, Cb } {
     if _x == A_LOOK_TORRENT {
         let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
         confirm_torrent(answer == "open")
+        return
+    }
+    if _x == A_STOP || _x == A_SETUP_LOG {
+        let answer = if Gtk.g_same(said, c"", 32) is .Some(c) { c.to_str() ?? "" } else { "" }
+        if _x == A_STOP { confirm_stop(answer == "stop") } else if answer == "log" { open_setup_log() }
         return
     }
     if _x == A_UNINSTALL {
@@ -1173,11 +1220,14 @@ pub fn on_drop(_t: u64, value: u64, _x: f64, _y: f64, _d: u64) -> i32 needs { Gt
     } else if tab == 1 || setup {
         if busy_now { return 0 }
         if !is_windows(path) {
-            toast("Installers end in .exe")
+            toast("Installers need to end in .exe")
             return 0
         }
         go_to(1)
         choose_setup(path)
+    } else if is_unsupported(path) {
+        toast(EXE_ONLY)
+        return 0
     } else { open_dialog(Option<Game>.None, path, "") }
     1
 }

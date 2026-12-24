@@ -56,17 +56,41 @@ test "catalog results accept only listing addresses and local cover keys" {
     let root = "https://fitgirl-repacks.site"
     let key = "0123456789abcdef0123456789abcdef.jpg"
     let path = "/cache/nazorashi/covers/$key"
-    let found = parse_repacks("[{\"title\":\"Summit, v1.2\",\"url\":\"$root/summit/\",\"cover\":\"$path\",\"date\":\"2026-02-20\"},{\"title\":\"Valley\",\"url\":\"$root/valley/\",\"cover\":\"/tmp/$key\",\"date\":\"no\"}]", "/cache")?
+    let page = parse_repack_page("{\"has_rows\":true,\"rows\":[{\"title\":\"Summit, v1.2\",\"url\":\"$root/summit/\",\"cover\":\"$path\",\"date\":\"2026-02-20\",\"genre\":\"Action &amp; RPG\",\"packed\":13207024435,\"original\":43057047142},{\"title\":\"Valley\",\"url\":\"$root/valley/\",\"cover\":\"/tmp/$key\",\"date\":\"no\"}]}", "/cache")?
+    let found = page.rows
     assert found.len() == 2 && found[0].title == "Summit" && found[0].art == path && found[0].by == "2026-02-20"
+    assert found[0].genre == "Action & RPG" && sizes_text(found[0]) == "About 12.3 GiB download\nAbout 40.1 GiB original size"
+    assert found[1].genre.is_empty() && sizes_text(found[1]).is_empty() && page.more
     assert found[1].art.is_empty() && found[1].by.is_empty()
     for url in ["$root.attacker.example/title/", "$root/../", "$root/a/b/", "$root/", "$root/title?x/"] {
         assert !is_repack(url)
     }
-    assert (try parse_repacks("{}", "/cache")).is_err()
+    assert (try parse_repack_page("{}", "/cache")).is_err()
 }
 
 test "downloads accept the exact magnet returned by the catalog" {
     let uri = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
     assert valid_magnet(uri)
     assert !valid_magnet("$uri&x.pe=127.0.0.1") && !valid_magnet("$uri/") && !valid_magnet("/tmp/file")
+}
+
+test "a page emptied by filters differs from the end of the catalog" {
+    assert parse_repack_page("{\"rows\":[],\"has_rows\":true}", "/cache")?.more
+    assert !parse_repack_page("{\"rows\":[],\"has_rows\":false}", "/cache")?.more
+    assert none_words(false, "", "genre:rpg", 2, true).0 == "No matches on page 2"
+    assert none_words(false, "", "genre:rpg", 3, false).0 == "No more results"
+    assert none_words(false, "", "Summit", 1, false).0 == "No matches for “Summit”"
+    assert none_words(true, "RPG ", "Summit", 1, true).0 == "No RPG matches for “Summit”"
+}
+
+test "listing details keep plain text and screenshots from the catalog cache" {
+    let id = "https://fitgirl-repacks.site/summit/"
+    let shot = "/cache/nazorashi/screens/a_1.PNG"
+    let said = "{\"description\":\"Climb [E] high.\\n• Ropes\\n- Ice\",\"genre\":\"Action\",\"packed\":1024,\"original\":0,\"screens\":[\"$shot\",\"$shot\",\"/cache/nazorashi/screens/../a.jpg\",\"/etc/a.jpg\",\"/cache/nazorashi/screens/.jpg\"]}"
+    let .Some(d) = parse_repack_details(said, id, "/cache")? else { assert false; return }
+    assert d.shots == [shot] && d.genres == "Action" && d.systems == "About 1 KiB download" && d.reviews.is_empty()
+    assert d.blocks.len() == 3 && d.blocks[0].text == "Climb [E] high." && d.blocks[1].text == "Ropes" && d.blocks[2].text == "Ice"
+    assert d.blocks[1].kind is .Item && d.blocks[0].kind is .Body
+    assert parse_repack_details("{\"description\":\"\",\"genre\":\"\",\"packed\":0,\"original\":0,\"screens\":[]}", id, "/cache")?.is_none()
+    assert (try parse_repack_details("[]", id, "/cache")).is_err()
 }

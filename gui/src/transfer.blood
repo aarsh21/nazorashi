@@ -40,13 +40,14 @@ pub fn transfer_view(mut u: Ui) -> u64 needs { Gtk } {
 
 pub fn download_root() -> str needs { Gtk } {
     let dir = downloads()
-    if dir.is_empty() { "${home()}/Downloads/Nazorashi" } else { "$dir/Nazorashi" }
+    real_folder(if dir.is_empty() { "${home()}/Downloads/Nazorashi" } else { "$dir/Nazorashi" })
 }
 
-pub fn change_destination(path: str) needs { Gtk } {
+pub fn change_destination(path: str) needs { Gtk, Cb } {
+    let root = real_folder(path)
     let (label, dir) = std.hot.with_box_mut<S, (u64, str)>(st()) { mut s =>
         let .Some(t) = s.confirming.clone() else { return (0, "") }
-        let dir = std.path.join(path, base_name(t.url))
+        let dir = std.path.join(root, base_name(t.url))
         t.dir = dir.clone()
         s.confirming = .Some(t.clone())
         (s.download_label, dir)
@@ -54,6 +55,7 @@ pub fn change_destination(path: str) needs { Gtk } {
     if label == 0 { return }
     put(label, short(dir))
     hint(label, dir)
+    ask_space(dir)
 }
 
 pub fn ask_torrent() needs { Gtk, Cb } {
@@ -79,7 +81,10 @@ pub fn ask_torrent() needs { Gtk, Cb } {
         hint(label, dir)
         Gtk.append(row, grow(label))
         Gtk.append(row, icon_button(c"folder-open-symbolic", c"Change download folder", c"app.destination"))
+        let room = prose(c"", c"small")
+        Gtk.label_max(room, 28)
         let extra = vbox(4, c"download-extra")
+        Gtk.append(extra, room)
         Gtk.append(extra, row)
         let files = button(c"Choose files…", c"plain", c"app.dl-confirm-files")
         Gtk.halign(files, START)
@@ -88,6 +93,8 @@ pub fn ask_torrent() needs { Gtk, Cb } {
         std.hot.with_box_mut<S, ()>(st()) { mut s => {
             s.download_label = label
             s.dl.confirm = d
+            s.dl.room = room
+            s.dl.need = f.packed
         } }
         Gtk.alert_response(d, c"cancel", c"Cancel")
         Gtk.alert_response(d, c"open", c"Download")
@@ -95,6 +102,7 @@ pub fn ask_torrent() needs { Gtk, Cb } {
         Gtk.alert_default(d, c"cancel")
         Gtk.alert_close(d, c"cancel")
         on(d, c"response", Cb.response(), A_LOOK_TORRENT)
+        ask_space(dir)
         Gtk.dlg_present(d, ui().win)
     }
 }
@@ -103,6 +111,7 @@ pub fn confirm_torrent(ok: bool) needs { Gtk, Cb } {
     let (wanted, choosing) = std.hot.with_box_mut<S, (Option<Transfer>, bool)>(st()) { mut s =>
         s.download_label = 0
         s.dl.confirm = 0
+        s.dl.room = 0
         (std.mem.take(mut s.confirming), std.mem.take(mut s.dl.confirm_files))
     }
     if (!ok && !choosing) || is_closed() { return }
@@ -120,6 +129,11 @@ pub fn confirm_files() needs { Gtk } {
 }
 
 pub fn begin_transfer(t: Transfer, choosing: bool) needs { Gtk, Cb } {
+    let trouble = folder_trouble(t.dir)
+    if !trouble.is_empty() {
+        complain("The download couldn't start", trouble, "")
+        return
+    }
     let id = dl_add(t.clone())
     if id == 0 {
         complain("The download couldn't start", "Check that your data folder is writable.", "")
@@ -133,7 +147,58 @@ pub fn begin_transfer(t: Transfer, choosing: bool) needs { Gtk, Cb } {
         return
     }
     dl_resume(id)
+    if dc_showing() { dc_focus() }
     if !dl_open() && dl_stage(id) is .Waiting { dl_toast("Added ${t.title} to downloads", c"View", c"app.downloads") }
+}
+
+priv fn folder_trouble(dir: str) -> str needs { Gtk } {
+    if is_link(dir) { return "${short(dir)} is a link to another place. Choose a different download folder." }
+    if exists(dir) && !is_dir(dir) { return "A file is already at ${short(dir)}. Choose a different download folder." }
+    let taken = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        for t in s.dl.items { if t.dir == dir { return true } }
+        false
+    }
+    if taken { "Another download already uses ${short(dir)}. Choose a different download folder." } else { "" }
+}
+
+pub fn room_text(packed: u64, checking: bool, free: Option<u64>) -> (str, bool) {
+    let size = if packed == 0 { "Download size not listed" } else { packed_text(packed) }
+    if checking { return ("$size\nChecking free space…", false) }
+    let .Some(n) = free else { return ("$size\nFree space couldn't be checked", false) }
+    let low = packed > n
+    (if low { "$size\nOnly ${binary_size(n)} free here" } else { "$size\n${binary_size(n)} free here" }, low)
+}
+
+priv fn put_room(checking: bool) needs { Gtk } {
+    let (label, need, free) = std.hot.with_box_mut<S, (u64, u64, Option<u64>)>(st()) { mut s => (s.dl.room, s.dl.need, s.dl.space) }
+    if label == 0 { return }
+    let (said, low) = room_text(need, checking, free)
+    put(label, said)
+    swap_class(label, c"bad", low)
+}
+
+priv fn ask_space(dir: str) needs { Gtk, Cb } {
+    let turn = std.hot.with_box_mut<S, u64>(st()) { mut s =>
+        s.dl.space_turn += 1
+        s.dl.space = .None
+        s.dl.space_turn
+    }
+    put_room(true)
+    let at = dir.clone()
+    while !is_dir(at) && at.len() > 1 { at = folder(at) }
+    if !engine(["space", at], Job.DlFiles { id: SPACE_ID, turn }) { space_known(turn, false, "") }
+}
+
+pub fn space_known(turn: u64, ok: bool, said: str) needs { Gtk } {
+    let free = if ok { parse_space(said) } else { Option<u64>.None }
+    let current = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if s.dl.space_turn != turn { return false }
+        s.dl.space = free
+        true
+    }
+    if !current { return }
+    put_room(false)
+    dl_files_sum()
 }
 
 pub fn open_listing(url: str) needs { Gtk, Cb } {

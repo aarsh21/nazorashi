@@ -9,6 +9,7 @@ pub fn sync_page() needs { Gtk } {
     }
     Gtk.toggle_set(if tab == 1 { u.tab_install } else if tab == 2 { u.tab_look } else { u.tab_library }, 1)
     show(u.add, tab != 0 || !(failed || (loaded && empty)))
+    Gtk.can_focus(u.up.brand, if failed || (loaded && empty) { 1 } else { 0 })
     if tab == 2 { Gtk.stack_show(u.pages, c"look") }
     else if tab == 1 { Gtk.stack_show(u.pages, c"install") }
     else if failed { Gtk.stack_show(u.pages, c"fail") }
@@ -51,7 +52,7 @@ pub fn dress(card: u64, g: Game) needs { Gtk, Cb } {
     show(Gtk.g_get(card, c"heart"), g.favorite)
     let work = lib_work(g.id)
     let leaving = is_uninstalling(g.id) || !work.is_empty()
-    put(Gtk.g_get(card, c"run"), if !work.is_empty() { work } else if leaving { "Uninstalling" } else { "Running" })
+    put(Gtk.g_get(card, c"run"), if !work.is_empty() { work } else if leaving { "Uninstalling" } else if is_stopping(g.id) { "Stopping" } else { "Running" })
     show(Gtk.g_get(card, c"run"), leaving || is_running(g.id))
     wear(Gtk.g_get(card, c"pic"), g.cover)
     Gtk.draw_again(Gtk.g_get(card, c"art"))
@@ -78,21 +79,29 @@ pub fn sync_stage() needs { Gtk, Cb } {
     let u = ui()
     let .Some(g) = selected() else { return }
     let live = is_running(g.id)
+    let halting = is_stopping(g.id)
+    let opening = live && is_starting(g.id)
     let work = lib_work(g.id)
     let leaving = is_uninstalling(g.id) || !work.is_empty()
+    let can_stop = live && !opening && !leaving
     offer_changes(!leaving)
     put(u.stage_title, if g.title.trim().is_empty() { "Untitled game" } else { g.title.clone() })
     let when = ago(g.last_played)
-    put(u.stage_meta, if !work.is_empty() { "$work now" } else if leaving { "Uninstalling now" } else if live { "Running now" } else if when.is_empty() { "Not played yet" } else if g.play_seconds == 0 { "Last played $when" } else { "${played(g.play_seconds)}, last $when" })
-    put(u.stage_kind, if is_rom(g.path) { "Console game" } else if is_windows(g.path) { "Windows" } else { "Linux" })
+    put(u.stage_meta, if !work.is_empty() { "$work now" } else if leaving { "Uninstalling now" } else if halting { "Stopping now" } else if live { "Running now" } else if when.is_empty() { "Not played yet" } else if g.play_seconds == 0 { "Last played $when" } else { "${played(g.play_seconds)}, last $when" })
+    put(u.stage_kind, if is_rom(g.path) { "Console game" } else if is_windows(g.path) { "Windows" } else if is_unsupported(g.path) { "Unsupported Windows file" } else { "Linux" })
     hint(u.stage_kind, g.path)
-    put(u.play_label, if !work.is_empty() { work } else if leaving { "Uninstalling" } else if live { "Running" } else { "Play" })
-    Gtk.icon_set(u.play_icon, if live || leaving { c"content-loading-symbolic" } else { c"media-playback-start-symbolic" })
-    let (has_wine, known) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (!s.wine.is_empty(), s.wine_known) }
-    let blocked = is_windows(g.path) && known && !has_wine
-    enable(u.play, !live && !blocked && !leaving)
+    put(u.play_label, if !work.is_empty() { work } else if leaving { "Uninstalling" } else if halting { "Stopping" } else if opening { "Starting" } else if live { "Stop" } else { "Play" })
+    Gtk.icon_set(u.play_icon, if leaving || halting || opening { c"content-loading-symbolic" } else if live { c"media-playback-stop-symbolic" } else { c"media-playback-start-symbolic" })
+    let (has_wine, known) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s => (windows_ready(s), s.wine_known) }
+    Gtk.act(u.play, if can_stop { c"app.stop" } else { c"app.play" })
+    hint(u.play, if can_stop { "Stop ${g.title}" } else { "Play (Enter)" })
+    swap_class(u.play, c"go", !can_stop)
+    swap_class(u.play, c"line", can_stop)
+    let wrong_kind = is_unsupported(g.path)
+    enable(u.play, !leaving && !halting && !opening && (live || !wrong_kind))
+    if wrong_kind && !live && !leaving { put(u.stage_meta, EXE_ONLY) }
     enable(u.fav, !leaving)
-    if blocked && !leaving { put(u.stage_meta, "Needs Wine, which isn't installed") }
+    if is_windows(g.path) && known && !has_wine && !live && !leaving { put(u.stage_meta, "No Wine or Proton runner found") }
     swap_class(u.fav, c"kept", g.favorite)
     Gtk.icon_set(u.fav_icon, if g.favorite { c"starred-symbolic" } else { c"non-starred-symbolic" })
     hint(u.fav, if g.favorite { "Remove from favorites (Ctrl+D)" } else { "Add to favorites (Ctrl+D)" })
@@ -160,14 +169,16 @@ pub fn sync_wine() needs { Gtk, Cb } {
         (s.wine.clone(), s.wine_known, s.shared_prefix.clone(), s.library.clone())
     }
     if !known { return }
-    let have = !wine.is_empty()
+    let runners = std.hot.with_box_mut<S, Vec<RtRunner>>(st()) { mut s => s.runners.clone() }
+    let have = !wine.is_empty() || !runners.is_empty()
+    let name = if !wine.is_empty() { wine_name(wine) } else if have { one_line(runners[0].name) } else { "No Wine" }
     swap_class(u.wine_dot, c"ok", have)
     swap_class(u.wine_dot, c"off", !have)
-    put(u.wine_label, if have { wine_name(wine) } else { "No Wine" })
-    let body = if have { "Windows games run with ${wine_name(wine)}." } else { "Wine isn't installed, so Windows games and installers can't run. Linux games still can." }
+    put(u.wine_label, name)
+    let body = wine_about(wine, runners)
     if !prefix.is_empty() { body.push("\n\nShared prefix\n${short(prefix)}") }
     if !library.is_empty() { body.push("\n\nLibrary file\n${short(library)}") }
-    hint(Gtk.parent(Gtk.parent(Gtk.parent(u.wine_label))), if have { wine_name(wine) } else { "No Wine" })
+    hint(Gtk.parent(Gtk.parent(Gtk.parent(u.wine_label))), name)
     put(u.wine_body, body)
     if !prefix.is_empty() { provide { std.mem.Arena } { Gtk.entry_hint(u.prefix, cs("Shared, ${short(prefix)}")) } }
     sync_install()

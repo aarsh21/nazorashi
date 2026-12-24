@@ -19,6 +19,8 @@ pub struct Doctor {
     pub wine: str
     pub prefix: str
     pub library: str
+    pub runners: Vec<RtRunner> = []
+    pub installer_log: str = ""
 }
 
 pub const SORT_RECENT: u32 = 0
@@ -67,8 +69,37 @@ pub fn shelf(games: Vec<Game>, query: str, favorites: bool, sort: u32) -> Vec<u6
 }
 
 pub fn is_windows(path: str) -> bool {
+    fold(path).ends_with(".exe")
+}
+
+pub const EXE_ONLY: str = "Windows games and installers need to end in .exe."
+
+pub fn is_unsupported(path: str) -> bool {
     let p = fold(path)
-    p.ends_with(".exe") || p.ends_with(".bat") || p.ends_with(".msi") || p.ends_with(".lnk")
+    for end in [".msi", ".bat", ".cmd", ".com", ".lnk"] { if p.ends_with(end) { return true } }
+    false
+}
+
+pub fn source_place(f: Source, where: str) -> str {
+    if f.source.is_empty() { return where.clone() }
+    if leaves_steam_prefix(f) { return "${f.source}, separate Wine prefix, $where" }
+    "${f.source}, $where"
+}
+
+pub fn leaves_steam_prefix(f: Source) -> bool {
+    f.source == "Steam" && is_windows(f.path) && !fold(f.prefix).contains("/steamapps/compatdata/")
+}
+
+pub fn fresh_game(old: Vec<Game>, now: Vec<Game>, path: str) -> str {
+    let last = ""
+    for g in now {
+        let had = false
+        for o in old { if o.id == g.id { had = true } }
+        if had { continue }
+        if g.path == path { return g.id.clone() }
+        last = g.id.clone()
+    }
+    last
 }
 
 pub fn base_name(path: str) -> str {

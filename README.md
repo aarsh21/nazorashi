@@ -27,7 +27,9 @@ To remove a personal installation, close Nazorashi, extract the Linux archive fr
 
 Open the library to see how many games Nazorashi found on this computer. Press **Ctrl+I** to review matches and choose which ones to import. Scans run locally and never launch a game. Already imported games are filtered out.
 
-Nazorashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game shortcuts, Wine and Bottles prefixes, common game and ROM folders, and known game libraries on mounted drives. It limits scan depth and returns up to 512 matches at a time.
+Nazorashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game shortcuts, Wine and Bottles prefixes, common game and ROM folders, and known game libraries on mounted drives. It limits scan depth and returns up to 512 matches at a time. After importing a batch, scan again to see the next matches.
+
+Windows games imported from Steam use a separate Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes/steam-APPID`. Saves in Steam’s Proton prefix may be unavailable in this separate installation. Steam runtime tools are excluded from discovery.
 
 **Look beyond game folders** is on by default. It checks nearby installs, visible folders under your home directory and local drives for signs of games such as matching Unity data folders, Godot packs and Unreal shipping binaries. The review list shows why a game matched and leaves **Possible game** entries unchecked. The wider search skips hidden folders, symbolic links, source repositories and common system folders. It limits its work to 6,144 folders, 98,304 entries and ten levels per scan.
 
@@ -48,7 +50,7 @@ System packages and custom locations get release notifications. Update them with
 3. The bottom of the window shows the transfer across all tabs. You can pause and resume it. Closing the app pauses it. Dismissing a paused transfer leaves files on disk. Starting the same download in the same folder rechecks existing files. Open **Downloads** to reorder, remove or edit what’s waiting, or choose **Add link…** to save a file from a direct HTTPS link.
 4. Choose **Review installer** when the transfer finishes. Select the setup program, check the Wine prefix and choose **Run installer** only if you trust it. When setup exits, choose the game executable and save it to your library. Nothing you download runs automatically.
 
-The desktop runs one transfer at a time unless you allow up to four in **Downloads** settings, where you can also limit the speed of each transfer. Limits apply when a transfer starts or resumes. After you add a game from a reviewed download, **Clean up installer…** offers to move its installer folder to Trash. If a scan finds no installer, the download remains in the queue. Cleanup reminders survive restarts until you dismiss them or move the installer to Trash. The app never deletes a download on its own. Torrents use the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. The queue is recorded in `$XDG_DATA_HOME/nazorashi/download.json` and its settings in `download-settings.json` beside it.
+The desktop runs one transfer at a time unless you allow up to four in **Downloads** settings, where you can also limit the speed of each transfer. Limits apply when a transfer starts or resumes. After you add a game from a reviewed download, **Clean up installer…** offers to move its installer folder to Trash. If a scan finds no installer, the download remains in the queue. Cleanup reminders survive restarts until you dismiss them or move the installer to Trash. The app never deletes a download on its own. Torrents use the magnet info hash and DHT for peer discovery. Availability depends on reachable peers and UDP connectivity. If no metadata arrives within a minute, try again when peers are available. It stops sharing when the transfer finishes. By default, files go under the desktop Downloads folder in `Nazorashi/<release>`. The queue is recorded in `$XDG_DATA_HOME/nazorashi/download.json` and its settings in `download-settings.json` beside it.
 
 **Release status.** The built-in transfer client is experimental. [btorrent 0.1.0](https://github.com/nexxeln/btorrent/tree/d442a5ce63c1868b9a41815b7b968781b19eb6c7) warns against production deployment. Local installation and the game library work offline.
 
@@ -152,6 +154,10 @@ Closing the window during play or installation keeps the launcher running in the
 - **Clear downloaded artwork…** clears Discover’s cache. The covers copied into the library stay in place.
 
 ## Runners and installation
+
+**Stop** appears while a game runs. Choose **Stop installer** for an installation that has stopped responding. Both actions ask for confirmation. Try closing the program normally first to avoid losing progress or leaving an incomplete installation.
+
+With multiple Windows runners available, select a runner under **Advanced** before installing. The game you add afterwards remembers that choice. If no runner is set, Nazorashi uses system Wine when available, then the first usable Windows runner. Choose the game’s `.exe` file when adding it manually.
 
 **Compatibility…** lets each game use a different Wine build, a Proton build through `umu-run`, or an emulator you have installed. Add a ROM as a game and choose its emulator before pressing Play. Some emulators also require launch arguments or a core.
 

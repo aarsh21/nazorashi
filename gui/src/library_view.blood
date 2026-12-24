@@ -299,13 +299,13 @@ pub fn source_row(f: Source, chosen: bool) -> u64 needs { Gtk, Cb } {
     put(t, if f.title.trim().is_empty() { guess_title(f.path) } else { one_line(f.title) })
     let m = line(c"small", 2)
     let where = one_line(short(f.path))
-    put(m, if f.source.is_empty() { where } else { "${f.source}, $where" })
+    put(m, source_place(f, where))
     Gtk.append(words, t)
     Gtk.append(words, m)
     let b = Gtk.lib_check()
     Gtk.lib_check_child(b, words)
     Gtk.lib_check_set(b, if chosen { 1 } else { 0 })
-    hint(b, f.path)
+    hint(b, if leaves_steam_prefix(f) { "${f.path}\n\nIt won't use Steam's Proton prefix, so saves made through Steam may not appear." } else { f.path.clone() })
     on(b, c"toggled", Cb.event(), E_LIB_TICK)
     b
 }

@@ -119,6 +119,7 @@ pub struct Setup {
     pub downloads: u64 = 0
     pub back: u64 = 0
     pub free: u64 = 0
+    pub stop: u64 = 0
 }
 
 @derive(Copy, Default)
@@ -152,6 +153,7 @@ pub enum Job {
     Favorite
     Remove { title: str }
     Play { id: str, title: str }
+    Stop { id: str, turn: u64 }
     Plan { id: str, title: str }
     Uninstall { id: str, title: str, kind: str }
     Install
@@ -197,6 +199,14 @@ pub struct S {
     pub shared_prefix: str = ""
     pub library: str = ""
     pub running: Vec<str> = []
+    pub starting: str = ""
+    pub stopping: Vec<Stopping> = []
+    pub stop_ask: str = ""
+    pub stop_title: str = ""
+    pub stop_dlg: u64 = 0
+    pub stop_turn: u64 = 0
+    pub runners: Vec<RtRunner> = []
+    pub installer_log: str = ""
     pub jobs: Map<u64, Job> = Map.new()
     pub next: u64 = 1
     pub cards: Map<str, u64> = Map.new()
@@ -219,6 +229,9 @@ pub struct S {
     pub installing: bool = false
     pub installed: bool = false
     pub install_prefix: str = ""
+    pub install_runner: str = ""
+    pub new_runner: str = ""
+    pub new_path: str = ""
     pub scenes: [u64; 3] = [0, 0, 0]
     pub washes: Map<str, u64> = Map.new()
     pub removing: str = ""
@@ -276,6 +289,8 @@ pub fn selected() -> Option<Game> needs { Gtk } {
     let id = std.hot.with_box_mut<S, str>(st()) { mut s => s.selected.clone() }
     game(id)
 }
+
+pub fn windows_ready(s: S) -> bool { !s.wine_known || !s.wine.is_empty() || !s.runners.is_empty() }
 
 pub fn is_running(id: str) -> bool needs { Gtk } {
     std.hot.with_box_mut<S, bool>(st()) { mut s => s.running.contains(id) }

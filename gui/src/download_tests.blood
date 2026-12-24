@@ -144,3 +144,77 @@ test "a folder in the download queue can't be cleaned up" {
     assert folder_in_use("/d/one", d.items) && folder_in_use("/d", d.items) && folder_in_use("/d/one/sub", d.items)
     assert !folder_in_use("/d/on", d.items) && !folder_in_use("/d/two", d.items)
 }
+
+test "only direct .exe downloads can be reviewed as installers" {
+    let t = dl_sample(1, "one")
+    assert can_review(t)
+    t.direct = true
+    t.url = "https://example.org/setup.msi"
+    assert !can_review(t)
+    t.url = "https://example.org/setup.exe"
+    assert can_review(t)
+}
+
+test "the confirmation compares the download with the free space" {
+    assert room_text(13_207_024_435, false, .Some(128_849_018_880)) == ("About 12.3 GiB download\n120 GiB free here", false)
+    assert room_text(13_207_024_435, false, .Some(8_589_934_592)) == ("About 12.3 GiB download\nOnly 8 GiB free here", true)
+    assert room_text(1001, false, .Some(1000)).1 && !room_text(1000, false, .Some(1000)).1
+    assert binary_size(0) == "0 bytes" && binary_size(1023) == "1,023 bytes" && binary_size(1536) == "1.5 KiB"
+    assert binary_size(524_288_000) == "500 MiB" && binary_size(std.u64.MAX).ends_with(" TiB")
+    assert !room_text(0, false, .Some(0)).1
+    assert room_text(5000, true, .None).0.ends_with("Checking free space…")
+    assert room_text(5000, false, .None).0.ends_with("couldn't be checked")
+    assert parse_space("{\"bytes\":42}") is .Some(42)
+    assert parse_space("42").is_none() && parse_space("").is_none()
+    let files: Vec<DlFile> = [DlFile { index: 0, path: "a", bytes: 1000 }, DlFile { index: 3, path: "b", bytes: 2000 }]
+    assert over_room(files, [], .Some(2999)) && !over_room(files, [3], .Some(2999)) && !over_room(files, [], .None)
+}
+
+test "a damaged record is noticed before it can be replaced" {
+    let d = dl_queue(["one", "two"])
+    assert !record_loses(record_text(d.items[0], d.items), 2)
+    assert record_loses(record_text(d.items[0], d.items), 1)
+    assert record_loses("{\"title\":", 0) && record_loses("", 0)
+}
+
+test "a quiet connection says why after a while" {
+    let p = Progress { phase: "Downloading", done: 500, total: 1000, rate: 0, peers: 0, ppm: 500000 }
+    assert idle_text(.Some(p.clone()), false, 3).is_empty()
+    assert idle_text(.Some(p.clone()), false, 24) == "No peers right now · 50% · 500 bytes of 1 kB"
+    p.peers = 2
+    assert idle_text(.Some(p.clone()), false, 24).starts_with("No data from 2 peers")
+    assert idle_text(.Some(p.clone()), true, 24).starts_with("No data from the server")
+    assert idle_text(.None, false, 24) == "Still connecting to peers"
+    let checking = Progress { phase: "Checking files", done: 0, total: 1000, rate: 0, peers: 0, ppm: 0 }
+    assert idle_text(.Some(checking.clone()), false, 90).is_empty()
+    assert still_for(.Some(p.clone()), .Some(p.clone()), 4) == 5 && still_for(.None, .None, 4) == 5
+    assert still_for(.Some(checking.clone()), .Some(p.clone()), 4) == 0
+    let moving = Progress { phase: "Downloading", done: 500, total: 1000, rate: 9, peers: 1, ppm: 500000 }
+    assert still_for(.Some(p.clone()), .Some(moving), 40) == 0
+}
+
+test "an interrupted cleanup reports what is left" {
+    assert doubt_text(true, true).0 == "The installer wasn't moved"
+    assert doubt_text(true, false).0.starts_with("Only part")
+    assert doubt_text(false, false).0.ends_with("is gone")
+}
+
+priv fn dl_walk(path: str, links: Map<str, str>) -> str {
+    let w = way_from(path)
+    loop {
+        let at = way_next(mut w)
+        if at.is_empty() || w.hops > 9 { return w.done.clone() }
+        way_take(mut w, at, links.lookup(at) ?? "")
+    }
+}
+
+test "download folders follow absolute, relative and chained links" {
+    let links: Map<str, str> = Map.new()
+    links.insert("/home/u/Downloads", "/mnt/drive/files")
+    links.insert("/mnt/drive", "../data/./disk")
+    links.insert("/loop", "/loop")
+    assert dl_walk("/home/u/Downloads/Nazorashi", links) == "/data/disk/files/Nazorashi"
+    assert dl_walk("/home//u/./Games/", links) == "/home/u/Games"
+    assert dl_walk("/a/../../b", links) == "/b"
+    assert dl_walk("/loop/x", links).len() < 10
+}

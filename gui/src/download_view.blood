@@ -59,6 +59,7 @@ pub struct DlWin {
     pub gear: u64 = 0
     pub body: u64 = 0
     pub list: u64 = 0
+    pub harm: u64 = 0
     pub empty: u64 = 0
     pub empty_add: u64 = 0
     pub clean: u64 = 0
@@ -245,6 +246,9 @@ priv fn dl_list_view(mut w: DlWin) -> u64 needs { Gtk } {
     pad(w.list, 0, 20, 20, 28)
     w.body = dl_scrolled(w.list)
     Gtk.append(page, w.body)
+    w.harm = dl_note(c"dl-harm")
+    pad(w.harm, 8, 28, 20, 28)
+    Gtk.append(page, w.harm)
     w.clean = hbox(12, c"dl-clean")
     pad(w.clean, 8, 20, 20, 28)
     w.clean_text = prose(c"", c"small")
@@ -560,10 +564,12 @@ pub fn dl_sync() needs { Gtk } {
     }
     for i in 0..kept.len() { kept[i].shape = dl_dress(kept[i], i, kept.len()) }
     let offer = dl_clean_offer()
-    let cleaning = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+    let (cleaning, harm) = std.hot.with_box_mut<S, (bool, str)>(st()) { mut s =>
         s.dl.rows = kept.clone()
-        s.dl.cleaning
+        (s.dl.cleaning, s.dl.harm.clone())
     }
+    put(w.harm, harm)
+    show(w.harm, !harm.is_empty())
     show(w.empty, ids.is_empty())
     show(w.body, !ids.is_empty())
     show(w.add, w.page == PAGE_LIST && !ids.is_empty())
@@ -592,11 +598,12 @@ priv fn dl_link_page() needs { Gtk } {
 pub fn dl_link_from() -> str needs { Gtk } { std.hot.with_box_mut<S, str>(st()) { mut s => s.dl.link_dir.clone() } }
 
 pub fn dl_link_dir(path: str) needs { Gtk } {
-    std.hot.with_box_mut<S, ()>(st()) { mut s => s.dl.link_dir = path.clone() }
+    let real = real_folder(path)
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.dl.link_dir = real.clone() }
     let w = dl_win()
     if w.win == 0 { return }
-    put(w.dest, short(path))
-    hint(w.dest, path)
+    put(w.dest, short(real))
+    hint(w.dest, real)
 }
 
 priv fn dl_link_wrong(why: str) needs { Gtk } {
@@ -677,6 +684,7 @@ pub fn dl_choose(id: u64, fresh: bool) needs { Gtk, Cb } {
         s.dl.choosing = id
         s.dl.fresh = fresh
         s.dl.whole = false
+        if !fresh { s.dl.space = .None }
         s.dl.files = []
         s.dl.checks = []
         s.dl.turn += 1
@@ -746,6 +754,7 @@ pub fn dl_files_failed(turn: u64, why: str) needs { Gtk } {
 }
 
 pub fn dl_files_ready(id: u64, turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
+    if id == SPACE_ID { space_known(turn, ok, said); return }
     if !dl_turn(turn) { return }
     if !ok { dl_files_failed(turn, last_lines(wrong, 300)); return }
     let files = parse_files(said) catch { std.json.Bad { .. } => [] }
@@ -794,13 +803,24 @@ priv fn dl_skipped() -> (Vec<DlFile>, Vec<u64>) needs { Gtk } {
     (files, skip)
 }
 
-priv fn dl_files_sum() needs { Gtk } {
+pub fn dl_files_sum() needs { Gtk } {
     let w = dl_win()
-    if w.win == 0 { return }
+    if w.win == 0 || w.page != PAGE_FILES { return }
     let (files, skip) = dl_skipped()
-    put(w.files_sum, chosen_text(files, skip))
+    if files.is_empty() { return }
+    let free = std.hot.with_box_mut<S, Option<u64>>(st()) { mut s => s.dl.space }
+    let low = over_room(files, skip, free)
+    put(w.files_sum, if low { "${chosen_text(files, skip)}, only ${size_text(free ?? 0)} free" } else { chosen_text(files, skip) })
+    swap_class(w.files_sum, c"bad", low)
     Gtk.button_label(w.files_all, if skip.is_empty() { c"Select none" } else { c"Select all" })
     enable(w.files_go, skip.len() < files.len())
+}
+
+pub fn over_room(files: Vec<DlFile>, skip: Vec<u64>, free: Option<u64>) -> bool {
+    let .Some(room) = free else { return false }
+    let bytes: u64 = 0
+    for f in files { if !skip.contains(f.index) { bytes = bytes.saturating_add(f.bytes) } }
+    bytes > room
 }
 
 priv fn dl_files_all() needs { Gtk } {

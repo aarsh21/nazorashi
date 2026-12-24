@@ -26,6 +26,7 @@ pub const RT_SAVE: u64 = 3
 pub const RT_KIT: u64 = 4
 pub const RT_LOG: u64 = 5
 pub const RT_GET: u64 = 6
+pub const RT_CARRY: u64 = 7
 
 const RT_T_OPEN: u64 = 1
 const RT_T_LOG: u64 = 2
@@ -178,6 +179,7 @@ pub fn rt_finished(what: u64, id: str, title: str, arg: str, turn: u64, ok: bool
         RT_REFRESH => if turn == rt_turn() && rt_is_open() { rt_reloaded(ok, said, wrong) },
         RT_SAVE => rt_saved(id, title, arg, turn, ok, wrong),
         RT_KIT => rt_kit_done(id, title, arg, ok, wrong),
+        RT_CARRY => if !ok { complain("$title was added without its runner", "Choose ${base_name(arg)} in Compatibility before you play.", wrong) },
         RT_LOG => if turn == rt_turn() && rt_is_open() { rt_logged(ok, said, wrong) },
         _ => rt_got(arg, ok, said, wrong),
     }
@@ -217,6 +219,7 @@ priv fn rt_listed(id: str, title: str, ok: bool, said: str, wrong: str) needs { 
     rt_sync_kit()
     rt_sync_builds()
     rt_fit()
+    if rt_needs_umu() { rt_fault_at(w.custom_note, RT_NO_UMU) }
     if windows { Gtk.dlg_focus(w.win, w.runner) }
     Gtk.dlg_present(w.win, ui().win)
 }
@@ -228,6 +231,13 @@ priv fn rt_fit() needs { Gtk } {
     let best: i32 = 0
     Gtk.measure(w.body, 1, RT_PX, mut least, mut best, 0, 0)
     Gtk.dlg_height(w.win, if best < RT_LEAST_PX { RT_LEAST_PX } else { best })
+}
+
+priv fn rt_needs_umu() -> bool needs { Gtk } {
+    let at = Gtk.dropdown_get(rt_ui().runner).to_u64()
+    std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        s.rt.windows && at > 0 && at <= s.rt.runners.len() && s.rt.runners[at - 1].kind == "proton" && !rt_has_tool(s.rt.tools, "umu-run")
+    }
 }
 
 priv fn rt_custom_chosen() -> bool needs { Gtk } {
@@ -415,6 +425,8 @@ priv fn rt_sync_kit() needs { Gtk } {
 }
 
 priv fn rt_get(kind: str) needs { Gtk, Cb } {
+    let works = std.hot.with_box_mut<S, bool>(st()) { mut s => kind != "ge-proton" || rt_has_tool(s.rt.tools, "umu-run") }
+    if !works { return }
     let (busy, ready) = std.hot.with_box_mut<S, (bool, str)>(st()) { mut s =>
         (!s.rt.getting.is_empty(), if s.rt.got_kind == kind { s.rt.got_path.clone() } else { "" })
     }
@@ -451,6 +463,7 @@ priv fn rt_got(kind: str, ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
         shown
     }
     rt_sync_builds()
+    if good { check_wine() }
     if here && good { rt_reload() }
     if here && Gtk.is_visible(ui().win) != 0 { return }
     if good { toast("${rt_kind_name(kind)} is ready to choose in Compatibility") } else {
@@ -463,13 +476,17 @@ priv fn rt_sync_builds() needs { Gtk } {
     let w = rt_ui()
     if w.win == 0 { return }
     let (now, got, wrong) = std.hot.with_box_mut<S, (str, str, str)>(st()) { mut s => (s.rt.getting.clone(), s.rt.got_kind.clone(), s.rt.got_wrong.clone()) }
+    let umu = std.hot.with_box_mut<S, bool>(st()) { mut s => rt_has_tool(s.rt.tools, "umu-run") }
     for i in 0..RT_KINDS.len() {
         let k = RT_KINDS[i]
         let ready = got == k
+        let works = umu || k != "ge-proton"
+        put(w.builds[i].about, if works { RT_ABOUTS[i].clone() } else { "$RT_NO_UMU Install it from your package manager, then open Compatibility again." })
         rt_dress(w.builds[i], now == k, false, now.is_empty())
         Gtk.button_label(w.builds[i].button, if ready { c"Use build" } else { c"Download" })
         swap_class(w.builds[i].button, c"go", ready)
         swap_class(w.builds[i].button, c"line", !ready)
+        if !works { show(w.builds[i].button, false) }
     }
     let failed = now.is_empty() && got.is_empty() && !wrong.is_empty()
     let words = if !now.is_empty() { "Downloading ${rt_kind_name(now)}. It continues if you close this window." }
@@ -510,6 +527,7 @@ priv fn rt_reloaded(ok: bool, said: str, wrong: str) needs { Gtk, Cb } {
     if at > r.runners.len() { type_in(rt_ui().custom, now) }
     rt_items(rt_ui().runner, rt_runner_names(r.runners), at.to_u32())
     rt_sync_kit()
+    rt_sync_builds()
 }
 
 priv fn rt_open_log() needs { Gtk, Cb } {
@@ -600,8 +618,9 @@ pub fn on_rt_notify(o: u64, _p: u64, code: u64) needs { Gtk } {
         let custom = rt_custom_chosen()
         show(w.custom_row, custom)
         if !custom {
-            put(w.custom_note, "")
-            show(w.custom_note, false)
+            let stuck = rt_needs_umu()
+            put(w.custom_note, if stuck { RT_NO_UMU } else { "" })
+            show(w.custom_note, stuck)
         }
         show(w.gpu_row, Gtk.dropdown_get(w.gpu) == 2)
     }
@@ -611,13 +630,47 @@ pub fn on_rt_notify(o: u64, _p: u64, code: u64) needs { Gtk } {
 pub fn rt_setup_command(setup: str, prefix: str) -> Vec<str> needs { Gtk } {
     let f = std.hot.with_box_mut<S, RtSetup>(st()) { mut s => s.rt.setup }
     let extra = RtInstall { memory: rt_checked(f.memory), directx: rt_checked(f.directx), vcredist: rt_checked(f.vcredist) }
-    std.hot.with_box_mut<S, ()>(st()) { mut s => s.rt.extra = extra }
-    rc_setup_args(setup, prefix, extra, rc_arguments())
+    let at = Gtk.dropdown_get(f.runner).to_u64()
+    let runner = std.hot.with_box_mut<S, str>(st()) { mut s =>
+        s.rt.extra = extra
+        s.install_runner = rt_setup_runner(s.runners, s.wine, at)
+        s.install_runner.clone()
+    }
+    rc_setup_args(setup, prefix, extra, rc_arguments(), runner)
+}
+
+pub fn rt_setup_runners(old: Vec<RtRunner>) needs { Gtk } {
+    let f = std.hot.with_box_mut<S, RtSetup>(st()) { mut s => s.rt.setup }
+    let now = std.hot.with_box_mut<S, Vec<RtRunner>>(st()) { mut s => s.runners.clone() }
+    if old != now {
+        let was = Gtk.dropdown_get(f.runner).to_u64()
+        let at: u64 = 0
+        if was > 0 && was < old.len() { for i in 0..now.len() { if now[i].path == old[was].path { at = i } } }
+        rt_items(f.runner, rt_setup_names(now), at.to_u32())
+    }
+    show(f.runner_row, now.len() > 1)
+}
+
+pub fn carry_runner(old: Vec<Game>, now: Vec<Game>) needs { Gtk, Cb } {
+    let (runner, path) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.new_runner.clone(), s.new_path.clone()) }
+    if runner.is_empty() { return }
+    let id = fresh_game(old, now, path)
+    if id.is_empty() { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.new_runner = ""
+        s.new_path = ""
+    }
+    let .Some(g) = game(id) else { return }
+    if !is_windows(g.path) { return }
+    if !engine(["runtime-save", id.clone(), std.json.encode<RtConfig>(RtConfig { runner: runner.clone() })], Job.Rt { what: RT_CARRY, id, title: g.title.clone(), arg: runner, turn: 0 }) {
+        complain("${g.title} was added without its runner", MISSING, "")
+    }
 }
 
 pub fn rt_setup_reset() needs { Gtk } {
     let f = std.hot.with_box_mut<S, RtSetup>(st()) { mut s => s.rt.setup }
     for c in [f.memory, f.directx, f.vcredist] { Gtk.rt_check_set(c, 0) }
+    Gtk.rt_drop_set(f.runner, 0)
     rc_reset()
     Gtk.expander_set(f.more, 0)
 }

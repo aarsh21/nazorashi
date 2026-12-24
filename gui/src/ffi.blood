@@ -58,6 +58,8 @@ extern service Gtk {
     fn g_proc_talk(p: u64, input: u64, cancel: u64, cb: std.ffi.CFn<u64>, data: u64) = "g_subprocess_communicate_async";
     fn g_proc_done(p: u64, res: u64, mut out: u64, mut errs: u64, mut err: u64) -> i32 = "g_subprocess_communicate_finish";
     fn g_proc_ok(p: u64) -> i32 = "g_subprocess_get_successful";
+    fn g_proc_exited(p: u64) -> i32 = "g_subprocess_get_if_exited";
+    fn g_proc_code(p: u64) -> i32 = "g_subprocess_get_exit_status";
     fn g_bytes_data(b: u64, mut n: u64) -> u64 = "g_bytes_get_data";
     fn g_bytes_unref(b: u64) = "g_bytes_unref";
     fn g_file(p: std.ffi.CStr) -> u64 = "g_file_new_for_path";
@@ -248,6 +250,7 @@ extern service Gtk {
     fn grid(sel: u64, f: u64) -> u64 = "gtk_grid_view_new";
     fn grid_max(g: u64, n: u32) = "gtk_grid_view_set_max_columns";
     fn grid_min(g: u64, n: u32) = "gtk_grid_view_set_min_columns";
+    fn grid_tab(g: u64, how: u32) = "gtk_grid_view_set_tab_behavior";
     fn grid_scroll(g: u64, i: u32, flags: u32, info: u64) = "gtk_grid_view_scroll_to";
     fn item_child(i: u64) -> u64 = "gtk_list_item_get_child";
     fn item_set_child(i: u64, c: u64) = "gtk_list_item_set_child";

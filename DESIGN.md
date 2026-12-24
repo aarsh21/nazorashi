@@ -36,6 +36,12 @@ After a failure, keep the current version working, keep the reason visible and o
 
 ## Library and installation
 
+Show the estimated download size and available space together at confirmation. Refresh the comparison when the destination changes. Keep file selection available when a smaller download might fit.
+
+If a saved download list cannot be read, preserve the file and tell the user where to find it. Show any limit on saving changes in Downloads until it is resolved.
+
+Keep Stop in the same place as Play while a game runs. Ask before stopping a game or installer, explain what could be lost and give keyboard focus to the option that keeps it running.
+
 Keep games found on the computer to one quiet count that opens the review list. Never raise a notice or import anything unasked. Reserve the count's place so its arrival moves nothing, and keep Add game first in an empty library. Leave a possible game unticked, say why each game was recognized and keep the player's ticks when looking again. Keep automatic looking and saved folders one step inside Import games.
 
 Keep advanced controls close to the action they affect. Show the selected runner and the options that apply to that game. Keep the last launch log available without putting technical output in the main view.

@@ -1,5 +1,6 @@
 namespace naz
 
+pub const A_SETUP_LOG: u64 = 53
 const LIST_SETUPS: u64 = 0
 const LIST_GAMES: u64 = 1
 const ROW_PX: i32 = 56
@@ -46,9 +47,10 @@ priv fn install_actions(mut u: Ui) -> u64 needs { Gtk } {
     u.pick = button(c"Choose installer…", c"go", c"app.setup")
     u.setup.downloads = button(c"Scan Downloads", c"plain", c"app.scan-downloads")
     u.scan_btn = button(c"Scan folder…", c"plain", c"app.scan")
+    u.setup.stop = button(c"Stop installer", c"line", c"app.stop-setup")
     u.setup.back = button(c"All installers", c"plain", c"app.setup-back")
     u.setup.free = button(c"Cancel", c"plain", c"app.setup-free")
-    for b in [u.again, u.last, u.run, u.setup.dress, u.pick, u.setup.downloads, u.scan_btn, u.setup.back, u.setup.free] {
+    for b in [u.again, u.last, u.run, u.setup.dress, u.pick, u.setup.downloads, u.scan_btn, u.setup.back, u.setup.free, u.setup.stop] {
         Gtk.valign(b, CENTER)
         Gtk.append(acts, b)
     }
@@ -485,6 +487,41 @@ pub fn on_row(_l: u64, row: u64, what: u64) needs { Gtk, Cb } {
     if what == LIST_GAMES { add_installed(path) } else { choose_setup(path) }
 }
 
+pub fn installer_failed(wrong: str) needs { Gtk, Cb } {
+    let head = "The installer didn't finish"
+    let body = "Nothing was added to your library. You can run it again."
+    let log = std.hot.with_box_mut<S, str>(st()) { mut s => s.installer_log.clone() }
+    if log.is_empty() || !is_file(log) || !wrong.contains("The installer ") {
+        complain(head, body, wrong)
+        return
+    }
+    provide { std.mem.Arena } {
+        let d = Gtk.alert(cs(head), cs(body))
+        Gtk.alert_extra(d, log_box(last_lines(wrong, 1600)))
+        Gtk.alert_response(d, c"log", c"Open log")
+        Gtk.alert_response(d, c"close", c"Close")
+        Gtk.alert_default(d, c"close")
+        Gtk.alert_close(d, c"close")
+        on(d, c"response", Cb.response(), A_SETUP_LOG)
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+pub fn open_setup_log() needs { Gtk, Cb } {
+    let log = std.hot.with_box_mut<S, str>(st()) { mut s => s.installer_log.clone() }
+    if !is_file(log) {
+        toast("The installer log has moved")
+        return
+    }
+    provide { std.mem.Arena } {
+        let f = Gtk.g_file(cs(log))
+        let l = Gtk.launcher(f)
+        Gtk.launch_file(l, ui().win, 0, Cb.dl_shown(), A_SETUP_LOG)
+        Gtk.g_unref(l)
+        Gtk.g_unref(f)
+    }
+}
+
 pub fn draw_setup(cr: u64, w: f64, h: f64) needs { Gtk } {
     let path = std.hot.with_box_mut<S, str>(st()) { mut s => s.setup.clone() }
     if !path.is_empty() { blank_cover(cr, w, h, shown_title(path)) }
@@ -501,13 +538,14 @@ pub fn sync_setup_art() needs { Gtk, Cb } {
 pub fn sync_install() needs { Gtk, Cb } {
     let u = ui()
     let (setup, scanning, busy, done, wine) = std.hot.with_box_mut<S, (str, bool, bool, bool, bool)>(st()) { mut s =>
-        (s.setup.clone(), s.scanning, s.installing, s.installed, !s.wine_known || !s.wine.is_empty())
+        (s.setup.clone(), s.scanning, s.installing, s.installed, windows_ready(s))
     }
     let (some, games, note, carried, pack) = std.hot.with_box_mut<S, (bool, bool, str, str, Option<Pack>)>(st()) { mut s =>
         let c = if s.carried is .Some(m) { m.title.clone() } else { "" }
         (!s.found.is_empty(), !s.exes.is_empty(), s.scan_note.clone(), c, s.packs.lookup(s.setup))
     }
     let (dir, missing) = std.hot.with_box_mut<S, (str, bool)>(st()) { mut s => (s.scan_dir.clone(), if pack is .Some(p) { p.incomplete } else { false }) }
+    let halting = is_stopping(STOP_SETUP)
     let chosen = !setup.is_empty()
     let ready = chosen && wine
     let shelf = wine && some && !chosen
@@ -522,7 +560,7 @@ pub fn sync_install() needs { Gtk, Cb } {
     hint(u.setup_path, setup)
     show(u.setup_path, ready && !done)
     show(u.setup.warn, ready && missing && !busy && !done)
-    put(u.run_note, if busy { rc_run_note(rt_setup_note()) } else if !wine { "Your package manager has it." } else if done && games { "Which file starts the game?" } else if done { "Installer closed. Now add the game it installed." } else { "" })
+    put(u.run_note, if halting { "Stopping the installer." } else if busy { rc_run_note(rt_setup_note()) } else if !wine { "Your package manager has it. You can also get a runner from a Windows game's Compatibility settings." } else if done && games { "Which file starts the game?" } else if done { "Installer closed. Now add the game it installed." } else { "" })
     show(u.run_row, busy || done || !wine)
     show(u.run_spin, busy)
     put(u.scan_note, note)
@@ -540,6 +578,8 @@ pub fn sync_install() needs { Gtk, Cb } {
     swap_class(u.run, c"go", !done)
     swap_class(u.run, if done && games { c"plain" } else { c"line" }, done)
     swap_class(u.run, if done && games { c"line" } else { c"plain" }, false)
+    show(u.setup.stop, busy)
+    enable(u.setup.stop, !halting)
     show(u.setup.dress, ready && !busy && !done)
     show(u.pick, wine && !busy && !(chosen && some))
     Gtk.button_label(u.pick, if chosen { c"Change…" } else if shelf { c"Choose file…" } else { c"Choose installer…" })

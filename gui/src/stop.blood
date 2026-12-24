@@ -1,0 +1,155 @@
+namespace naz
+
+pub const A_STOP: u64 = 51
+pub const A_STOP_SETUP: u64 = 52
+pub const STOP_CODE: i32 = 3
+pub const STOP_SETUP: str = "installer"
+pub const T_STARTED: u64 = 800
+const T_STOP: u64 = 1_000_000
+const STARTED_MS: u32 = 1000
+const STOP_LATE_MS: u32 = 20_000
+const STOP_SETTLE_MS: u32 = 800
+
+pub struct Stopping {
+    pub id: str
+    pub title: str
+    pub turn: u64
+    pub refused: bool = false
+    pub wrong: str = ""
+}
+
+pub fn stop_without(list: Vec<Stopping>, id: str) -> Vec<Stopping> {
+    let out: Vec<Stopping> = []
+    for x in list { if x.id != id { out.push(x.clone()) } }
+    out
+}
+
+pub fn stop_accepted(list: Vec<Stopping>, id: str) -> bool {
+    for x in list { if x.id == id { return !x.refused } }
+    false
+}
+
+pub fn stop_is_timer(what: u64) -> bool { what >= T_STOP && what < T_STOP * 2 }
+
+pub fn is_stopping(id: str) -> bool needs { Gtk } {
+    std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        for x in s.stopping { if x.id == id { return true } }
+        false
+    }
+}
+
+pub fn is_starting(id: str) -> bool needs { Gtk } { std.hot.with_box_mut<S, bool>(st()) { mut s => s.starting == id } }
+
+pub fn mark_starting(id: str) needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.starting = id.clone() }
+    let _ = Gtk.g_timeout(STARTED_MS, Cb.timer(), T_STARTED)
+}
+
+pub fn started() needs { Gtk, Cb } {
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.starting = "" }
+    sync_stage()
+}
+
+priv fn still_live(id: str) -> bool needs { Gtk } {
+    if id == STOP_SETUP { std.hot.with_box_mut<S, bool>(st()) { mut s => s.installing } } else { is_running(id) }
+}
+
+priv fn show_stopping(id: str) needs { Gtk, Cb } {
+    if id == STOP_SETUP {
+        sync_install()
+        return
+    }
+    sync_cards()
+    sync_stage()
+}
+
+pub fn ask_stop_game() needs { Gtk, Cb } {
+    let .Some(g) = selected() else { return }
+    let here = std.hot.with_box_mut<S, bool>(st()) { mut s => s.tab == 0 }
+    if !here || is_starting(g.id) { return }
+    let title = if g.title.trim().is_empty() { "this game" } else { g.title.clone() }
+    ask_stop(g.id, title, "Progress you haven't saved will be lost. Quit from the game itself if you can.", c"Keep playing", c"Stop game")
+}
+
+pub fn ask_stop_setup() needs { Gtk, Cb } {
+    ask_stop(STOP_SETUP, "the installer", "It can leave incomplete files behind, and the game may not work. Files it has already copied aren't removed.", c"Keep installing", c"Stop installer")
+}
+
+priv fn ask_stop(id: str, title: str, risk: str, keep: std.ffi.CStr, halt: std.ffi.CStr) needs { Gtk, Cb } {
+    if !still_live(id) || is_stopping(id) { return }
+    let free = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        if !s.stop_ask.is_empty() { return false }
+        s.stop_ask = id.clone()
+        s.stop_title = title.clone()
+        true
+    }
+    if !free { return }
+    provide { std.mem.Arena } {
+        let d = Gtk.alert(cs("Stop $title?"), cs(risk))
+        Gtk.alert_wide(d, 1)
+        Gtk.alert_response(d, c"keep", keep)
+        Gtk.alert_response(d, c"stop", halt)
+        Gtk.alert_look(d, c"stop", 2)
+        Gtk.alert_default(d, c"keep")
+        Gtk.alert_close(d, c"keep")
+        on(d, c"response", Cb.response(), A_STOP)
+        std.hot.with_box_mut<S, ()>(st()) { mut s => s.stop_dlg = d }
+        Gtk.dlg_present(d, ui().win)
+    }
+}
+
+pub fn confirm_stop(yes: bool) needs { Gtk, Cb } {
+    let (id, title, turn) = std.hot.with_box_mut<S, (str, str, u64)>(st()) { mut s =>
+        s.stop_dlg = 0
+        if yes { s.stop_turn += 1 }
+        (std.mem.take(mut s.stop_ask), std.mem.take(mut s.stop_title), s.stop_turn)
+    }
+    if !yes || id.is_empty() || !still_live(id) || is_stopping(id) { return }
+    if !engine(["stop", id.clone()], Job.Stop { id: id.clone(), turn }) {
+        complain("Couldn't stop $title", MISSING, "")
+        return
+    }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.stopping.push(Stopping { id: id.clone(), title: title.clone(), turn }) }
+    show_stopping(id)
+}
+
+pub fn stop_answered(id: str, turn: u64, ok: bool, wrong: str) needs { Gtk, Cb } {
+    let waiting = std.hot.with_box_mut<S, bool>(st()) { mut s =>
+        for i in 0..s.stopping.len() {
+            if s.stopping[i].id != id || s.stopping[i].turn != turn { continue }
+            s.stopping[i].refused = !ok
+            s.stopping[i].wrong = wrong.clone()
+            return true
+        }
+        false
+    }
+    if waiting { let _ = Gtk.g_timeout(if ok { STOP_LATE_MS } else { STOP_SETTLE_MS }, Cb.timer(), T_STOP + turn) }
+}
+
+pub fn stop_check(what: u64) needs { Gtk, Cb } {
+    let turn = what - T_STOP
+    let late = std.hot.with_box_mut<S, Option<Stopping>>(st()) { mut s =>
+        for x in s.stopping { if x.turn == turn { return .Some(x.clone()) } }
+        .None
+    }
+    let .Some(x) = late else { return }
+    std.hot.with_box_mut<S, ()>(st()) { mut s => s.stopping = stop_without(s.stopping, x.id) }
+    show_stopping(x.id)
+    if x.refused { complain("Couldn't stop ${x.title}", "It's still running. Close it from its own window.", x.wrong) } else {
+        complain("${if x.id == STOP_SETUP { "The installer" } else { x.title }} is still running", "It was asked to stop but hasn't closed yet. You can try again.", "")
+    }
+}
+
+pub fn stop_over(id: str) -> bool needs { Gtk } {
+    let (asked, open) = std.hot.with_box_mut<S, (bool, u64)>(st()) { mut s =>
+        let was = stop_accepted(s.stopping, id)
+        s.stopping = stop_without(s.stopping, id)
+        if s.starting == id { s.starting = "" }
+        if s.stop_ask != id { return (was, 0) }
+        s.stop_ask = ""
+        s.stop_title = ""
+        (was, std.mem.replace(mut s.stop_dlg, 0))
+    }
+    if open != 0 { Gtk.dl_force_close(open) }
+    asked
+}

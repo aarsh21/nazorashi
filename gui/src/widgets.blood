@@ -145,6 +145,8 @@ pub fn toast(s: str) needs { Gtk } {
     }
 }
 
+pub const TAB_ITEM: u32 = 1
+
 pub fn went_wrong(done: i32, err: u64) -> bool needs { Gtk } {
     if err == 0 { return done == 0 }
     let left = Gtk.g_error_is(err, Gtk.dialog_quark(), DIALOG_CANCELLED) != 0 || Gtk.g_error_is(err, Gtk.dialog_quark(), DIALOG_DISMISSED) != 0 || Gtk.g_error_is(err, Gtk.g_io_quark(), IO_CANCELLED) != 0

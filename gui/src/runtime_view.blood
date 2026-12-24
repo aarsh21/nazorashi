@@ -9,6 +9,7 @@ pub struct RtSlot {
     pub button: u64 = 0
     pub spin: u64 = 0
     pub done: u64 = 0
+    pub about: u64 = 0
 }
 
 @derive(Copy, Default)
@@ -56,6 +57,8 @@ pub struct RtSetup {
     pub memory: u64 = 0
     pub directx: u64 = 0
     pub vcredist: u64 = 0
+    pub runner: u64 = 0
+    pub runner_row: u64 = 0
 }
 
 pub fn rt_items(d: u64, names: Vec<str>, at: u32) needs { Gtk } {
@@ -265,7 +268,7 @@ priv fn rt_main(mut w: RtUi, title: str, windows: bool, r: RtReport, cores: Vec<
     let links = vbox(2, c"rt-links")
     Gtk.m_top(links, 14)
     if windows { rt_link(links, c"Windows components", c"app.rt-kit") }
-    if !r.log.trim().is_empty() { rt_link(links, c"Last launch log", c"app.rt-log") }
+    if is_file(r.log) { rt_link(links, c"Last launch log", c"app.rt-log") }
     Gtk.append(page, links)
 
     let foot = hbox(8, c"dialog-foot")
@@ -326,7 +329,7 @@ priv fn rt_offer(list: u64, name: str, about: str, label: std.ffi.CStr, action: 
     Gtk.overlay_add(slot, done)
     Gtk.append(row, slot)
     Gtk.append(list, row)
-    RtSlot { button: press, spin, done }
+    RtSlot { button: press, spin, done, about: b }
 }
 
 pub fn rt_dress(s: RtSlot, working: bool, done: bool, free: bool) needs { Gtk } {
@@ -388,10 +391,9 @@ priv fn rt_builds_page(mut w: RtUi) -> u64 needs { Gtk } {
     let about = prose(c"Download connects to GitHub and fetches the latest release. Every game can use it afterwards.", c"copy")
     Gtk.m_bottom(about, 8)
     Gtk.append(page, about)
-    let abouts: [str; 2] = ["Valve's Proton with extra game fixes. The usual choice.", "Plain Wine with game fixes, for games that don't work with Proton"]
     for i in 0..RT_KINDS.len() {
         let k = RT_KINDS[i]
-        w.builds[i] = rt_offer(page, rt_kind_name(k), abouts[i], c"Download", "app.rt-get-$k")
+        w.builds[i] = rt_offer(page, rt_kind_name(k), RT_ABOUTS[i], c"Download", "app.rt-get-$k")
     }
     let whole = vbox(0, c"rt-body")
     Gtk.append(whole, top)
@@ -454,6 +456,15 @@ pub fn rt_setup_field() -> u64 needs { Gtk, Cb } {
     let col = vbox(10, c"rt-more")
     Gtk.m_top(col, 8)
     let f = RtSetup {}
+    f.runner_row = vbox(5, c"field")
+    let l = text(c"Runner", c"field-name")
+    f.runner = rt_drop([], 0)
+    Gtk.label_mnemonic(l, f.runner)
+    Gtk.append(f.runner_row, l)
+    Gtk.append(f.runner_row, f.runner)
+    Gtk.append(f.runner_row, prose(c"The game you add afterwards uses it too.", c"small"))
+    Gtk.visible(f.runner_row, 0)
+    Gtk.append(col, f.runner_row)
     rc_pick_field(col)
     f.memory = rt_check(c"Limit memory to 2 GiB", "Asks the installer to stay within it", false)
     f.directx = rt_check(c"Add DirectX 9 files first", "", false)

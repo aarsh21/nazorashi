@@ -6,7 +6,33 @@ priv struct Release {
     url: str
     cover: str
     date: str
+    genre: str = ""
+    packed: u64 = 0
+    original: u64 = 0
 }
+
+@derive(std.Json)
+priv struct ReleasePage {
+    rows: Vec<Release>
+    has_rows: bool
+}
+
+@derive(std.Json)
+priv struct ReleaseDetails {
+    description: str
+    genre: str
+    packed: u64
+    original: u64
+    screens: Vec<str>
+}
+
+pub struct RepackPage {
+    pub rows: Vec<Found>
+    pub more: bool
+}
+
+const GENRE_MAX: u64 = 120
+
 
 pub fn is_repack(id: str) -> bool {
     let root = "https://fitgirl-repacks.site/"
@@ -52,8 +78,76 @@ pub fn posted_date(iso: str) -> str {
     "$day ${names[month - 1]} ${iso[0..4]}"
 }
 
-pub fn parse_repacks(s: str, cache: str) -> Vec<Found> fails { std.json.Bad } {
-    let rows = std.json.decode<Vec<Release>>(s)?
+priv fn genre_text(raw: str) -> str {
+    let s = plain(raw)
+    if s.len() <= GENRE_MAX { s } else { s[0..s.floor_char_boundary(GENRE_MAX)].clone() }
+}
+
+pub fn binary_size(bytes: u64) -> str {
+    if bytes < 1024 { return count(bytes, "byte", "bytes") }
+    let names: [str; 4] = ["KiB", "MiB", "GiB", "TiB"]
+    let unit: u64 = 1024
+    let at: u64 = 0
+    while at < 3 && bytes / unit >= 1024 {
+        unit *= 1024
+        at += 1
+    }
+    let tenths = bytes / unit * 10 + (bytes % unit * 10 + unit / 2) / unit
+    if tenths >= 1000 || tenths % 10 == 0 { "${grouped(tenths / 10)} ${names[at]}" } else { "${tenths / 10}.${tenths % 10} ${names[at]}" }
+}
+
+pub fn packed_text(bytes: u64) -> str { if bytes == 0 { "" } else { "About ${binary_size(bytes)} download" } }
+
+pub fn original_text(bytes: u64) -> str { if bytes == 0 { "" } else { "About ${binary_size(bytes)} original size" } }
+
+pub fn sizes_text(f: Found) -> str {
+    let out = packed_text(f.packed)
+    let whole = original_text(f.original)
+    if !out.is_empty() && !whole.is_empty() { out.push("\n") }
+    out.push(whole)
+    out
+}
+
+pub fn release_screen(path: str, cache: str) -> str {
+    let prefix = "$cache/nazorashi/screens/"
+    if !cache.starts_with("/") || !path.starts_with(prefix) || path.len() > prefix.len() + 200 { return "" }
+    let name = fold(path[prefix.len()..].clone())
+    if name.len() < 5 || name.starts_with(".") { return "" }
+    if !name.ends_with(".jpg") && !name.ends_with(".jpeg") && !name.ends_with(".png") { return "" }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != '-' { return "" }
+    }
+    path.clone()
+}
+
+pub fn parse_repack_details(s: str, id: str, cache: str) -> Option<DcInfo> fails { std.json.Bad } {
+    let d = std.json.decode<ReleaseDetails>(s)?
+    let blocks: Vec<DcBlock> = []
+    for part in d.description.split("\n") {
+        let words = plain(part)
+        if words.is_empty() || blocks.len() >= 40 { continue }
+        let listed = words.starts_with("• ") || words.starts_with("- ")
+        let from = if words.starts_with("• ") { "• ".len() } else if listed { 2 } else { 0 }
+        blocks.push(DcBlock { kind: if listed { .Item } else { .Body }, text: words[from..].clone() })
+    }
+    let shots: Vec<str> = []
+    for path in d.screens {
+        let safe = release_screen(path, cache)
+        if !safe.is_empty() && !shots.contains(safe) && shots.len() < DC_SHOTS { shots.push(safe) }
+    }
+    if blocks.is_empty() && shots.is_empty() { return .None }
+    .Some(DcInfo { id: id.clone(), blocks, shots, genres: genre_text(d.genre), systems: packed_text(d.packed), reviews: original_text(d.original) })
+}
+
+pub fn parse_repack_page(s: str, cache: str) -> RepackPage fails { std.json.Bad } {
+    let page = std.json.decode<ReleasePage>(s)?
+    let rows = release_rows(page.rows, cache)
+    let more = page.has_rows || !rows.is_empty()
+    RepackPage { rows, more }
+}
+
+priv fn release_rows(rows: Vec<Release>, cache: str) -> Vec<Found> {
     let out: Vec<Found> = []
     for r in rows {
         if !is_repack(r.url) || r.title.len() > 512 || out.len() >= 20 { continue }
@@ -61,7 +155,7 @@ pub fn parse_repacks(s: str, cache: str) -> Vec<Found> fails { std.json.Bad } {
         if title.is_empty() { continue }
         let date = (try std.time.parse_date(r.date)).ok()
         let day = if date is .Some(d) { std.time.format_date(d) } else { "" }
-        out.push(Found { id: r.url.clone(), title, by: day, about: info, released: 0, coming: false, art: release_cover(r.cover, cache) })
+        out.push(Found { id: r.url.clone(), title, by: day, about: info, released: 0, coming: false, art: release_cover(r.cover, cache), genre: genre_text(r.genre), packed: r.packed, original: r.original })
     }
     out
 }

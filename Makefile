@@ -64,10 +64,13 @@ smoke: all
 	sh tests/library.sh
 	sh tests/discovery.sh
 	sh tests/wide-discovery.sh
+	sh tests/source-layouts.sh
 	sh tests/runtime.sh
 	sh tests/runner-choice.sh
 	sh tests/runner-install.sh
 	sh tests/maintenance.sh
+	sh tests/cross-move.sh
+	sh tests/stop.sh
 	sh tests/direct.sh
 	BLOOD="$(BLOOD)" sh tests/updates.sh
 
@@ -130,6 +133,7 @@ clean:
 window-test: all
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/window.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/game-actions.sh
+	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/stop-window.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/match.sh
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/match.sh bare
 	xvfb-run -a -s "-screen 0 1440x960x24" dbus-run-session -- sh tests/discover.sh

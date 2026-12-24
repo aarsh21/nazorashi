@@ -8,6 +8,9 @@ pub struct Found {
     pub released: u64
     pub coming: bool
     pub art: str
+    pub genre: str = ""
+    pub packed: u64 = 0
+    pub original: u64 = 0
 }
 
 priv const FOUND_MAX: u64 = 24

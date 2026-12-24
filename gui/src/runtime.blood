@@ -38,6 +38,8 @@ pub struct RtInstall {
 
 pub const RT_VERBS: [str; 6] = ["dxvk", "vkd3d", "vcrun2022", "d3dx9", "corefonts", "dotnet48"]
 pub const RT_KINDS: [str; 2] = ["ge-proton", "wine-ge"]
+pub const RT_ABOUTS: [str; 2] = ["Valve's Proton with extra game fixes. The usual choice.", "Plain Wine with game fixes, for games that don't work with Proton"]
+pub const RT_NO_UMU: str = "Proton needs umu-launcher, which isn't installed."
 
 pub fn rt_parse(s: str) -> RtReport fails { std.json.Bad } { std.json.decode<RtReport>(s)? }
 
@@ -91,6 +93,22 @@ pub fn rt_runner_names(runners: Vec<RtRunner>) -> Vec<str> {
     }
     out.push("Custom program…")
     out
+}
+
+pub fn rt_setup_names(runners: Vec<RtRunner>) -> Vec<str> {
+    let all = rt_runner_names(runners)
+    all.slice(1, all.len() - 1).clone()
+}
+
+pub fn rt_setup_runner(runners: Vec<RtRunner>, wine: str, at: u64) -> str {
+    if at >= runners.len() || (at == 0 && !wine.is_empty()) { return "" }
+    runners[at].path.clone()
+}
+
+pub fn wine_about(wine: str, runners: Vec<RtRunner>) -> str {
+    if !wine.is_empty() { return "Windows games run with ${wine_name(wine)} unless Compatibility says otherwise." }
+    if runners.is_empty() { return "No Wine or Proton runner was found, so Windows games and installers can't run yet. Linux games still can." }
+    "Wine isn't installed, but installers can run with ${runners[0].name}. Choose a runner for other Windows games in Compatibility."
 }
 
 pub fn rt_runner_choice(runners: Vec<RtRunner>, at: u64, custom: str) -> str {

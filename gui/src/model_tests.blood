@@ -39,5 +39,6 @@ test "numbers read like prose" {
 test "paths split" {
     assert folder("/a/b/c.exe") == "/a/b" && folder("/c") == "/" && folder("c") == ""
     assert base_name("/a/b/") == "b"
-    assert is_windows("/A/SETUP.EXE") && !is_windows("/a/run.sh")
+    assert is_windows("/A/SETUP.EXE") && !is_windows("/a/run.sh") && !is_windows("/a/setup.msi")
+    assert is_unsupported("/a/Setup.MSI") && is_unsupported("/a/play.bat") && !is_unsupported("/a/play.exe") && !is_unsupported("/a/play.sh")
 }

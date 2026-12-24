@@ -3,6 +3,9 @@ namespace naz
 const LINK_MAX: u64 = 2048
 const DL_MOST: u64 = 4
 const DL_FILES_MOST: u64 = 600
+const IDLE_TICKS: u32 = 24
+const LINK_HOPS: u64 = 40
+pub const SPACE_ID: u64 = 0
 
 @derive(std.Json)
 pub struct Transfer {
@@ -45,6 +48,11 @@ priv struct DlOptions {
 }
 
 @derive(std.Json)
+priv struct Space {
+    bytes: u64
+}
+
+@derive(std.Json)
 pub struct Progress {
     pub phase: str
     pub done: u64
@@ -67,6 +75,7 @@ pub struct DlRun {
     pub resolving: bool = false
     pub stopping: bool = false
     pub progress: Option<Progress> = .None
+    pub still: u32 = 0
 }
 
 @derive(Copy, Eq)
@@ -105,6 +114,12 @@ pub struct Dl {
     pub clean_token: str = ""
     pub clean_path: str = ""
     pub cleaning: bool = false
+    pub room: u64 = 0
+    pub need: u64 = 0
+    pub space: Option<u64> = .None
+    pub space_turn: u64 = 0
+    pub harm: str = ""
+    pub stuck: bool = false
 }
 
 pub fn valid_magnet(uri: str) -> bool {
@@ -183,7 +198,7 @@ pub fn unused_folder(want: str, taken: Vec<str>, name: str) -> str needs { Gtk }
     let used = taken.clone()
     loop {
         let dir = free_folder(want, used)
-        if !is_file(std.path.join(dir, name)) { return dir }
+        if !is_link(dir) && (!exists(dir) || is_dir(dir)) && !exists(std.path.join(dir, name)) && !is_link(std.path.join(dir, name)) { return dir }
         used.push(dir.clone())
     }
 }
@@ -238,6 +253,16 @@ pub fn parse_record(s: str) -> Vec<Transfer> fails { std.json.Bad } {
         out.push(move kept)
     }
     out
+}
+
+pub fn record_loses(s: str, kept: u64) -> bool {
+    let r = std.json.decode<DlRecord>(s) catch { std.json.Bad { .. } => return true }
+    (if r.items.is_empty() { 1 } else { r.items.len() }) > kept
+}
+
+pub fn parse_space(s: str) -> Option<u64> {
+    let room = std.json.decode<Space>(s) catch { std.json.Bad { .. } => return .None }
+    .Some(room.bytes)
 }
 
 pub fn record_text(lead: Transfer, items: Vec<Transfer>) -> str {
@@ -327,6 +352,22 @@ pub fn progress_text(p: Progress, direct: bool) -> str {
     if direct && p.done > 0 { "${p.phase} · ${size_text(p.done)} · ${size_text(p.rate)}/s" } else { "${p.phase}$tail" }
 }
 
+pub fn idle_text(p: Option<Progress>, direct: bool, still: u32) -> str {
+    if still < IDLE_TICKS { return "" }
+    let .Some(now) = p else { return if direct { "Waiting for the server" } else { "Still connecting to peers" } }
+    let finding = now.phase == "Finding metadata"
+    if now.phase != "Downloading" && !finding { return "" }
+    let why = if direct { "No data from the server" } else if now.peers == 0 { "No peers right now" } else { "No data from ${count(now.peers.to_u64(), "peer", "peers")}" }
+    if now.total == 0 || finding { why } else { "$why · ${now.ppm / 10000}% · ${size_text(now.done)} of ${size_text(now.total)}" }
+}
+
+pub fn still_for(old: Option<Progress>, now: Option<Progress>, still: u32) -> u32 {
+    let .Some(n) = now else { return still.saturating_add(1) }
+    if n.rate > 0 { return 0 }
+    let .Some(o) = old else { return 0 }
+    if o.done != n.done || o.phase != n.phase { 0 } else { still.saturating_add(1) }
+}
+
 pub fn stage_text(d: Dl, t: Transfer) -> str {
     match stage_of(d, t) {
         .Resolving => "Looking for the magnet link…",
@@ -337,6 +378,8 @@ pub fn stage_text(d: Dl, t: Transfer) -> str {
         .Paused => if t.ppm >= 10000 { "Paused at ${t.ppm / 10000}%" } else { "Paused" },
         .Running => {
             if run_at(d.runs, t.id) is .Some(i) {
+                let idle = idle_text(d.runs[i].progress, t.direct, d.runs[i].still)
+                if !idle.is_empty() { return idle }
                 if d.runs[i].progress is .Some(p) { return progress_text(p, t.direct) }
             }
             if t.direct { "Connecting…" } else { "Connecting to peers…" }
@@ -375,6 +418,65 @@ pub fn chosen_text(files: Vec<DlFile>, skip: Vec<u64>) -> str {
 
 pub fn inside(path: str, dir: str) -> bool { dir.len() > 1 && path.starts_with("$dir/") }
 
+pub fn is_link(path: str) -> bool needs { Gtk } { provide { std.mem.Arena } { Gtk.g_file_test(cs(path), 2) != 0 } }
+
+pub fn exists(path: str) -> bool needs { Gtk } { provide { std.mem.Arena } { Gtk.g_file_test(cs(path), 16) != 0 } }
+
+pub struct Way {
+    pub done: str
+    pub left: Vec<str>
+    pub hops: u64
+}
+
+priv fn way_queue(mut w: Way, path: str) {
+    let parts = path.split("/")
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if !parts[i].is_empty() && parts[i] != "." { w.left.push(parts[i].clone()) }
+    }
+}
+
+pub fn way_from(path: str) -> Way {
+    let w = Way { done: "", left: [], hops: 0 }
+    way_queue(mut w, path)
+    w
+}
+
+pub fn way_next(mut w: Way) -> str {
+    while !w.left.is_empty() {
+        let name = w.left.pop() ?? ""
+        if name != ".." { return "${w.done}/$name" }
+        let up = folder(w.done)
+        w.done = if up == "/" { "" } else { up }
+    }
+    ""
+}
+
+pub fn way_take(mut w: Way, at: str, target: str) {
+    if target.is_empty() {
+        w.done = at.clone()
+        return
+    }
+    w.hops += 1
+    if target.starts_with("/") { w.done = "" }
+    way_queue(mut w, target)
+}
+
+pub fn real_folder(path: str) -> str needs { Gtk } {
+    if !path.starts_with("/") { return path.clone() }
+    let w = way_from(path)
+    loop {
+        let at = way_next(mut w)
+        if at.is_empty() { return if w.done.is_empty() { "/" } else { w.done.clone() } }
+        if w.hops >= LINK_HOPS { return path.clone() }
+        let target = if is_link(at) { provide { std.mem.Arena } { take_str(Gtk.g_link(cs(at), 0)) } } else { "" }
+        way_take(mut w, at, target)
+    }
+}
+
+pub fn real_item(dir: str) -> str needs { Gtk } { std.path.join(real_folder(folder(dir)), base_name(dir)) }
+
 pub fn data_folder() -> str needs { Gtk } { "${user_dir(Gtk.g_data_dir())}/nazorashi" }
 priv fn record_path() -> str needs { Gtk } { "${data_folder()}/download.json" }
 priv fn limits_path() -> str needs { Gtk } { "${data_folder()}/download-settings.json" }
@@ -399,7 +501,54 @@ pub fn forget(path: str) needs { Gtk } {
     provide { std.mem.Arena } { let _ = Gtk.g_unlink(cs(path)) }
 }
 
+priv fn spare_path() -> str needs { Gtk } {
+    let n: u64 = 1
+    loop {
+        let path = if n == 1 { "${data_folder()}/download-damaged.json" } else { "${data_folder()}/download-damaged-$n.json" }
+        if !exists(path) && !is_link(path) { return path }
+        n += 1
+    }
+}
+
+priv fn set_aside() -> str needs { Gtk } {
+    let to = spare_path()
+    let moved = provide { std.mem.Arena } { Gtk.g_rename(cs(record_path()), cs(to)) } == 0
+    if moved { to } else { "" }
+}
+
+priv fn harmed(kept: str, some: bool) needs { Gtk } {
+    let what = if some { "Part of the saved download list couldn't be read." } else { "The saved download list couldn't be read." }
+    let harm = if kept.is_empty() { "$what It couldn't be set aside, so changes won't be saved." } else { "$what The original is kept at ${short(kept)}." }
+    std.hot.with_box_mut<S, ()>(st()) { mut s =>
+        s.dl.harm = harm.clone()
+        s.dl.stuck = kept.is_empty()
+    }
+}
+
+priv fn recall_items() -> Vec<Transfer> needs { Gtk } {
+    if !exists(record_path()) && !is_link(record_path()) { return [] }
+    let raw = read_note(record_path())
+    let items = parse_record(raw) catch { std.json.Bad { .. } => {
+        harmed(set_aside(), false)
+        return []
+    } }
+    if record_loses(raw, items.len()) {
+        let to = spare_path()
+        harmed(if write_note(to, raw) { to } else { "" }, true)
+    }
+    items
+}
+
+priv fn unstick() -> bool needs { Gtk } {
+    if !(std.hot.with_box_mut<S, bool>(st()) { mut s => s.dl.stuck }) { return true }
+    let kept = set_aside()
+    if kept.is_empty() { return false }
+    harmed(kept, false)
+    true
+}
+
 pub fn dl_save() -> bool needs { Gtk } {
+    if !unstick() { return false }
     let body = std.hot.with_box_mut<S, str>(st()) { mut s =>
         if lead_of(s.dl) is .Some(t) { record_text(t, s.dl.items) } else { "" }
     }
@@ -420,15 +569,20 @@ pub fn dl_save_limits(l: DlLimits) -> bool needs { Gtk } {
 
 pub fn recall_download() needs { Gtk } {
     let limits = parse_limits(read_note(limits_path()))
-    let items = parse_record(read_note(record_path())) catch { std.json.Bad { .. } => [] }
+    let items = recall_items()
     let cache = user_dir(Gtk.g_cache_dir())
-    for t in mut items { t.cover = release_cover(t.cover, cache) }
+    for t in mut items {
+        t.cover = release_cover(t.cover, cache)
+        t.dir = real_item(t.dir)
+    }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.dl.limits = limits
         s.dl.next = items.len() + 1
         s.dl.items = items.clone()
     }
     sync_transfer()
+    let harm = std.hot.with_box_mut<S, str>(st()) { mut s => s.dl.harm.clone() }
+    if !harm.is_empty() { dl_toast("Your saved downloads couldn't all be read", c"View", c"app.downloads") }
 }
 
 pub fn dl_item(id: u64) -> Option<Transfer> needs { Gtk } {
@@ -533,6 +687,10 @@ priv fn dl_launch(id: u64) needs { Gtk, Cb } {
         }
         (s.dir.clone(), slot, s.dl.limits)
     }
+    if is_link(t.dir) {
+        dl_ended(id, false, "${short(t.dir)} is a link to another place. Move the link, then try again.")
+        return
+    }
     let path = progress_path(slot)
     forget("$path.stop")
     forget(path)
@@ -550,7 +708,9 @@ priv fn dl_launch(id: u64) needs { Gtk, Cb } {
 }
 
 priv fn read_progress(id: u64, slot: u64) needs { Gtk } {
-    let p = std.json.decode<Progress>(read_note(progress_path(slot))) catch { std.json.Bad { .. } => return }
+    let now = (try std.json.decode<Progress>(read_note(progress_path(slot)))).ok()
+    std.hot.with_box_mut<S, ()>(st()) { mut s => if run_at(s.dl.runs, id) is .Some(i) { s.dl.runs[i].still = still_for(s.dl.runs[i].progress, now, s.dl.runs[i].still) } }
+    let .Some(p) = now else { return }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         if p.total > 0 { if item_at(s.dl.items, id) is .Some(i) { s.dl.items[i].ppm = std.num.min(p.ppm, 1_000_000) } }
         if run_at(s.dl.runs, id) is .Some(i) { s.dl.runs[i].progress = .Some(p.clone()) }
@@ -683,10 +843,11 @@ pub fn dl_shift(id: u64, down: bool) needs { Gtk } {
 }
 
 @c_fn("naz_dl_shown")
-pub fn on_dl_shown(l: u64, res: u64, _d: u64) needs { Gtk } {
+pub fn on_dl_shown(l: u64, res: u64, d: u64) needs { Gtk } {
     let err: u64 = 0
     let done = Gtk.launch_file_done(l, res, mut err)
-    if went_wrong(done, err) && !is_closed() { dl_toast("The folder didn't open. Check your default file manager.", c"", c"") }
+    if !went_wrong(done, err) || is_closed() { return }
+    if d == A_SETUP_LOG { toast("The log didn't open. Check your default text editor.") } else { dl_toast("The folder didn't open. Check your default file manager.", c"", c"") }
 }
 
 pub fn dl_show(id: u64) needs { Gtk, Cb } {

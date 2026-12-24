@@ -19,6 +19,7 @@ pub struct RcInstall {
     pub directx: bool
     pub vcredist: bool
     pub arguments: str
+    pub runner: str = ""
 }
 
 pub fn rc_sorted(list: Vec<RcItem>) -> Vec<RcItem> {
@@ -102,8 +103,8 @@ pub fn rc_args_fault(s: str) -> str {
     if quote == 0 { "" } else if s.ends_with("\\\"") { "Remove the backslash before the last quotation mark." } else { "Close the quotation mark." }
 }
 
-pub fn rc_setup_args(setup: str, prefix: str, extra: RtInstall, arguments: str) -> Vec<str> {
-    if arguments.is_empty() { return rt_setup_args(setup, prefix, extra) }
-    let all = RcInstall { memory: extra.memory, directx: extra.directx, vcredist: extra.vcredist, arguments: arguments.clone() }
+pub fn rc_setup_args(setup: str, prefix: str, extra: RtInstall, arguments: str, runner: str) -> Vec<str> {
+    if arguments.is_empty() && runner.is_empty() { return rt_setup_args(setup, prefix, extra) }
+    let all = RcInstall { memory: extra.memory, directx: extra.directx, vcredist: extra.vcredist, arguments: arguments.clone(), runner: runner.clone() }
     ["install", setup.clone(), prefix.clone(), std.json.encode<RcInstall>(all)]
 }

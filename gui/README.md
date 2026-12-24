@@ -96,6 +96,12 @@ Steam is available for store searches, covers and matching existing installers o
 
 The game menu opens Launch options in the edit dialog. The `launch` and `cwd` fields default to empty strings for older library entries. The engine validates launch syntax and prepares the command. When the working directory is blank the game starts beside its executable.
 
+While a game runs, Play becomes Stop. The installer page offers Stop installer. Both confirm first and default to keeping it running, because unsaved progress can be lost and a stopped installer can leave incomplete files. The engine accepts or refuses `stop`, and the original `play` or `install` process exits with code 3 once it ends. A requested stop shows a short notice instead of a failure. If the process ends while the confirmation is open, the confirmation closes. A refusal, or no exit within 20 seconds, says so and brings Stop back.
+
+Windows games stay playable without system Wine, since a game can use another runner. When more than one runner is usable, Advanced on the installer page offers a choice. The installer’s runner is saved for the game added from it, except for system Wine, which is already the default. GE-Proton is offered only when `umu-run` is installed. Windows programs need to end in `.exe`.
+
+`tests/stop-window.sh` runs these flows against a stand-in engine. Set `SIZE_W`, `TEXT_DPI` or `SHOTS` to change the window or keep screenshots.
+
 Remove from library only forgets a record. Uninstall first requests a plan from the engine. The dialog shows the target and defaults to Cancel. The engine checks the confirmation token against the current plan before starting the uninstaller or moving files to Trash. While that action runs the library disables changes to that game.
 
 ## Library
@@ -110,7 +116,7 @@ The engine checks, downloads, verifies and swaps versions. The window runs one u
 
 - At launch it reads `update-check local`, then asks `update-check auto`. It asks again every 30 minutes, except while a game runs. The engine decides when a check is due.
 - A ready version gets one toast and a dot on the mark. The first launch of a version offers What’s new. Both wait until no game is running and no dialog is open.
-- Ctrl+U, the mark in the header or Updates… in the library menu opens the dialog. The mark is left out of the Tab order so the tabs keep their place.
+- Ctrl+U, the mark in the header or Updates… in the library menu opens the dialog. The mark joins the Tab order only while the library is empty or can’t be read, since the library menu is hidden then.
 - Release notes are shown as plain text. A short first line in a paragraph becomes its title, and lines that start with `-` become a list.
 - Restart to update waits for games, installers, downloads and library changes. While `update-apply` runs, launches and closing are held.
 - On success the window quits, gives up its D-Bus name and waits for the reply, then replaces itself with the path the engine returned. No shell is involved.

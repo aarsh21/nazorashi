@@ -62,6 +62,8 @@ priv fn clean_note_path() -> str needs { Gtk } { "${data_folder()}/download-clea
 
 pub fn dl_clean_recall() needs { Gtk } {
     let n = parse_clean_note(read_note(clean_note_path()))
+    for dir in mut n.reviewed { dir = real_item(dir) }
+    for o in mut n.offers { o.setup = real_item(o.setup) }
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         s.dl.reviewed = n.reviewed.clone()
         s.dl.offers = n.offers.clone()
@@ -188,7 +190,26 @@ pub fn dl_clean_answer(yes: bool) needs { Gtk, Cb } {
 }
 
 pub fn dl_cleaned(ok: bool, wrong: str) needs { Gtk, Cb } {
-    if !ok { dl_clean_stop("The installer wasn't moved", "Check the folder before you try again.", wrong); return }
+    if !ok { dl_clean_doubt(wrong); return }
+    dl_clean_gone()
+    dl_toast("Moved the installer to the Trash", c"", c"")
+}
+
+pub fn doubt_text(folder_left: bool, setup_left: bool) -> (str, str) {
+    if !folder_left { return ("The installer folder is gone", "The move to the Trash didn't finish cleanly. Look in the Trash before you empty it.") }
+    if !setup_left { return ("Only part of the installer was moved", "Some files may be in the Trash. The rest are still in this folder.") }
+    ("The installer wasn't moved", "Its files are still in this folder.")
+}
+
+priv fn dl_clean_doubt(wrong: str) needs { Gtk, Cb } {
+    let (setup, path) = std.hot.with_box_mut<S, (str, str)>(st()) { mut s => (s.dl.clean.clone(), s.dl.clean_path.clone()) }
+    let folder_left = exists(path)
+    let (head, body) = doubt_text(folder_left, is_file(setup))
+    if !folder_left { dl_clean_gone() }
+    dl_clean_stop(head, body, "${one_line(path)}\n\n${last_lines(wrong, 600)}")
+}
+
+priv fn dl_clean_gone() needs { Gtk, Cb } {
     std.hot.with_box_mut<S, ()>(st()) { mut s =>
         let gone = std.mem.take(mut s.dl.clean_path)
         s.dl.clean = ""
@@ -204,6 +225,5 @@ pub fn dl_cleaned(ok: bool, wrong: str) needs { Gtk, Cb } {
     }
     dl_clean_keep_note()
     dl_sync()
-    dl_toast("Moved the installer to the Trash", c"", c"")
     refill_setups()
 }

@@ -31,6 +31,10 @@ pub struct DcUi {
     pub when: u64 = 0
     pub have: u64 = 0
     pub use_game: u64 = 0
+    pub get: u64 = 0
+    pub store: u64 = 0
+    pub tags: u64 = 0
+    pub none_text: u64 = 0
     pub body: u64 = 0
     pub fail_text: u64 = 0
     pub facts: u64 = 0
@@ -76,6 +80,8 @@ pub struct Dc {
     pub loads: Map<u64, DcLoad> = Map.new()
     pub at: u64 = 0
     pub zoomed: bool = false
+    pub more: bool = false
+    pub parked: u64 = 0
 }
 
 priv fn dc_ui() -> DcUi needs { Gtk } { std.hot.with_box_mut<S, DcUi>(st()) { mut s => s.dc.ui } }
@@ -143,7 +149,36 @@ pub fn dc_side(side: u64) needs { Gtk } {
 
 pub fn dc_fold(narrow: bool) needs { Gtk } { Gtk.size_req(dc_ui().side, if narrow { 248 } else { 272 }, -1) }
 
-pub fn dc_offer(want: bool) needs { Gtk } { show(dc_ui().details, want) }
+pub fn dc_tags(label: u64) needs { Gtk } {
+    let d = dc_ui()
+    d.tags = label
+    dc_keep(d)
+}
+
+pub fn dc_none_text(label: u64) needs { Gtk } {
+    let d = dc_ui()
+    d.none_text = label
+    dc_keep(d)
+}
+
+pub fn dc_none_say(s: str) needs { Gtk } {
+    put(dc_ui().none_text, s)
+    show(dc_ui().none_text, !s.is_empty())
+}
+
+pub fn dc_offer(want: bool, repack: bool, busy: bool) needs { Gtk } {
+    let d = dc_ui()
+    show(d.details, true)
+    show(d.get, want)
+    swap_class(d.use_game, c"go", !want)
+    swap_class(d.use_game, c"line", want)
+    Gtk.button_label(d.store, if repack { c"View on FitGirl" } else { c"Open Steam page" })
+    enable(d.store, !busy)
+    let tags = if found_chosen() is .Some(f) { f.genre } else { "" }
+    put(d.tags, tags)
+    hint(d.tags, tags)
+    show(d.tags, !tags.is_empty())
+}
 
 pub fn dc_page() -> u64 needs { Gtk, Cb } {
     let d = dc_ui()
@@ -183,9 +218,12 @@ pub fn dc_page() -> u64 needs { Gtk, Cb } {
     Gtk.append(head, d.have)
     let acts = hbox(8, c"details-acts")
     Gtk.m_top(acts, 14)
+    d.get = button(c"Download…", c"go", c"app.look-torrent")
+    Gtk.append(acts, d.get)
     d.use_game = button(c"Use title and cover", c"go", c"app.look-use")
     Gtk.append(acts, d.use_game)
-    Gtk.append(acts, button(c"Open Steam page", c"plain", c"app.look-store"))
+    d.store = button(c"Open Steam page", c"plain", c"app.look-store")
+    Gtk.append(acts, d.store)
     Gtk.append(head, acts)
     Gtk.append(col, head)
 
@@ -239,9 +277,9 @@ priv fn dc_info_view(mut d: DcUi) -> u64 needs { Gtk } {
 
 pub fn dc_open() needs { Gtk, Cb } {
     let .Some(f) = found_chosen() else { return }
-    if is_repack(f.id) || dlg().win != 0 || dc_viewing() { return }
+    if dlg().win != 0 || dc_viewing() { return }
     let (ready, known) = std.hot.with_box_mut<S, (bool, bool)>(st()) { mut s =>
-        (s.tab == 2 && s.steam && !s.asking && !s.dc.open, s.dc.id == f.id && (s.dc.busy || s.dc.info.is_some()))
+        (s.tab == 2 && !s.asking && !s.dc.open, s.dc.id == f.id && (s.dc.busy || s.dc.info.is_some()))
     }
     if !ready { return }
     if !known { dc_forget() }
@@ -256,11 +294,15 @@ pub fn dc_open() needs { Gtk, Cb } {
 }
 
 priv fn dc_ask() needs { Gtk, Cb } {
-    let (id, turn) = std.hot.with_box_mut<S, (str, u64)>(st()) { mut s =>
+    let (id, turn, dir) = std.hot.with_box_mut<S, (str, u64, str)>(st()) { mut s =>
         s.dc.turn += 1
         s.dc.busy = true
         s.dc.fail = ""
-        (s.dc.id.clone(), s.dc.turn)
+        (s.dc.id.clone(), s.dc.turn, s.dir.clone())
+    }
+    if is_repack(id) {
+        if !talk(["$dir/nazorashi-catalog", "details", id], Job.DcDetails { turn }) { dc_answered(turn, false, "", "missing") }
+        return
     }
     if !curl(["--compressed"], dc_details_url(id), "20", Job.DcDetails { turn }) { dc_answered(turn, false, "", "missing") }
 }
@@ -272,8 +314,10 @@ pub fn dc_answered(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb }
         .Some(s.dc.id.clone())
     }
     let .Some(now) = id else { return }
-    let got = if ok { (try dc_parse(said, now)).ok() } else { Option<Option<DcInfo>>.None }
-    let why = if wrong == "missing" && !ok { "Looking games up needs curl. Install it from your package manager." }
+    let repack = is_repack(now)
+    let got = if !ok { Option<Option<DcInfo>>.None } else if repack { (try parse_repack_details(said, now, user_dir(Gtk.g_cache_dir()))).ok() } else { (try dc_parse(said, now)).ok() }
+    let why = if repack { repack_trouble(got, ok, wrong) }
+        else if wrong == "missing" && !ok { "Looking games up needs curl. Install it from your package manager." }
         else if got is .Some(answer) { if answer.is_none() { "Steam has no public details for this game." } else { "" } }
         else if ok { lookup_trouble("") }
         else { lookup_trouble(wrong) }
@@ -284,6 +328,12 @@ pub fn dc_answered(turn: u64, ok: bool, said: str, wrong: str) needs { Gtk, Cb }
     }
     if info is .Some(v) { dc_fill(v) }
     dc_sync()
+}
+
+priv fn repack_trouble(got: Option<Option<DcInfo>>, ok: bool, wrong: str) -> str {
+    if got is .Some(answer) { return if answer.is_none() { "The listing has no description or screenshots." } else { "" } }
+    if ok { return "The catalog returned an unreadable answer." }
+    if wrong == "missing" { "The catalog client is missing. Reinstall Nazorashi." } else { last_lines(wrong, 240) }
 }
 
 priv fn dc_retry() needs { Gtk, Cb } {
@@ -433,9 +483,14 @@ priv fn dc_fetch(at: u64, large: bool) needs { Gtk, Cb } {
         .Some((s.dc.shots[at].name.clone(), turn))
     }
     let .Some((name, turn)) = wanted else { return }
-    let path = "${art_dir()}/${dc_shot_file(name, large)}"
+    let local = name.starts_with("/")
+    let path = if local { name.clone() } else { "${art_dir()}/${dc_shot_file(name, large)}" }
     if is_file(path) {
         dc_decode(turn, at, large, path)
+        return
+    }
+    if local {
+        dc_lost(at, large)
         return
     }
     let part = "$path.$turn.part"
@@ -782,7 +837,7 @@ pub fn dc_sync() needs { Gtk } {
     if !dc_showing() { return }
     let .Some(f) = found_chosen() else { return }
     put(d.title, f.title)
-    put(d.by, f.by)
+    put(d.by, found_by(f))
     show(d.by, !f.by.is_empty())
     let day = released(f)
     put(d.when, day)
