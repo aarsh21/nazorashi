@@ -71,8 +71,7 @@ pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
             let fade = v.style(ui.Style { fade_enter: true, fade_exit: true, transition: move_in })
             v.image_styled("hero-${g.id}", ui.Size { w, h }, image, fade)
         }
-        veil(mut v, "side", wide * 0.72, 0.92, false, s.dark(), c, false)
-        veil(mut v, "top", 150.0, 0.80, true, s.dark(), c, false)
+        veil(mut v, "side", wide * if s.dark() { 0.72 } else { 0.55 }, 0.92, false, s.dark(), c, false)
         v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.55, 1.0, true, s.dark(), c, true) }
     }
 }
@@ -156,7 +155,7 @@ priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
         }
         let field = v.style(ui.Style { bg: .Some(c.hover), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(10.0, 7.0), font: ui.Font.sized(13.0, REGULAR) })
         v.field("filter", "Filter", s.query, ui.FieldSpec { w: .Fixed(if s.wide < 900.0 { 130.0 } else { 180.0 }), h: .Fixed(32.0), style: field }) { move text => .Search { text: move text } }
-        if s.wide >= 900.0 {
+        if s.order.len() < s.games.len() && s.wide >= 900.0 {
             let many = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
             v.text_box("count", "${s.order.len()}", .Fixed(36.0), .Fixed(16.0), many)
         }
