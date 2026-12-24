@@ -953,6 +953,7 @@ priv fn play_game(id: str) -> ()
     let storage = storage_paths()?
     let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
     defer std.sys.Fs.close_quiet(move gate)
+    let _ = try finish_move(storage)
     let games = load_games(storage)?
     let .Some(idx) = find_game_index(games, id) else {
         fail EngineError { text: "There is no game with that ID." }
@@ -960,6 +961,8 @@ priv fn play_game(id: str) -> ()
     let path = games[idx].path.clone()
     let lock = game_lock(storage, path)?
     defer std.sys.Fs.close_quiet(move lock)
+    let log = (try log_target(storage, id)).ok() ?? ""
+    if !log.is_empty() { let _ = try std.sys.Fs.write(log, []) }
     let steam = steam_command(games[idx])?
     if !steam.is_empty() {
         play_through_steam(storage, games[idx], steam)?
@@ -985,9 +988,7 @@ priv fn play_game(id: str) -> ()
     let launch = game_launch(games[idx], dir, prefix)?
     let cmd = move launch.command
     if windows { ensure_private_dir(prefix)? }
-    let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() {
-        let _ = try std.sys.Fs.write(log, [])
         cmd.stdout = .File { path: log.clone(), append: true }
         cmd.stderr = .MergeStdout
     }

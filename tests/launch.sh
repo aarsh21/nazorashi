@@ -89,6 +89,11 @@ expect_value game 'empty='
 launch "$native" 'MODE=first MODE=second -novid'
 expect_args game -novid
 expect_value game 'mode=second'
+launch "$native" "MODE='say \"hi\" 東京' EMPTY=\"\" KEEP=a\\ b=c %command% 'naïve café' \"it's\" ''"
+expect_args game 'naïve café' "it's" ''
+expect_value game 'mode=say "hi" 東京'
+expect_value game 'empty='
+expect_value game 'keep=a b=c'
 launch "$native" "'%command%' -quoted"
 expect_args game -quoted
 echo 'Native arguments, quoting and environment variables passed.'
@@ -157,12 +162,14 @@ missing() {
     grep -qF 'was not found or is not executable' "$root/error" || { cat "$root/error" >&2; exit 1; }
     grep -qF -- "$2" "$root/error"
     test ! -e "$root/run-game"
+    test -z "$("$engine" runtime-log "$id")"
 }
+echo 'from an earlier run' > "$("$engine" runtime-list "$id" | jq -er .log)"
 missing "$native" no-such-wrapper
 missing "$windows" no-such-wrapper
 missing "$native" plain-file
 missing "$native" ./no-such-wrapper
-echo 'Invalid launch options and missing wrappers were refused.'
+echo 'Invalid launch options and missing wrappers were refused, without showing an older log.'
 
 mkdir "$root/temporary"
 "$engine" edit "$id" "$native" Backward '' '' '-preserve' "$root/temporary"
