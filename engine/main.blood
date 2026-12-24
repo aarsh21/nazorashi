@@ -763,6 +763,7 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
             let idx = require_game(games, id)?
             let g = games[idx].clone()
             games[idx].path = relocated(g.path, plan)
+            if g.source == "Steam" { games[idx].source = "" }
             games[idx].cover = relocated(g.cover, plan)
             games[idx].hero = relocated(g.hero, plan)
             games[idx].cwd = relocated(g.cwd, plan)
@@ -936,6 +937,11 @@ priv fn play_game(id: str) -> ()
     let path = games[idx].path.clone()
     let lock = game_lock(storage, path)?
     defer std.sys.Fs.close_quiet(move lock)
+    let steam = steam_command(games[idx])?
+    if !steam.is_empty() {
+        play_through_steam(storage, games[idx], steam)?
+        return
+    }
     let windows = is_windows_path(path)
     let prefix = if windows {
         if games[idx].prefix.is_empty() { storage.prefix.clone() } else { games[idx].prefix.clone() }
