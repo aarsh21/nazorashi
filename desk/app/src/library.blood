@@ -224,13 +224,48 @@ priv fn empty(mut v: ui.View<Msg>, c: Ink, title: str, text: str, act: str, move
     }
 }
 
+pub const PICTURE_WIDE: f32 = 1536.0
+pub const PICTURE_TALL: f32 = 1024.0
+const PICTURE_SKY: f32 = 0.12
+const PANEL_EDGES: f32 = 2.0
+
+const BARE_TITLE: str = "Your library is empty"
+const BARE_TEXT: str = "Find the games already on this computer, or install a new one."
+const BARE_ACT: str = "Add games"
+
+priv fn bare(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let key = s.bare_picture()
+    let found = s.pictures.lookup(key)
+    if found is .Some(image) && image.is_none() {
+        empty(mut v, c, BARE_TITLE, BARE_TEXT, BARE_ACT, .Go { tab: .Install })
+        return
+    }
+    let tall = s.tall + PANEL_EDGES
+    let w = std.num.max(s.wide + PANEL_EDGES, tall * PICTURE_WIDE / PICTURE_TALL)
+    let h = w * PICTURE_TALL / PICTURE_WIDE
+    let sky = std.num.min(h - tall, h * PICTURE_SKY)
+    v.stack("bare", ui.Box { h: .Fill }) { mut v =>
+        v.col("scene", ui.Box { h: .Fixed(h - sky), align: .End, justify: .End }) { mut v =>
+            let fade = v.style(ui.Style { fade_enter: true, transition: if s.calm || s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) } })
+            if found is .Some(image) { v.image_styled(key, ui.Size { w, h }, image, fade) }
+        }
+        v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets.all(GUTTER) }) { mut v =>
+            label(mut v, "title", BARE_TITLE, words(if s.wide < 560.0 { 40.0 } else if s.wide < 900.0 { 46.0 } else { 60.0 }, SERIF, c.ink))
+            label(mut v, "text", BARE_TEXT, words(14.0, REGULAR, c.ink))
+            v.spacer("air", .Fill, .Fixed(6.0))
+            button(mut v, c, "act", BARE_ACT, 36.0, main_style(c), .Go { tab: .Install })
+        }
+    }
+}
+
 pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
     if !s.fail.is_empty() {
         empty(mut v, c, "Your library couldn't be read", s.fail, "Try again", .Go { tab: .Library })
         return
     }
-    if s.loaded && s.games.is_empty() {
-        empty(mut v, c, "Your library is empty", "Find the games already on this computer, or install a new one.", "Add games", .Go { tab: .Install })
+    if !s.loaded { return }
+    if s.is_bare() {
+        bare(s, mut v, c)
         return
     }
     v.scroll("library", ui.Box { h: .Fill }) { mut v =>

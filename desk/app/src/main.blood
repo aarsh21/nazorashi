@@ -112,14 +112,26 @@ priv fn slow(req: Req) -> bool {
     false
 }
 
-priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn want_bare_picture(mut s: S, dir: str) needs { std.sys.Fs } {
+    if !s.is_bare() { return }
+    let key = s.bare_picture()
+    if s.asked.contains(key) || s.pictures.lookup(key).is_some() { return }
+    let path = "$dir/pictures/$key.jpg"
+    if !((try std.sys.Fs.exists(path)).ok() ?? false) { s.pictures.insert(key.clone(), ui.ImageId.none()) }
+    else if s.calm_known { s.want(key, path, PICTURE_WIDE.to_u32(), PICTURE_TALL.to_u32()) }
+}
+
+priv fn open_state(dir: str) -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let s = S {}
     s.zone = (try std.sys.Clock.zone_offset(std.sys.Clock.wall())).ok() ?? 0
     s.install.home = std.sys.Env.var("HOME") ?? ""
     fit_init(mut s)
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
     if s.settings.theme == "system" { s.system_dark = system_is_dark() }
-    if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
+    let library = "${data_dir()}/library.json"
+    if parse_games(read_note(library)) is .Some(games) { s.take_games(move games) }
+    else if !((try std.sys.Fs.exists(library)).ok() ?? true) { s.take_games([]) }
+    want_bare_picture(mut s, dir)
     s.ask(.Calm)
     s.tool(.List, ["engine", "list"])
     s.tool(.Doctor, ["engine", "doctor"])
@@ -134,7 +146,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
         .Picture { key, w, h, pixels } => {
             if w == 0 {
                 if key.starts_with("shot-") { let _ = s.asked.remove(key) }
-                if key.starts_with("hero-") { s.pictures.insert(key.clone(), ui.ImageId.none()) }
+                if key.starts_with("hero-") || key.starts_with("empty-") { s.pictures.insert(key.clone(), ui.ImageId.none()) }
                 s.want_hero()
                 return
             }
@@ -146,7 +158,10 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
         .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
         .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
         .Ratings { online, all } => s.take_ratings(online, move all),
-        .Calm { on } => s.calm = on,
+        .Calm { on } => {
+            s.calm = on
+            s.calm_known = true
+        },
         .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
         .FitProgress { token, progress } => fit_progress(mut s, token, progress),
         .FitDone { token, code, out, wrong } => fit_done(mut s, token, code, out, wrong),
@@ -201,7 +216,7 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
 
 priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
-    let s = open_state()
+    let s = open_state(dir)
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
@@ -224,9 +239,10 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             let beside = info.w >= ROOMY && !s.folded
             let wide = info.w - INSET * 2.0 - 2.0 - if beside { SIDEBAR - INSET } else { 0.0 }
             let columns = columns_for(wide, cover_width(s.settings.cover_size))
-            s.tall = info.h - INSET - 2.0 - if beside { INSET } else { TOP }
-            if wide != s.wide || columns != s.columns || beside != s.beside {
+            let tall = info.h - INSET - 2.0 - if beside { INSET } else { TOP }
+            if wide != s.wide || tall != s.tall || columns != s.columns || beside != s.beside {
                 s.wide = wide
+                s.tall = tall
                 s.beside = beside
                 s.columns = columns
                 fresh = true
@@ -255,6 +271,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             shown = near
             fresh = true
         }
+        want_bare_picture(mut s, dir)
         for req in std.mem.take(mut s.out) {
             if req is .FitSave { text } {
                 take(mut s, mut r, fit_save_work(data_dir(), text))
