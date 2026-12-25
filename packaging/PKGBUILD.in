@@ -3,6 +3,7 @@ pkgver=0.3.1
 pkgrel=1
 pkgdesc='Linux game library and Wine installer launcher'
 arch=('@ARCH@')
+license=('MIT')
 depends=('glibc>=2.38' 'gcc-libs' 'wayland' 'libxkbcommon' 'libxcb' 'harfbuzz' 'fontconfig' 'freetype2'
          'glib2' 'vulkan-icd-loader' 'vulkan-driver')
 optdepends=('wine: Windows games and installers' 'curl: covers, game details, updates and runner builds' 'xdg-utils: open catalog listings from a terminal'

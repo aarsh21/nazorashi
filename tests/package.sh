@@ -37,6 +37,7 @@ if grep -E 'not found|undefined symbol' "$stage/libraries"; then exit 1; fi
 for notice in packaging/notices/*; do
     cmp "$notice" "$prefix/share/licenses/nazorashi/${notice##*/}"
 done
+cmp LICENSE "$prefix/share/licenses/nazorashi/NAZORASHI-LICENSE"
 for name in nazorashi nazorashi-engine nazorashi-catalog nazorashi-transfer; do
     cmp "build/$name" "$prefix/lib/nazorashi/$name"
     test -x "$prefix/bin/$name"
@@ -52,4 +53,5 @@ test ! -L "$prefix/bin/nazorashi-catalog"
 test ! -L "$prefix/bin/nazorashi-engine"
 test ! -L "$prefix/bin/nazorashi-transfer"
 test ! -d "$prefix/lib/nazorashi"
+test ! -d "$prefix/share/licenses/nazorashi"
 echo 'Release archive installation and removal passed.'

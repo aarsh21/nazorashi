@@ -23,7 +23,7 @@ priv fn ends_with_any(path: str, ends: Vec<str>) -> bool {
 pub fn allowed_file(path: str) -> bool {
     if path.ends_with(".blood") || path.ends_with(".md") || path.ends_with(".gitignore") || path.ends_with(".gitattributes") { return true }
     for name in NATIVE { if path == name { return true } }
-    if path == "transfer/package.lock" || path == "tests/fitgirl-fixture/poster.jpg.b64" { return true }
+    if path == "LICENSE" || path == "transfer/package.lock" || path == "tests/fitgirl-fixture/poster.jpg.b64" { return true }
     if path.starts_with("assets/") || path.starts_with("docs/") { return ends_with_any(path, [".svg", ".ttf", ".jpg", ".png"]) }
     if path.starts_with("packaging/notices/") { return !path["packaging/notices/".len()..path.len()].contains(".") || path.ends_with(".txt") }
     if path.starts_with("packaging/") { return ends_with_any(path, [".sh", ".in", ".control", ".desktop"]) }

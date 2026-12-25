@@ -268,3 +268,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 Tests use jq and bsdtar. The window test needs cage, grim, wtype, Xwayland and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills). The two landscapes in the empty library were made with OpenAI’s image model through Codex.
+
+## License
+
+Nazorashi is released under the [MIT License](LICENSE). The fonts, libraries and other work it includes keep their own licenses, listed in [packaging/notices](packaging/notices).

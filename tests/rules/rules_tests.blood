@@ -13,7 +13,7 @@ test "comments are found in code and never inside text" {
 }
 
 test "only the listed parts may be anything but Blood" {
-    for path in ["desk/app/src/page.blood", "Makefile", ".agents/setup", "desk/wgpu-cc", "tests/new.sh", "packaging/debian.sh", "packaging/notices/LICENSE", ".github/workflows/linux.yml", "assets/fonts/Geist-Bold.ttf", "DESIGN.md"] { assert allowed_file(path) }
+    for path in ["desk/app/src/page.blood", "Makefile", ".agents/setup", "desk/wgpu-cc", "tests/new.sh", "packaging/debian.sh", "packaging/notices/LICENSE", ".github/workflows/linux.yml", "assets/fonts/Geist-Bold.ttf", "DESIGN.md", "LICENSE"] { assert allowed_file(path) }
     for path in ["desk/app/src/fast.c", "engine/helper.sh", "tests/check.py", "desk/app/src/glow.wgsl", "assets/run.sh", "package.json", "packaging/tool.js", "packaging/notices/run.py", ".github/workflows/check.py", "engine/Makefile"] { assert !allowed_file(path) }
 }
 

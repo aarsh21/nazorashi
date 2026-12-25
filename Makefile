@@ -152,6 +152,7 @@ install-files:
 	done
 	install -d "$(LICENSE_DIR)" "$(APP_DIR)" "$(BIN_DIR)" "$(DESKTOP_DIR)" "$(ICON_DIR)"
 	install -m644 $(NOTICES) "$(LICENSE_DIR)/"
+	install -m644 LICENSE "$(LICENSE_DIR)/NAZORASHI-LICENSE"
 	rm -rf "$(APP_DIR)/art" "$(APP_DIR)/fonts" "$(APP_DIR)/pictures"
 	$(if $(FONT_FILES),install -Dm644 -t "$(APP_DIR)/fonts" $(FONT_FILES))
 	$(if $(PICTURE_FILES),install -Dm644 -t "$(APP_DIR)/pictures" $(PICTURE_FILES))
@@ -166,7 +167,7 @@ uninstall:
 		dst="$(BIN_DIR)/$$cmd"; \
 		if test "$$(readlink "$$dst")" = "../lib/nazorashi/$$cmd"; then rm -f "$$dst"; fi; \
 	done
-	rm -f $(foreach file,$(notdir $(NOTICES)),"$(LICENSE_DIR)/$(file)")
+	rm -f $(foreach file,$(notdir $(NOTICES)) NAZORASHI-LICENSE,"$(LICENSE_DIR)/$(file)")
 	rm -f "$(DESKTOP_DIR)/$(APP_ID).desktop" "$(ICON_DIR)/$(APP_ID).svg"
 	rm -f $(foreach file,$(notdir $(PROGRAMS) $(LIBRARY)),"$(APP_DIR)/$(file)")
 	rm -rf "$(APP_DIR)/art" "$(APP_DIR)/fonts" "$(APP_DIR)/pictures"
@@ -174,7 +175,7 @@ uninstall:
 
 package: all $(UPDATER_FILES)
 	mkdir -p dist
-	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(LIBRARY) $(PROGRAMS) $(FONT_FILES) $(PICTURE_FILES) $(UPDATER_FILES) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) docs/light-library.png docs/dark-library.png README.md Makefile
+	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(LIBRARY) $(PROGRAMS) $(FONT_FILES) $(PICTURE_FILES) $(UPDATER_FILES) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) docs/light-library.png docs/dark-library.png README.md LICENSE Makefile
 	cd dist && sha256sum "$(ARCHIVE).tar.gz" > "$(ARCHIVE).tar.gz.sha256"
 	version=$$(build/nazorashi-engine update-version) && \
 		test "$$version" = "$$(sed -n 's/^pkgver=//p' packaging/PKGBUILD.in)" && \
