@@ -136,7 +136,7 @@ priv fn fact(mut v: ui.View<Msg>, c: Ink, key: str, name: str, value: str, face:
     v.row(key, ui.Box { gap: 16.0, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
         let left = v.style(words(13.5, REGULAR, c.soft))
         v.text_box("name", name, .Fixed(NAMES_WIDE), .Hug, left)
-        let right = v.style(words(if face == MONO { 12.5 } else { 13.5 }, face, c.ink))
+        let right = v.style(fitting(value, words(if face == MONO { 12.5 } else { 13.5 }, face, c.ink)))
         v.text_box("value", value, .Fill, .Hug, right)
     }
 }
@@ -155,7 +155,7 @@ priv fn folder_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("to", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
         let left = v.style(words(13.5, REGULAR, c.soft))
         v.text_box("name", "Install to", .Fixed(NAMES_WIDE), .Hug, left)
-        let field = v.style(field_style(c, r.folder.is_empty(), MONO))
+        let field = v.style(typing(v, s, "folder", "${r.folder}${short(s, r.facts.folder)}", field_style(c, r.folder.is_empty(), MONO)))
         v.field("folder", short(s, r.facts.folder), r.folder, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Folder { text: move text } } }
     }
 }

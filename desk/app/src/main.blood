@@ -22,6 +22,44 @@ priv fn load_fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHo
     load_font(mut r, dir, SERIF, "GeistSerif-Regular", 0)
 }
 
+priv fn east_fonts(lang: str) -> Vec<str> {
+    let near = if lang.starts_with("ja") { "JP" } else if lang.starts_with("ko") { "KR" } else if lang.starts_with("zh_TW") || lang.starts_with("zh_HK") { "TC" } else { "SC" }
+    let out: Vec<str> = []
+    for place in [near, "SC", "JP", "KR", "TC"] {
+        out.push("Noto Sans CJK $place")
+        out.push("Noto Sans $place")
+        out.push("Source Han Sans $place")
+    }
+    for name in ["Source Han Sans", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback"] { out.push(name.clone()) }
+    out
+}
+
+test "Chinese characters take the shapes of the reader's own language" {
+    assert east_fonts("ja_JP.UTF-8")[0] == "Noto Sans CJK JP" && east_fonts("ko_KR.UTF-8")[0] == "Noto Sans CJK KR"
+    assert east_fonts("zh_TW.UTF-8")[0] == "Noto Sans CJK TC" && east_fonts("zh_CN.UTF-8")[0] == "Noto Sans CJK SC" && east_fonts("C")[0] == "Noto Sans CJK SC"
+}
+
+priv fn load_east(mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost, std.sys.Env } {
+    let lang = ""
+    for name in ["LC_ALL", "LC_CTYPE", "LANG"] { if lang.is_empty() { lang = std.sys.Env.var(name) ?? "" } }
+    let all = east_fonts(lang)
+    let _ = r.with_window(.Main, { mut sh =>
+        for (face, weight) in [(EAST, 0u8), (EAST_BOLD, 1u8)] {
+            for name in all { if sh.font(face, name, weight) { break } }
+        }
+    })
+}
+
+priv fn composing(mut r: ui.app.Runner<Win, Msg>) -> ui.Id needs { ui.WindowHost } {
+    let .Some(at) = r.find_slot(.Main) else { return ui.NO_KEY }
+    let out = ui.NO_KEY
+    if r.take_slot(at) is .Some(w) {
+        if w.session.scene.eph.preedit is .Some(p) { out = p.field }
+        r.restore_slot(at, move w)
+    }
+    out
+}
+
 fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
     let c = Ink { held: if s.calm { ui.NO_KEY } else { s.held }, focused: s.focused, still: s.by_key || !s.focused.is_none(), ..ink_of(s.dark()) }
     let root = v.style(ui.Style { bg: .Some(c.canvas) })
@@ -240,12 +278,18 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
     defer r.close()
     load_fonts(mut r, dir)
     let shown: (i64, i64) = (0, 0)
+    let lettered = false
     while r.next(mut s, { s, mut sh => shell(s, bell, mut sh) }, draw, update) {
         if r.has_open_error(.Main) {
             fit_quit(mut s)
             return 2
         }
         let fresh = false
+        if !lettered {
+            load_east(mut r)
+            lettered = true
+            fresh = true
+        }
         hush_bell(bell)
         loop {
             let got = done.try_recv()
@@ -281,6 +325,11 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
         if held != s.held || focused != s.focused {
             s.held = held
             s.focused = focused
+            fresh = true
+        }
+        let typed = composing(mut r)
+        if typed != s.composing {
+            s.composing = typed
             fresh = true
         }
         s.place = scroll_place(mut r, screen_id(s))

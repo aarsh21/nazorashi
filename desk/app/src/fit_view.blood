@@ -5,7 +5,7 @@ priv fn fit_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, sty
 }
 
 priv fn fit_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
-    v.text_box(key, text, .Fill, .Hug, v.style(style))
+    v.text_box(key, text, .Fill, .Hug, v.style(fitting(text, style)))
 }
 
 priv fn fit_field(c: Ink, mono: bool) -> ui.Style {
@@ -43,7 +43,7 @@ priv fn fit_cover(s: S, mut v: ui.View<Msg>, c: Ink, i: u64, w: f32) {
         v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Open { at: i } })
         art(mut v, "cover", g.title, s.picture(fit_cover_key(g.url)), w, w * 1.5, 9.0)
         v.col("caption", ui.Box { gap: 2.0 }) { mut v =>
-            let name = v.style(words(13.5, MEDIUM, c.ink))
+            let name = v.style(fitting(g.title, words(13.5, MEDIUM, c.ink)))
             v.text_box("title", g.title, .Fill, .Fixed(19.0), name)
             let size = v.style(words(12.0, MONO, c.soft))
             v.text_box("size", if g.packed > 0 { size_words(g.packed) } else { g.date.clone() }, .Fill, .Fixed(18.0), size)
@@ -67,9 +67,9 @@ priv fn fit_grid(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn fit_search(f: FitState, mut v: ui.View<Msg>, c: Ink) {
+priv fn fit_search(s: S, f: FitState, mut v: ui.View<Msg>, c: Ink) {
     v.row("search", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 8.0) }) { mut v =>
-        let look = v.style(fit_field(c, false))
+        let look = v.style(typing(v, s, "query", f.query, fit_field(c, false)))
         v.field("query", "Search FitGirl", f.query, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Query { text: move text } } }
         if !f.browsing {
             v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Search })
@@ -79,7 +79,7 @@ priv fn fit_search(f: FitState, mut v: ui.View<Msg>, c: Ink) {
     }
     v.row("pages", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(GUTTER, 0.0), gap: 10.0, align: .Center }) { mut v =>
         let title = if f.browsing { "Loading games…" } else if !f.fail.is_empty() { "Couldn’t load games" } else if f.listings.is_empty() { "No games found" } else if f.active.is_empty() { "Latest games" } else { "Results for “${f.active}”" }
-        let style = v.style(words(15.0, SEMIBOLD, c.ink))
+        let style = v.style(fitting(title, words(15.0, SEMIBOLD, c.ink)))
         v.text_box("title", title, .Fill, .Fixed(22.0), style)
         if !f.browsing {
             if f.page > 1 { fit_button(mut v, c, "previous", "Previous", 88.0, quiet_style(c), .Page { by: 0 - 1 }) }
@@ -177,7 +177,7 @@ priv fn fit_file(mut v: ui.View<Msg>, c: Ink, file: FitChoice, here: bool) {
             v.describe_switch(file.selected)
             fit_tick(mut v, c, file.selected)
         } else { v.spacer("indent", .Fixed(18.0), .Fixed(18.0)) }
-        let path = v.style(words(12.5, MONO, if file.selected { c.ink } else { c.soft }))
+        let path = v.style(fitting(file.path, words(12.5, MONO, if file.selected { c.ink } else { c.soft })))
         v.text_box("path", file.path, .Fill, .Fixed(18.0), path)
         label(mut v, "type", if file.optional { "Optional" } else { "Required" }, words(13.0, REGULAR, c.soft))
         let amount = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.ink) })
@@ -189,7 +189,7 @@ priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
     v.row("destination", ui.Box { gap: 16.0, align: .Center }) { mut v =>
         v.text_box("name", "Download to", .Fixed(84.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
-        let look = v.style(fit_field(c, true))
+        let look = v.style(typing(v, s, "folder", f.destination, fit_field(c, true)))
         v.field("folder", "Absolute folder path", f.destination, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Destination { text: move text } } }
     }
     v.row("limit", ui.Box { gap: 16.0, align: .Center }) { mut v =>
@@ -264,7 +264,7 @@ priv fn fit_forget(f: FitState, mut v: ui.View<Msg>, c: Ink) {
 
 pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
-    if f.screen == .Browse { fit_search(f, mut v, c) }
+    if f.screen == .Browse { fit_search(s, f, mut v, c) }
     v.scroll("fit", ui.Box { h: .Fill }) { mut v =>
         if f.screen == .Browse && f.fail.is_empty() {
             fit_grid(s, mut v, c)

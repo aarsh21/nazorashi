@@ -670,7 +670,7 @@ pub fn manage_row(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn prose(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
-    let look = v.style(style)
+    let look = v.style(fitting(text, style))
     v.col(key, ui.Box { pad: ui.Insets.xy(HANG, 0.0) }) { mut v => v.text_box("text", text, .Fill, .Hug, look) }
 }
 
@@ -726,10 +726,10 @@ priv fn uninstalling(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn blank(mut v: ui.View<Msg>, c: Ink, key: str, name: str, hint: str, value: str, at: Blank, move enter: ManageMsg) {
+priv fn blank(s: S, mut v: ui.View<Msg>, c: Ink, key: str, name: str, hint: str, value: str, at: Blank, move enter: ManageMsg) {
     v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.xy(HANG, 0.0) }) { mut v =>
         label(mut v, "name", name, words(13.0, MEDIUM, c.soft))
-        let look = v.style(field_style(c, value.is_empty(), if at == .Title { REGULAR } else { MONO }))
+        let look = v.style(typing(v, s, "field", value, field_style(c, value.is_empty(), if at == .Title { REGULAR } else { MONO })))
         v.field("field", hint, value, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: look }) { move text => send(.Type { blank: at, text: move text }) }
         v.on_key(.Enter, ui.Mods {}, send(enter))
     }
@@ -737,9 +737,9 @@ priv fn blank(mut v: ui.View<Msg>, c: Ink, key: str, name: str, hint: str, value
 
 priv fn editing(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     let m = s.page.manage
-    blank(mut v, c, "title", "Title", "Title", m.title, .Title, .SaveEdit)
-    blank(mut v, c, "program", "Program that starts it", "Full path", m.program, .Program, .SaveEdit)
-    if !through_steam(g, "") { blank(mut v, c, "launch", "Launch options", "NAME=value %command% -argument", m.launch, .Launch, .SaveEdit) }
+    blank(s, mut v, c, "title", "Title", "Title", m.title, .Title, .SaveEdit)
+    blank(s, mut v, c, "program", "Program that starts it", "Full path", m.program, .Program, .SaveEdit)
+    if !through_steam(g, "") { blank(s, mut v, c, "launch", "Launch options", "NAME=value %command% -argument", m.launch, .Launch, .SaveEdit) }
     said(s, mut v, c)
     choices(mut v) { mut v =>
         button(mut v, c, "save", "Save", 36.0, main_style(c), send(.SaveEdit))
@@ -818,8 +818,8 @@ priv fn backups(s: S, mut v: ui.View<Msg>, c: Ink) {
         said(s, mut v, c)
         return
     }
-    blank(mut v, c, "saves", "Folder that holds the saves", "Full path", m.folders.saves, .Saves, .Copy { push: true })
-    blank(mut v, c, "remote", "Keep the backup in", "Full path or rclone remote", m.folders.remote, .Remote, .Copy { push: true })
+    blank(s, mut v, c, "saves", "Folder that holds the saves", "Full path", m.folders.saves, .Saves, .Copy { push: true })
+    blank(s, mut v, c, "remote", "Keep the backup in", "Full path or rclone remote", m.folders.remote, .Remote, .Copy { push: true })
     said(s, mut v, c)
     if !m.busy.is_empty() { return }
     choices(mut v) { mut v =>
@@ -833,7 +833,7 @@ priv fn grouping(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     v.col("list", ui.Box {}) { mut v =>
         for name in s.collections { toggle(mut v, c, "in-$name", name, "", mine.contains(name), send(.Group { name: name.clone() })) }
     }
-    blank(mut v, c, "new", "New collection", "Name", s.page.manage.group, .Group, .NewGroup)
+    blank(s, mut v, c, "new", "New collection", "Name", s.page.manage.group, .Group, .NewGroup)
     said(s, mut v, c)
     choices(mut v) { mut v => button(mut v, c, "add", "Add to new collection", 36.0, main_style(c), send(.NewGroup)) }
 }
@@ -898,7 +898,7 @@ priv fn logged(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
 priv fn moving(s: S, mut v: ui.View<Msg>, c: Ink) {
     let m = s.page.manage
     let .Some(p) = m.review.clone() else {
-        blank(mut v, c, "place", "Folder to move it into", "Full path, such as /mnt/games/Games", m.to, .Place, .PlanMove)
+        blank(s, mut v, c, "place", "Folder to move it into", "Full path, such as /mnt/games/Games", m.to, .Place, .PlanMove)
         said(s, mut v, c)
         if m.busy.is_empty() { choices(mut v) { mut v => button(mut v, c, "plan", "Continue", 36.0, main_style(c), send(.PlanMove)) } }
         return

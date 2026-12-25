@@ -512,9 +512,9 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink) {
         tick(mut v, c, on)
         find_cover(s, f, mut v)
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            let name = v.style(words(13.5, MEDIUM, if on { c.ink } else { c.soft }))
+            let name = v.style(fitting(f.title, words(13.5, MEDIUM, if on { c.ink } else { c.soft })))
             v.text_box("name", f.title, .Fill, .Fixed(19.0), name)
-            let from = v.style(words(12.0, MONO, c.soft))
+            let from = v.style(fitting(f.path, words(12.0, MONO, c.soft)))
             v.text_box("from", short(s, parent_of(f.path)), .Fill, .Fixed(17.0), from)
         }
         if s.wide >= 560.0 && !f.source.is_empty() && f.source != "Folder" { label(mut v, "source", f.source, words(13.0, REGULAR, c.soft)) }
@@ -539,7 +539,7 @@ priv fn computer(s: S, mut v: ui.View<Msg>, c: Ink) {
     if s.install.scanning { return }
     v.col("none", ui.Box { gap: 14.0, pad: ui.Insets.xy(GUTTER, 16.0) }) { mut v =>
         if !s.install.fail.is_empty() {
-            let look = v.style(words(14.0, REGULAR, c.soft))
+            let look = v.style(fitting(s.install.fail, words(14.0, REGULAR, c.soft)))
             v.text_box("why", s.install.fail, .Fill, .Hug, look)
         }
         act(mut v, c, "again", if s.install.fail.is_empty() { "Look again" } else { "Try again" }, line_style(c), .Look)
@@ -552,9 +552,9 @@ priv fn file_row(s: S, path: str, title: str, word: str, mut v: ui.View<Msg>, c:
     let look = v.style(ui.Style { bg: .Some(if here { c.hover } else { ui.Color.clear() }), border_w: 1.5, border: .Some(if here { c.focus } else { ui.Color.clear() }), radius: 8.0 })
     v.row(path, ui.Box { h: .Fixed(FIND_ROW), gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            let name = v.style(words(13.5, MEDIUM, c.ink))
+            let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
             v.text_box("name", title, .Fill, .Fixed(19.0), name)
-            let from = v.style(words(12.0, MONO, c.soft))
+            let from = v.style(fitting(path, words(12.0, MONO, c.soft)))
             v.text_box("path", short(s, path), .Fill, .Fixed(17.0), from)
         }
         if s.install.seen.lookup(path) is .Some(f) { if f.bytes > 0 { label(mut v, "size", size_words(f.bytes), words(12.0, MONO, c.soft)) } }
@@ -563,7 +563,7 @@ priv fn file_row(s: S, path: str, title: str, word: str, mut v: ui.View<Msg>, c:
 }
 
 priv fn setup_note(mut v: ui.View<Msg>, key: str, text: str, face: u8, color: ui.Color) {
-    let look = v.style(words(if face == MONO { 12.0 } else { 14.0 }, face, color))
+    let look = v.style(fitting(text, words(if face == MONO { 12.0 } else { 14.0 }, face, color)))
     v.col(key, ui.Box { pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("text", text, .Fill, .Hug, look) }
 }
 
@@ -573,7 +573,7 @@ priv fn setup_name(s: S, path: str) -> str { if s.install.seen.lookup(path) is .
 
 priv fn setup_pick(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("pick", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        let field = v.style(field_style(c, s.install.path.is_empty(), MONO))
+        let field = v.style(typing(v, s, "path", s.install.path, field_style(c, s.install.path.is_empty(), MONO)))
         v.field("path", "Path to a setup file", s.install.path, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Path { text: move text } } }
         if !s.install.path.trim().is_empty() { act(mut v, c, "go", "Choose", main_style(c), .Setup { path: s.install.path.clone() }) }
     }
@@ -626,7 +626,7 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
     let long = title.len() > 30
     let column = add_width(s) + GUTTER * 2.0
     v.row("head", ui.Box { w: .Fixed(column), h: if long { .Hug } else { .Fixed(64.0) }, gap: 24.0, align: .Center, pad: ui.Insets.xy(GUTTER, if long { 6.0 } else { 0.0 }) }) { mut v =>
-        let big = v.style(words(if long { 32.0 } else if s.wide >= SPLIT { 44.0 } else { 34.0 }, SERIF, c.ink))
+        let big = v.style(fitting(title, words(if long { 32.0 } else if s.wide >= SPLIT { 44.0 } else { 34.0 }, SERIF, c.ink)))
         v.text_box("title", title, .Fill, if long { .Hug } else { .Fixed(58.0) }, big)
         if here && s.install.total == 0 && n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", main_style(c), .Add) }
     }

@@ -7,4 +7,4 @@ for arg do
         *) set -- "$@" "$arg" ;;
     esac
 done
-exec clang -DUI_LINUX_HAS_WGPU=1 -isystem "$prefix/include" -L"$prefix/lib" -Wl,-rpath,"${WGPU_RUN_PATH:-\$ORIGIN}" "$@"
+exec clang -iquote "${WAYLAND_INPUT:?Set WAYLAND_INPUT to the generated Wayland text input files}" -DUI_LINUX_HAS_WGPU=1 -isystem "$prefix/include" -L"$prefix/lib" -Wl,-rpath,"${WGPU_RUN_PATH:-\$ORIGIN}" "$@"

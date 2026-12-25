@@ -158,7 +158,7 @@ priv fn command_line(s: S, one: Command, at: u64, mut v: ui.View<Msg>, c: Ink) {
     v.row(one.key, ui.Box { h: .Fixed(LINE_TALL), gap: 12.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: look }) { mut v =>
         v.on_click(.Command { msg: .Run { at } })
         for g in s.games { if !one.game.is_empty() && g.id == one.game { thumb(s, g, mut v, 22.0, true) } }
-        let name = v.style(over(words(13.5, if on { MEDIUM } else { REGULAR }, c.ink)))
+        let name = v.style(fitting(one.text, over(words(13.5, if on { MEDIUM } else { REGULAR }, c.ink))))
         v.text_box("name", one.text, .Fill, .Fixed(18.0), name)
         if !one.hint.is_empty() { label(mut v, "hint", one.hint, over(words(12.0, MONO, c.soft))) }
     }
@@ -176,7 +176,7 @@ pub fn command_sheet(s: S, mut v: ui.View<Msg>, c: Ink) {
         })
         v.col("sheet", ui.Box { w: .Fixed(600.0), style: sheet }) { mut v =>
             command_keys(mut v)
-            let ask = v.style(ui.Style { overlay: true, bg: .Some(c.raise), color: .Some(c.ink), pad: ui.Insets.xy(18.0, 14.0), font: ui.Font.sized(15.0, REGULAR) })
+            let ask = v.style(typing(v, s, "ask", s.command.query, ui.Style { overlay: true, bg: .Some(c.raise), color: .Some(c.ink), pad: ui.Insets.xy(18.0, 14.0), font: ui.Font.sized(15.0, REGULAR) }))
             v.field("ask", "Search games and actions", s.command.query, ui.FieldSpec { w: .Fill, h: .Fixed(50.0), style: ask }) { move text => .Command { msg: .Type { text: move text } } }
             let line = v.style(over(ui.Style { bg: .Some(c.rule) }))
             v.rect("line", ui.Box { h: .Fixed(1.0), style: line })

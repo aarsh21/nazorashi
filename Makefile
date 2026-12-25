@@ -22,6 +22,11 @@ WGPU_FOLDER := build/wgpu-$(WGPU_VERSION)
 WGPU_FETCHED := $(if $(WGPU_NATIVE),,$(WGPU_FOLDER)/lib/libwgpu_native.so)
 WGPU_NATIVE := $(or $(WGPU_NATIVE),$(CURDIR)/$(WGPU_FOLDER))
 export WGPU_NATIVE
+WAYLAND_INPUT := $(CURDIR)/build/wayland
+export WAYLAND_INPUT
+TEXT_INPUT_XML = $(shell pkg-config --variable=pkgdatadir wayland-protocols)/unstable/text-input/text-input-unstable-v3.xml
+TEXT_INPUT := $(WAYLAND_INPUT)/third_party/text-input-unstable-v3
+TEXT_INPUT_FILES := $(TEXT_INPUT)-client-protocol.h $(TEXT_INPUT)-protocol.c
 PROGRAMS := build/nazorashi-engine build/nazorashi-catalog build/nazorashi-transfer build/nazorashi
 COMMANDS := $(notdir $(PROGRAMS))
 PACKAGES := catalog engine
@@ -68,7 +73,15 @@ build/fonts/%: assets/fonts/%
 build/pictures/%: assets/pictures/%
 	install -Dm644 $< $@
 
-build/nazorashi: FORCE $(LIBRARY) $(FONT_FILES) $(PICTURE_FILES) | build
+$(TEXT_INPUT)-client-protocol.h:
+	mkdir -p $(@D)
+	wayland-scanner client-header "$(TEXT_INPUT_XML)" $@
+
+$(TEXT_INPUT)-protocol.c:
+	mkdir -p $(@D)
+	wayland-scanner private-code "$(TEXT_INPUT_XML)" $@
+
+build/nazorashi: FORCE $(TEXT_INPUT_FILES) $(LIBRARY) $(FONT_FILES) $(PICTURE_FILES) | build
 	$(DESK_BLOOD) build desk.main -o ../$@
 endif
 
@@ -79,7 +92,7 @@ $(UPDATER_FILES):
 build/rules: FORCE | build
 	cd tests/rules && "$(BLOOD)" build -o ../../$@
 
-check: transfer-deps $(WGPU_FETCHED) build/rules
+check: transfer-deps $(WGPU_FETCHED) $(TEXT_INPUT_FILES) build/rules
 	build/rules .
 	@set -e; for pkg in $(PACKAGES) tests/rules packaging/sign; do (cd "$$pkg" && "$(BLOOD)" check && "$(BLOOD)" lint); done
 	$(DESK_BLOOD) check app
@@ -88,7 +101,7 @@ check: transfer-deps $(WGPU_FETCHED) build/rules
 	$(TRANSFER_BLOOD) check loopback.main
 	desktop-file-validate packaging/$(APP_ID).desktop
 
-test: $(WGPU_FETCHED)
+test: $(WGPU_FETCHED) $(TEXT_INPUT_FILES)
 	@set -e; for pkg in $(PACKAGES) tests/rules; do (cd "$$pkg" && "$(BLOOD)" test); done
 	export WGPU_RUN_PATH="$(WGPU_NATIVE)/lib" && $(DESK_BLOOD) test app
 

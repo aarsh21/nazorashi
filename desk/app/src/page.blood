@@ -129,7 +129,7 @@ priv fn facts(mut v: ui.View<Msg>, c: Ink, all: Vec<Fact>, w: ui.Sizing) {
             v.row(f.name, ui.Box { min_h: FACT_ROW, gap: 16.0, pad: ui.Insets.xy(0.0, 5.0) }) { mut v =>
                 let name = v.style(words(13.0, REGULAR, c.soft))
                 v.text_box("name", f.name, .Fixed(92.0), .Hug, name)
-                let look = v.style(words(if f.mono { 12.5 } else { 13.5 }, if f.mono { MONO } else { MEDIUM }, c.ink))
+                let look = v.style(fitting(f.text, words(if f.mono { 12.5 } else { 13.5 }, if f.mono { MONO } else { MEDIUM }, c.ink)))
                 v.text_box("text", f.text, .Fill, .Hug, look)
             }
         }
@@ -192,7 +192,7 @@ priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
         v.col("words", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: GUTTER, top: 16.0, right: GUTTER, bottom: 20.0 } }) { mut v =>
             v.row("leave", ui.Box {}) { mut v => button(mut v, c, "back", "← Library", 32.0, line_style(c), .Back) }
             v.space()
-            let name = v.style(words(title_size(g.title, s.wide, if s.wide < 1000.0 { 60.0 } else { 80.0 }), SERIF, c.ink))
+            let name = v.style(fitting(g.title, words(title_size(g.title, s.wide, if s.wide < 1000.0 { 60.0 } else { 80.0 }), SERIF, c.ink)))
             v.text_box("title", g.title, .Fill, .Hug, name)
             label(mut v, "meta", meta_of(s, g), words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(8.0))
@@ -221,7 +221,7 @@ priv fn rating(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
 priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, w: ui.Sizing) {
     v.col("about", ui.Box { w, gap: 12.0 }) { mut v =>
         if info is .Some(d) {
-            let look = v.style(words(16.0, REGULAR, c.ink))
+            let look = v.style(fitting(d.about, words(16.0, REGULAR, c.ink)))
             if !d.about.is_empty() { v.text_box("text", d.about, .Fill, .Hug, look) }
             return
         }

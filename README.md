@@ -145,12 +145,12 @@ Personal installs in `~/.local` download updates by themselves. **Updates** show
 
 ## Build on Linux
 
-Use x86-64 Linux with Clang and LLD 16 or later, Git, GNU Make, curl and bsdtar, plus the development files for Wayland, libxkbcommon, libxcb, HarfBuzz, fontconfig and FreeType. Running the app needs a Vulkan driver. Windows games need Wine or Proton.
+Use x86-64 Linux with Clang and LLD 16 or later, Git, GNU Make, curl and bsdtar, plus pkg-config, wayland-protocols and the development files for Wayland, libxkbcommon, libxcb, HarfBuzz, fontconfig and FreeType. Running the app needs a Vulkan driver. Windows games need Wine or Proton.
 
 On Arch Linux, install the build tools and libraries with this command. Add the Vulkan driver for your graphics card if you don’t have one.
 
 ```sh
-sudo pacman -S --needed clang lld git make curl libarchive wayland libxkbcommon libxcb harfbuzz fontconfig freetype2 glib2 vulkan-icd-loader wine xdg-utils desktop-file-utils jq
+sudo pacman -S --needed clang lld git make pkgconf curl libarchive wayland wayland-protocols libxkbcommon libxcb harfbuzz fontconfig freetype2 glib2 vulkan-icd-loader wine xdg-utils desktop-file-utils jq
 ```
 
 Install both pinned Blood compilers. The transfer helper needs 0.0.19 and everything else uses 0.0.22. The build picks the right one.

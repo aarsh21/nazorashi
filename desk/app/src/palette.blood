@@ -7,6 +7,8 @@ pub const BOLD: u8 = 19
 pub const MONO: u8 = 20
 pub const MONO_MEDIUM: u8 = 21
 pub const SERIF: u8 = 22
+pub const EAST: u8 = 23
+pub const EAST_BOLD: u8 = 24
 pub const HANG: f32 = 12.0
 
 @derive(Copy)
@@ -87,6 +89,30 @@ pub fn wash(from: ui.Color, to: ui.Color, vertical: bool) -> ui.Style {
 
 pub fn words(size: f32, face: u8, color: ui.Color) -> ui.Style {
     ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
+}
+
+priv fn eastern(c: u32) -> bool {
+    (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xA960 && c <= 0xA97F) || (c >= 0xAC00 && c <= 0xD7FF)
+        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF)
+}
+
+pub fn is_eastern(text: str) -> bool {
+    for c in text.chars() { if eastern(c) { return true } }
+    false
+}
+
+pub fn eastward(style: ui.Style) -> ui.Style {
+    let face = if style.font.face == MEDIUM || style.font.face == SEMIBOLD || style.font.face == BOLD { EAST_BOLD } else { EAST }
+    ui.Style { font: ui.Font { face, ..style.font }, ..style }
+}
+
+pub fn fitting(text: str, style: ui.Style) -> ui.Style { if is_eastern(text) { eastward(style) } else { style } }
+
+test "Chinese, Japanese and Korean words use a font that has them" {
+    assert fitting("你好 Quest", words(14.0, REGULAR, cover_ink())).font.face == EAST
+    assert fitting("ゼルダ", words(14.0, SEMIBOLD, cover_ink())).font.face == EAST_BOLD
+    assert fitting("한국어", words(14.0, SERIF, cover_ink())).font.face == EAST
+    assert fitting("Ōkami, Ведьмак… ★", words(14.0, SERIF, cover_ink())).font.face == SERIF
 }
 
 priv fn ease(c: Ink) -> ui.Transition { if c.still { .Snap } else { .Curve(ui.motion.LEAD.enter) } }

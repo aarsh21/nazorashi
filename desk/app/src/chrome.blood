@@ -9,13 +9,17 @@ pub const LINE: f32 = 30.0
 pub const ROOMY: f32 = 960.0
 
 pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
-    let id = v.style(style)
+    let id = v.style(fitting(text, style))
     v.text(key, text, id)
 }
 
 const SINK_X: f32 = 1.5
 const SINK_Y: f32 = 1.0
 const RING: f32 = 3.0
+
+pub fn typing(v: ui.View<Msg>, s: S, key: str, text: str, style: ui.Style) -> ui.Style {
+    if v.scope_id().child(key) == s.composing { eastward(style) } else { fitting(text, style) }
+}
 
 pub fn button_in(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, h: f32, style: ui.Style, move msg: Msg) {
     let id = v.scope_id().child(key)
@@ -31,7 +35,7 @@ pub fn button_in(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing,
         })
         let side = if w is .Hug { style.pad.left - in_x } else { 0.0 }
         v.row("face", ui.Box { w: if w is .Hug { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0), style: face }) { mut v =>
-            let said = v.style(ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true })
+            let said = v.style(fitting(text, ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true }))
             v.text_box("text", text, .Hug, .Hug, said)
         }
     }
@@ -129,7 +133,7 @@ priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     v.row(g.id, ui.Box { h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
         v.on_click(.Visit { id: g.id.clone() })
         thumb(s, g, mut v, 20.0, false)
-        let name = v.style(ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.0, if open || near { MEDIUM } else { REGULAR }, if open || near { c.ink } else { c.soft }) })
+        let name = v.style(fitting(g.title, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.0, if open || near { MEDIUM } else { REGULAR }, if open || near { c.ink } else { c.soft }) }))
         v.text_box("name", g.title, .Fill, .Fixed(18.0), name)
         if s.is_running(g.id) {
             let dot = v.style(ui.Style { bg: .Some(c.trace), corners: .Circle })

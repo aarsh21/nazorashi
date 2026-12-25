@@ -352,7 +352,7 @@ priv fn named(mut v: ui.View<Msg>, text: str, note: str, face: u8, c: Ink) {
     v.col("words", ui.Box { gap: 3.0, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
         label(mut v, "text", text, words(14.0, MEDIUM, c.ink))
         if !note.is_empty() {
-            let soft = v.style(words(if face == MONO { 12.0 } else { 13.0 }, face, c.soft))
+            let soft = v.style(fitting(note, words(if face == MONO { 12.0 } else { 13.0 }, face, c.soft)))
             v.text_box("note", note, .Fill, .Hug, soft)
         }
     }
