@@ -27,6 +27,9 @@ test ! -e "$prefix/lib/nazorashi/art"
 for font in build/fonts/*; do
     test ! -f "$font" || cmp "$font" "$prefix/lib/nazorashi/fonts/${font##*/}"
 done
+for theme in dark light; do
+    cmp "build/pictures/empty-$theme.jpg" "$prefix/lib/nazorashi/pictures/empty-$theme.jpg"
+done
 readelf -d "$prefix/lib/nazorashi/nazorashi" | grep -E 'R(UN)?PATH' | grep -Fq '[$ORIGIN]'
 LC_ALL=C ldd -r "$prefix/lib/nazorashi/nazorashi" >"$stage/libraries" 2>&1
 grep -Fq "$prefix/lib/nazorashi/libwgpu_native.so" "$stage/libraries"

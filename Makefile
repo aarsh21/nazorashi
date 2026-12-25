@@ -11,6 +11,7 @@ NOTICES := $(wildcard packaging/notices/*)
 ARCHIVE := nazorashi-linux-$(shell uname -m)
 IN_SOURCE := $(wildcard desk/workspace.blood)
 FONT_FILES := $(if $(IN_SOURCE),$(patsubst assets/%,build/%,$(wildcard assets/fonts/*)),$(wildcard build/fonts/*))
+PICTURE_FILES := $(if $(IN_SOURCE),$(patsubst assets/%,build/%,$(wildcard assets/pictures/*)),$(wildcard build/pictures/*))
 LIBRARY := build/libwgpu_native.so
 UPDATER_FILES := build/art/cartridge.png build/art/disc.png build/art/lens.png
 WGPU_VERSION := v29.0.1.1
@@ -28,7 +29,7 @@ DESK_BLOOD := cd desk && BLOOD_TOOLCHAIN=0.0.22 BLOOD_CC="$(CURDIR)/desk/wgpu-cc
 TRANSFER_BLOOD := cd transfer && BLOOD_TOOLCHAIN=0.0.19 "$(BLOOD)"
 .PHONY: all check test smoke wine-test wine-fixture install install-files uninstall clean package FORCE
 .NOTPARALLEL:
-all: $(PROGRAMS) $(LIBRARY) $(FONT_FILES)
+all: $(PROGRAMS) $(LIBRARY) $(FONT_FILES) $(PICTURE_FILES)
 
 ifneq ($(IN_SOURCE),)
 build:
@@ -64,7 +65,10 @@ $(LIBRARY): FORCE $(WGPU_FETCHED) | build
 build/fonts/%: assets/fonts/%
 	install -Dm644 $< $@
 
-build/nazorashi: FORCE $(LIBRARY) $(FONT_FILES) | build
+build/pictures/%: assets/pictures/%
+	install -Dm644 $< $@
+
+build/nazorashi: FORCE $(LIBRARY) $(FONT_FILES) $(PICTURE_FILES) | build
 	$(DESK_BLOOD) build desk.main -o ../$@
 endif
 
@@ -126,8 +130,9 @@ install-files:
 	done
 	install -d "$(LICENSE_DIR)" "$(APP_DIR)" "$(BIN_DIR)" "$(DESKTOP_DIR)" "$(ICON_DIR)"
 	install -m644 $(NOTICES) "$(LICENSE_DIR)/"
-	rm -rf "$(APP_DIR)/art" "$(APP_DIR)/fonts"
+	rm -rf "$(APP_DIR)/art" "$(APP_DIR)/fonts" "$(APP_DIR)/pictures"
 	$(if $(FONT_FILES),install -Dm644 -t "$(APP_DIR)/fonts" $(FONT_FILES))
+	$(if $(PICTURE_FILES),install -Dm644 -t "$(APP_DIR)/pictures" $(PICTURE_FILES))
 	install -m644 $(LIBRARY) "$(APP_DIR)/"
 	install -m755 $(PROGRAMS) "$(APP_DIR)/"
 	set -e; for cmd in $(COMMANDS); do ln -sfn "../lib/nazorashi/$$cmd" "$(BIN_DIR)/$$cmd"; done
@@ -142,12 +147,12 @@ uninstall:
 	rm -f $(foreach file,$(notdir $(NOTICES)),"$(LICENSE_DIR)/$(file)")
 	rm -f "$(DESKTOP_DIR)/$(APP_ID).desktop" "$(ICON_DIR)/$(APP_ID).svg"
 	rm -f $(foreach file,$(notdir $(PROGRAMS) $(LIBRARY)),"$(APP_DIR)/$(file)")
-	rm -rf "$(APP_DIR)/art" "$(APP_DIR)/fonts"
+	rm -rf "$(APP_DIR)/art" "$(APP_DIR)/fonts" "$(APP_DIR)/pictures"
 	-rmdir "$(APP_DIR)" "$(LICENSE_DIR)"
 
 package: all $(UPDATER_FILES)
 	mkdir -p dist
-	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(LIBRARY) $(PROGRAMS) $(FONT_FILES) $(UPDATER_FILES) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) docs/light-library.png docs/dark-library.png README.md Makefile
+	tar -czf "dist/$(ARCHIVE).tar.gz" --transform="s,^,$(ARCHIVE)/," $(LIBRARY) $(PROGRAMS) $(FONT_FILES) $(PICTURE_FILES) $(UPDATER_FILES) assets/icon.svg packaging/$(APP_ID).desktop $(NOTICES) docs/light-library.png docs/dark-library.png README.md Makefile
 	cd dist && sha256sum "$(ARCHIVE).tar.gz" > "$(ARCHIVE).tar.gz.sha256"
 	version=$$(build/nazorashi-engine update-version) && \
 		test "$$version" = "$$(sed -n 's/^pkgver=//p' packaging/PKGBUILD.in)" && \

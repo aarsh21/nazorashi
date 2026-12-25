@@ -96,6 +96,7 @@ pub struct S {
     pub toast_new: bool = false
     pub by_key: bool = false
     pub calm: bool = false
+    pub calm_known: bool = false
     pub held: ui.Id = ui.NO_KEY
     pub focused: ui.Id = ui.NO_KEY
     pub zone: i64 = 0
@@ -117,6 +118,10 @@ pub struct S {
 }
 
 pub fn S.dark(s: S) -> bool { if s.settings.theme == "system" { s.system_dark } else { s.settings.theme == "dark" } }
+
+pub fn S.is_bare(s: S) -> bool { s.loaded && s.fail.is_empty() && s.games.is_empty() }
+
+pub fn S.bare_picture(s: S) -> str { if s.dark() { "empty-dark" } else { "empty-light" } }
 
 pub fn S.game(s: S) -> Option<Game> {
     for g in s.games { if g.id == s.selected { return .Some(g.clone()) } }
