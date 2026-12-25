@@ -1,0 +1,39 @@
+namespace engine
+
+const UPDATE_KEY: str = "f2fbd723e41096fc660c4d82fafc8269ee3c4dfc890377c8a5ea01097ebf358e"
+const UPDATE_UNSIGNED: str = "This update isn't signed by Nazorashi's maker, so it wasn't installed. Your current version is unchanged."
+
+priv fn update_signed_text(version: str, digest: str, bytes: u64) -> str { "nazorashi-update 1\n$version\n$digest\n$bytes\n" }
+
+priv fn update_signed_by(key: str, release: UpdateRelease) -> bool {
+    let public = [0u8; 32]
+    let read = std.enc.hex_decode(key, mut public) catch { std.Malformed { .. } => return false }
+    let signature = std.enc.hex_decode_vec(release.signature) catch { std.Malformed { .. } => return false }
+    if read != 32 || signature.len() != 64 { return false }
+    let text = std.bytes.of_str(update_signed_text(release.version, release.digest, release.bytes))
+    std.crypto.ed25519_verify_bytes(public, text, signature) is .Valid
+}
+
+priv fn update_require_signature(release: UpdateRelease) fails { EngineError } {
+    if !update_signed_by(UPDATE_KEY, release) { fail EngineError { text: UPDATE_UNSIGNED } }
+}
+
+test "a signature covers the version, the checksum and the size" {
+    let seed = [7u8; 32]
+    let key = std.enc.hex_32(std.crypto.ed25519_public(seed))
+    let release = UpdateRelease { version: "1.2.3", notes: "", digest: std.enc.hex_32(std.crypto.sha256("archive")), bytes: 7, signature: "" }
+    release.signature = std.enc.hex_str(std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str(update_signed_text("1.2.3", release.digest, 7))))
+    assert update_signed_by(key, release)
+    assert !update_signed_by(std.enc.hex_32(std.crypto.ed25519_public([8u8; 32])), release)
+    for change in 0..5 {
+        let other = release.clone()
+        match change {
+            0 => other.version = "1.2.4",
+            1 => other.digest = std.enc.hex_32(std.crypto.sha256("Archive")),
+            2 => other.bytes = 8,
+            3 => other.signature = "",
+            _ => other.signature = "zz",
+        }
+        assert !update_signed_by(key, other)
+    }
+}

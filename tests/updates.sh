@@ -2,9 +2,20 @@
 set -eu
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
-source_engine=$(realpath "${NAZORASHI_ENGINE:-build/nazorashi-engine}")
+blood=${BLOOD:-blood}
+(cd tests/update-fixture && "$blood" build -o "$root/fixture")
+(cd packaging/sign && "$blood" build -o "$root/sign")
+key=$("$root/sign" make-key "$root/key")
+test "$(stat -c %a "$root/key")" = 600
+if "$root/sign" make-key "$root/key" 2>/dev/null; then exit 1; fi
+NAZORASHI_SIGNING_KEY=$(cat "$root/key")
+export NAZORASHI_SIGNING_KEY
+test "$("$root/sign" public)" = "$key"
+cp -R engine "$root/engine"
+sed -i "s/^const UPDATE_KEY: str = .*/const UPDATE_KEY: str = \"$key\"/" "$root/engine/update_signature.blood"
+(cd "$root/engine" && "$blood" build -o "$root/source-engine")
+source_engine="$root/source-engine"
 version=$("$source_engine" update-version)
-(cd tests/update-fixture && "${BLOOD:-blood}" build -o "$root/fixture")
 unset NAZORASHI_OFFLINE
 export HOME="$root/Home folder" XDG_DATA_HOME="$root/data" XDG_STATE_HOME="$root/state" PATH="$root/mock:$PATH"
 lib="$HOME/.local/lib/nazorashi"
@@ -28,6 +39,16 @@ printf future >"$release/fonts/more/extra.bin"
 tar -czf "$root/archive" -C "$root" "$asset/build/nazorashi" "$asset/build/nazorashi-engine" "$asset/build/nazorashi-catalog" "$asset/build/nazorashi-transfer" "$asset/build/fonts" "$asset/build/libwgpu_native.so"
 digest=$(sha256sum "$root/archive" | cut -d ' ' -f 1)
 bytes=$(stat -c %s "$root/archive")
+sign() {
+    "$root/sign" archive "$root/archive" "$1" >/dev/null
+    mv "$root/archive.sig" "$root/signature-$1"
+}
+sign 9.8.7
+sign 9.8.8
+cp "$root/signature-9.8.7" "$root/archive.sig"
+"$source_engine" update-signed "$root/archive" 9.8.7
+if "$source_engine" update-signed "$root/archive" 9.8.8 2>/dev/null; then exit 1; fi
+if build/nazorashi-engine update-signed "$root/archive" 9.8.7 2>/dev/null; then exit 1; fi
 jq -n --arg digest "sha256:$digest" --argjson bytes "$bytes" '{
   tag_name:"v9.8.7",draft:false,prerelease:false,body:"A new feature",
   assets:[{name:"nazorashi-linux-x86_64.tar.gz",state:"uploaded",size:$bytes,digest:$digest,
@@ -46,6 +67,10 @@ done
 echo "$2" >>requests
 case "$2" in
     https://api.github.com/repos/aarsh21/nazorashi/releases/latest) cat feed ;;
+    https://github.com/aarsh21/nazorashi/releases/download/v9.8.[78]/nazorashi-linux-x86_64.tar.gz.sig)
+        if test -f unsigned; then exit 22; fi
+        file=${2%/*}
+        cat "signature-${file##*/v}" ;;
     https://github.com/aarsh21/nazorashi/releases/download/v9.8.[78]/nazorashi-linux-x86_64.tar.gz)
         if test -f interrupt; then head -c 20 archive >"$output"; exit 18; fi
         if test -f slow; then
@@ -74,7 +99,21 @@ NAZORASHI_OFFLINE=1 "$engine" update-check auto | jq -e '.checked == 0' >/dev/nu
 "$engine" update-auto off >/dev/null
 "$engine" update-check auto | jq -e '.automatic == false' >/dev/null
 test ! -e "$root/requests"
+touch "$root/unsigned"
+reject update-check manual
+grep -q "isn't signed" "$root/error"
+rm "$root/unsigned"
+cp "$root/signature-9.8.7" "$root/kept"
+cp "$root/signature-9.8.8" "$root/signature-9.8.7"
+reject update-check manual
+grep -q "isn't signed" "$root/error"
+mv "$root/kept" "$root/signature-9.8.7"
 "$engine" update-check manual | jq -e '.latest=="9.8.7" and .checked>0 and (.ready|not)' >/dev/null
+jq '.release.signature = ""' "$data/updates.json" >"$root/stripped"
+cp "$data/updates.json" "$root/updates.json"
+cp "$root/stripped" "$data/updates.json"
+reject update-stage 9.8.7
+cp "$root/updates.json" "$data/updates.json"
 if "$source_engine" update-stage 9.8.7 2>"$root/managed"; then exit 1; fi
 grep -q 'package manager' "$root/managed"
 reject update-stage 9.8.6
@@ -145,4 +184,4 @@ test -z "$(find "$lib/.." -maxdepth 1 -name '.nazorashi-stage-*')"
 test "$(find "$lib/.." -maxdepth 1 -name ".nazorashi-previous-$version-*" | wc -l)" -eq 1
 test -f "$data/updates.json"
 test ! -e "$data/launcher-update.tar.gz"
-echo 'Update checks, preferences, retry, resume, speed limit, Stop, integrity, active game protection and atomic switching passed.'
+echo 'Update checks, signatures, preferences, retry, resume, speed limit, Stop, integrity, active game protection and atomic switching passed.'

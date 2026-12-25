@@ -1,0 +1,6 @@
+Package {
+    name: "sign"
+    entry: "sign.main"
+    toolchain: "0.0.22"
+    ffi: Ffi {}
+}

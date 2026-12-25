@@ -81,7 +81,7 @@ build/rules: FORCE | build
 
 check: transfer-deps $(WGPU_FETCHED) build/rules
 	build/rules .
-	@set -e; for pkg in $(PACKAGES) tests/rules; do (cd "$$pkg" && "$(BLOOD)" check && "$(BLOOD)" lint); done
+	@set -e; for pkg in $(PACKAGES) tests/rules packaging/sign; do (cd "$$pkg" && "$(BLOOD)" check && "$(BLOOD)" lint); done
 	$(DESK_BLOOD) check app
 	$(DESK_BLOOD) lint app
 	$(TRANSFER_BLOOD) check transfer.main
@@ -175,6 +175,15 @@ clean:
 .PHONY: window-test
 window-test:
 	sh tests/window.sh
+
+build/sign: FORCE | build
+	cd packaging/sign && "$(BLOOD)" build -o ../../$@
+
+.PHONY: sign
+sign: build/sign
+	version=$$(build/nazorashi-engine update-version) && \
+		build/sign archive "dist/$(ARCHIVE).tar.gz" "$$version" && \
+		build/nazorashi-engine update-signed "dist/$(ARCHIVE).tar.gz" "$$version"
 
 .PHONY: arch-package
 arch-package: package

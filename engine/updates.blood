@@ -71,7 +71,32 @@ priv fn update_latest() -> UpdateRelease needs { std.sys.Fs, std.sys.Env, std.sy
     }
     std.sys.timeout(mut cmd, 22000000000)
     let out = ri_run_checked(cmd, "Checking GitHub for updates")?
-    update_feed(out.stdout, UPDATE_VERSION)?
+    let release = update_feed(out.stdout, UPDATE_VERSION)?
+    if release.version.is_empty() { return release }
+    release.signature = update_signature(release.version)?
+    update_require_signature(release)?
+    release
+}
+
+priv fn update_signature(version: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let cmd = ri_http_command(ri_tool("curl")?, "18", "1024")
+    for arg in ["--", "https://github.com/aarsh21/nazorashi/releases/download/v$version/$UPDATE_FILE.sig"] { std.sys.arg(mut cmd, arg) }
+    std.sys.timeout(mut cmd, 22000000000)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => fail EngineError { text: "The update's signature couldn't be downloaded." },
+    }
+    if out.status is .Code(22) { fail EngineError { text: UPDATE_UNSIGNED } }
+    if !(out.status is .Code(0)) { fail EngineError { text: "The update's signature couldn't be downloaded. Check your connection." } }
+    out.stdout.trim().clone()
+}
+
+priv fn update_check_archive(archive: str, version: str) needs { std.sys.Fs } fails { EngineError } {
+    let bytes = std.sys.Fs.read(archive) catch { std.sys.IoError { .. } => fail EngineError { text: "The archive couldn't be read." } }
+    let signature = std.sys.Fs.read_text("$archive.sig") catch {
+        std.sys.IoError { .. } => fail EngineError { text: "The archive's signature couldn't be read." },
+        std.Malformed { .. } => fail EngineError { text: "The archive's signature isn't text." },
+    }
+    update_require_signature(UpdateRelease { version: version.clone(), notes: "", digest: std.enc.hex_32(std.crypto.sha256(bytes)), bytes: bytes.len(), signature: signature.trim().clone() })?
 }
 
 priv fn update_size_ok(archive: str, release: UpdateRelease) -> bool needs { std.sys.Fs } {
@@ -81,6 +106,7 @@ priv fn update_size_ok(archive: str, release: UpdateRelease) -> bool needs { std
 }
 
 priv fn update_verify(archive: str, release: UpdateRelease) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    update_require_signature(release)?
     if !update_size_ok(archive, release) {
         fail EngineError { text: "The update is incomplete. Download it again." }
     }
@@ -229,6 +255,11 @@ priv fn update_cli(args: Vec<str>) -> bool
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { EngineError } {
     let op = args[0]
     if op == "update-version" { update_print(UPDATE_VERSION)?; return true }
+    if op == "update-signed" {
+        if args.len() != 3 { fail EngineError { text: "Usage: update-signed ARCHIVE VERSION" } }
+        update_check_archive(args[1], args[2])?
+        return true
+    }
     if op != "update-check" && op != "update-stage" && op != "update-apply" && op != "update-auto" { return false }
     if args.len() != 2 { fail EngineError { text: "Specify an update action." } }
     let mode = args[1]
