@@ -57,12 +57,14 @@ By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/pr
 
 ## Browse FitGirl and choose files
 
-1. Open **Add games → FitGirl**. Browse the latest games or type a title and press Enter. Open a cover to see the game’s details. Browsing sends requests to the catalog and artwork hosts.
+1. Open **Add games → FitGirl**. Choose **Latest**, **Popular today**, **This week**, **Top 50 this month** or **Top 150 this year**. Type a title and press Enter to search the whole catalog under Latest, or just the selected chart. The numbers are FitGirl’s ranks. They can skip because Nazorashi leaves out adult and non-game posts. Open a cover for details. Browsing sends requests to the catalog and artwork hosts.
 2. Choose **Review download**. BitTorrent peers can see your IP address when Nazorashi asks for the file list, even if you never start the download. During a download you may also upload pieces to others. If you have permission to download and share the game, tick the box and choose **Contact peers**.
-3. Review the required files, select any optional files you want, and check the total size. Set the destination folder and download limit, then choose **Download**. Use **Pause** and **Resume** to interrupt a transfer, or **Retry** if it fails.
-4. Choose **Review setup** to check the game title, folder and available space. This does not start Wine. Choose **Install** only if you trust the files. A complete download does not prove the installer is safe. Wine lets it access your files.
+3. Choose the files, download folder and speed limit. If you trust the installer, tick **Install after download and add to library**, then choose **Download and install**. You can untick it during the transfer. A complete download does not prove the installer is safe. Wine lets it access your files.
+4. Nazorashi checks the files and available space before starting setup. It asks compatible installers to use their default options. Some still show a window or ask questions. When setup finishes, Nazorashi adds the game to your library. If several programs could start the game, choose one.
 
-After restarting Nazorashi, open **FitGirl** again to continue an interrupted download. Confirm permission and choose **Contact peers and resume** to reconnect.
+To check the installation options yourself, leave the box unticked and choose **Download**. When it finishes, choose **Review setup**, then **Install**. A setup warning also pauses automatic installation for review.
+
+Use **Pause** and **Resume** to interrupt a transfer, or **Retry** if it fails. After restarting Nazorashi, open **FitGirl**, confirm permission and choose **Contact peers and resume** to reconnect. Tick the install box again if you want setup to start automatically.
 
 To choose another game after a download finishes, select **Browse FitGirl**. For a paused or failed download, choose **Forget download…** and confirm. This keeps the files on disk but removes the saved progress, so you can no longer resume that download.
 

@@ -79,6 +79,30 @@ test "opening FitGirl loads latest only when opened and ignores stale results" {
     assert s.fit.covers[0] == "/cache/cover.jpg" && s.out.len() == 3
 }
 
+test "ranked search spans pages, keeps original positions and ignores a late chart" {
+    let s = S {}
+    fit_update(mut s, .Period { name: "month" })
+    fit_update(mut s, .Period { name: "year" })
+    let rows: Vec<FitListing> = []
+    for i in 1..22 {
+        let row = fit_test_listing("Game $i", "game-$i")
+        row.rank = i + 1
+        rows.push(row)
+    }
+    let reply = std.json.encode(FitSearchPage { rows, has_rows: false })
+    fit_answer(mut s, .Browse { serial: 1 }, true, reply, "")
+    assert s.fit.browsing && s.fit.listings.is_empty()
+    fit_answer(mut s, .Browse { serial: 2 }, true, reply, "")
+    assert s.fit.listings.len() == 20 && s.fit.has_rows
+    fit_update(mut s, .Page { by: 1 })
+    assert s.fit.listings.len() == 1 && !s.fit.has_rows && s.fit.title == "Game 21"
+    fit_update(mut s, .Query { text: "21 game" })
+    fit_update(mut s, .Search)
+    assert s.fit.page == 1 && s.fit.matches == 1 && s.fit.listings[0].rank == 22
+    fit_update(mut s, .Clear)
+    assert s.fit.period == "year" && s.fit.listings.len() == 20 && s.out.len() == 2
+}
+
 test "browse refresh keeps details and peer state while late detail does not clear errors" {
     let a = fit_test_listing("Alpha", "alpha")
     let b = fit_test_listing("Beta", "beta")
@@ -284,6 +308,44 @@ test "a finished download is inspected before a single install with its catalog 
     assert starts == 1
 }
 
+test "automatic install runs once after inspection and takes the game and cover to the library" {
+    let s = S { tab: .Install, collection: "Racing" }
+    s.install.place = .FitGirl
+    s.fit = FitState { screen: .Download, title: "Summit + Ridge, v1.2 + Extras", job: .Downloading, job_token: 1, folder: "/games", files: [FitChoice { index: 0, path: "setup.exe", bytes: 100 }], covers: ["/cache/summit.jpg"] }
+    fit_update(mut s, .AutoInstall)
+    fit_done(mut s, 1, 0, "/games/setup.exe", "")
+    assert s.install.place == .Setup && !s.install.setup.known && s.install.running.is_empty()
+    for _ in 0..2 { install_answer(mut s, .Read { path: "/games/setup.exe", folder: "" }, true, "{\"bytes\":100,\"free\":200,\"need\":180}", "") }
+    let starts: u64 = 0
+    for req in s.out {
+        if req is .Tool { args, .. } && args[1] == "install" {
+            assert args[2] == "/games/setup.exe" && args[4].contains("/SILENT")
+            starts += 1
+        }
+    }
+    assert starts == 1
+    install_answer(mut s, .Ran, true, "{\"prefix\":\"/wine\",\"programs\":[\"/wine/play.exe\"],\"best\":\"/wine/play.exe\"}", "")
+    assert s.install.queue[0].title == "Summit + Ridge" && s.install.queue[0].cover == "/cache/summit.jpg"
+    install_answer(mut s, .Added { path: "/wine/play.exe", title: "Summit + Ridge" }, true, "", "")
+    let game = Game { id: "summit", title: "Summit + Ridge", path: "/wine/play.exe", prefix: "/wine", favorite: false, last_played: 0, play_seconds: 0, cover: "" }
+    let games: Vec<Game> = [game]
+    install_answer(mut s, .Landed { path: "/wine/play.exe" }, true, std.json.encode(games), "")
+    assert s.tab == .Library && s.selected == "summit" && s.order.len() == 1 && s.fit.job == .None
+}
+
+test "an inspection warning cancels automatic installation even after checking again" {
+    let s = S { tab: .Install }
+    s.install.place = .FitGirl
+    s.fit = FitState { screen: .Download, job: .Downloading, job_token: 1, folder: "/games", files: [FitChoice { index: 0, path: "setup.exe", bytes: 100 }] }
+    fit_update(mut s, .AutoInstall)
+    fit_done(mut s, 1, 0, "/games/setup.exe", "")
+    install_answer(mut s, .Read { path: "/games/setup.exe", folder: "" }, true, "{\"bytes\":100,\"incomplete\":true}", "")
+    assert s.install.running.is_empty() && s.install.setup.known && !s.install.setup.auto_install
+    install_update(mut s, .Again)
+    install_answer(mut s, .Read { path: "/games/setup.exe", folder: "" }, true, "{\"bytes\":100}", "")
+    assert s.install.running.is_empty() && s.fit.installable()
+}
+
 test "re-resolving a different magnet discards cached files" {
     let url = "https://fitgirl-repacks.site/summit/"
     let old = fit_test_magnet("1111111111111111111111111111111111111111")
@@ -341,7 +403,7 @@ test "pick and file step keep the selected row visible" {
     s.fit.file_at = 0
     s.place = 0.0
     fit_update(mut s, .FileStep { by: 10 })
-    let top = 248.0 + 38.0 * 10.0
+    let top = FIT_FILES_TOP + 38.0 * 10.0
     let bottom = top + 38.0
     let file_view = s.tall - 164.0
     let expect = if bottom > file_view { bottom - file_view } else { 0.0 }

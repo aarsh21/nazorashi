@@ -1,5 +1,7 @@
 namespace desk
 
+pub const FIT_FILES_TOP: f32 = 350.0
+
 priv fn fit_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, style: ui.Style, move msg: FitMsg) {
     button_in(mut v, c, key, text, .Fixed(w), 34.0, style, .Fit { msg: move msg })
 }
@@ -43,12 +45,18 @@ priv fn fit_cover(s: S, mut v: ui.View<Msg>, c: Ink, i: u64, w: f32) {
     v.col(g.url, ui.Box { w: .Fixed(w + 10.0), gap: 7.0, style: frame }) { mut v =>
         v.on_click(.Fit { msg: .Open { at: i } })
         v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Open { at: i } })
-        art(mut v, "cover", g.title, s.picture(fit_cover_key(g.url)), w, w * 1.5, 9.0)
-        v.col("caption", ui.Box { gap: 2.0 }) { mut v =>
-            let name = v.style(fitting(g.title, words(13.5, MEDIUM, c.ink)))
-            v.text_box("title", g.title, .Fill, .Fixed(19.0), name)
-            let size = v.style(words(12.0, MONO, c.soft))
-            v.text_box("size", if g.packed > 0 { size_words(g.packed) } else { g.date.clone() }, .Fill, .Fixed(18.0), size)
+        let title = fit_game_title(g.title)
+        art(mut v, "cover", title, s.picture(fit_cover_key(g.url)), w, w * 1.5, 9.0)
+        v.row("caption", ui.Box { h: .Fixed(39.0), gap: 8.0 }) { mut v =>
+            if g.rank > 0 { label(mut v, "rank", "#${g.rank}", words(13.0, MONO_MEDIUM, c.soft)) }
+            v.col("words", ui.Box { gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", title, .Fill, .Fixed(if g.rank > 0 { 38.0 } else { 19.0 }), name)
+                if g.rank == 0 {
+                    let size = v.style(words(12.0, MONO, c.soft))
+                    v.text_box("size", if g.packed > 0 { size_words(g.packed) } else { g.date.clone() }, .Fill, .Fixed(18.0), size)
+                }
+            }
         }
     }
 }
@@ -70,22 +78,34 @@ priv fn fit_grid(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn fit_search(s: S, f: FitState, mut v: ui.View<Msg>, c: Ink) {
-    v.row("search", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 8.0) }) { mut v =>
-        let look = v.style(typing(v, s, "query", f.query, fit_field(c, false)))
-        v.field("query", "Search FitGirl", f.query, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Query { text: move text } } }
-        if !f.browsing {
-            v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Search })
-            if !f.query.trim().is_empty() { fit_button(mut v, c, "go", "Search", 84.0, line_style(c), .Search) }
-            if !f.active.is_empty() || f.page > 1 { fit_button(mut v, c, "latest", "Latest", 74.0, quiet_style(c), .Latest) }
+    let compact = s.wide < 630.0
+    v.row("periods", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(GUTTER, 0.0), gap: 4.0, align: .Center }) { mut v =>
+        for (name, text, short) in [("", "Latest", "Latest"), ("today", "Popular today", "Today"), ("week", "This week", "Week"), ("month", "Top 50 this month", "Top 50"), ("year", "Top 150 this year", "Top 150")] {
+            let on = f.period == name
+            button(mut v, c, "period-$name", if compact { short } else { text }, 32.0, pick_style(c, on), .Fit { msg: .Period { name: name.clone() } })
+            v.describe(if on { ui.CHECKED } else { 0 }, SAYS_RADIO)
         }
     }
-    v.row("pages", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(GUTTER, 0.0), gap: 10.0, align: .Center }) { mut v =>
-        let title = if f.browsing { "Loading games…" } else if !f.fail.is_empty() { "Couldn’t load games" } else if f.listings.is_empty() { "No games found" } else if f.active.is_empty() { "Latest games" } else { "Results for “${f.active}”" }
-        let style = v.style(fitting(title, words(15.0, SEMIBOLD, c.ink)))
-        v.text_box("title", title, .Fill, .Fixed(22.0), style)
-        if !f.browsing {
+    v.row("search", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 8.0) }) { mut v =>
+        let look = v.style(typing(v, s, "query", f.query, fit_field(c, false)))
+        let hint = match f.period {
+            "" => "Search all FitGirl games",
+            "month" => "Search this month’s top 50",
+            "year" => "Search this year’s top 150",
+            _ => "Search this list",
+        }
+        v.field("query", hint, f.query, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Query { text: move text } } }
+        v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Search })
+        let editing = f.query.trim() != f.active
+        if editing { fit_button(mut v, c, "go", "Search", 80.0, line_style(c), .Search) }
+        if !f.active.is_empty() || !f.query.is_empty() { fit_button(mut v, c, "clear", "Clear", 62.0, quiet_style(c), .Clear) }
+        if !f.browsing && !(compact && editing) {
             if f.page > 1 { fit_button(mut v, c, "previous", "Previous", 88.0, quiet_style(c), .Page { by: 0 - 1 }) }
-            if f.has_rows || f.page > 1 { label(mut v, "page", "Page ${f.page}", words(12.0, MONO, c.soft)) }
+            if f.matches > 0 {
+                let first = (f.page - 1) * FIT_PAGE_SIZE + 1
+                let text = if f.matches <= FIT_PAGE_SIZE { count(f.matches, "game", "games") } else { "$first–${first + f.listings.len() - 1} of ${f.matches}" }
+                label(mut v, "range", text, words(12.0, MONO, c.soft))
+            } else if f.has_rows || f.page > 1 { label(mut v, "page", "Page ${f.page}", words(12.0, MONO, c.soft)) }
             if f.has_rows { fit_button(mut v, c, "next", "Next", 64.0, line_style(c), .Page { by: 1 }) }
         }
     }
@@ -187,6 +207,26 @@ priv fn fit_file(mut v: ui.View<Msg>, c: Ink, file: FitChoice, here: bool) {
     }
 }
 
+priv fn fit_auto_choice(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let problem = fit_auto_problem(s)
+    let on = s.fit.auto_install
+    if !problem.is_empty() && !on {
+        fit_text(mut v, "unavailable", problem, words(13.5, REGULAR, c.soft))
+        return
+    }
+    v.row("auto", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 8.0), style: v.style(ringed(c, quiet_style(c))) }) { mut v =>
+        v.on_click(.Fit { msg: .AutoInstall })
+        v.on_key(.Enter, ui.Mods {}, .Fit { msg: .AutoInstall })
+        v.on_key(.Space, ui.Mods {}, .Fit { msg: .AutoInstall })
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_SWITCH)
+        fit_tick(mut v, c, on)
+        v.col("choice", ui.Box { gap: 4.0 }) { mut v =>
+            label(mut v, "title", "Install after download and add to library", words(14.0, SEMIBOLD, c.ink))
+            fit_text(mut v, "trust", "Only choose this if you trust the installer. It runs with default options in Wine and can access your files.", words(13.0, REGULAR, c.soft))
+        }
+    }
+}
+
 priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
     v.row("destination", ui.Box { gap: 16.0, align: .Center }) { mut v =>
@@ -202,15 +242,18 @@ priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
         }
         segments(mut v, "cap", s.dark(), c, choices)
     }
+    fit_auto_choice(s, mut v, c)
     fit_rule(mut v, c)
     v.row("total", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         label(mut v, "name", "Download size", words(14.0, SEMIBOLD, c.ink))
         label(mut v, "size", size_words(f.chosen_bytes), words(12.5, MONO_MEDIUM, c.soft))
         v.space()
-        if !f.destination.trim().is_empty() && f.chosen_bytes > 0 { fit_button(mut v, c, "start", "Download", 112.0, main_style(c), .Start) }
+        if !f.destination.trim().is_empty() && f.chosen_bytes > 0 {
+            button(mut v, c, "start", if f.auto_install { "Download and install" } else { "Download" }, 34.0, main_style(c), .Fit { msg: .Start })
+        }
     }
     v.col("files", ui.Box {}) { mut v =>
-        let (first, end) = seen(s.place - 248.0, s.tall, 38.0, f.files.len(), 10)
+        let (first, end) = seen(s.place - FIT_FILES_TOP, s.tall, 38.0, f.files.len(), 10)
         if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * 38.0)) }
         for i in first..end { fit_file(mut v, c, f.files[i], i == f.file_at) }
         if end < f.files.len() { v.spacer("below", .Fill, .Fixed((f.files.len() - end).to_f32() * 38.0)) }
@@ -242,6 +285,7 @@ priv fn fit_transfer(s: S, mut v: ui.View<Msg>, c: Ink) {
         if f.cap > 0 { label(mut v, "limit", "Limit  ${fit_cap_label(f.cap)}", words(12.0, MONO, c.soft)) }
     }
     fit_text(mut v, "folder", f.folder, words(12.5, MONO, c.soft))
+    fit_auto_choice(s, mut v, c)
     if f.job == .Paused || f.job == .Failed { fit_button(mut v, c, "files", "Review files", 116.0, line_style(c), .Back) }
 }
 
@@ -269,7 +313,13 @@ pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
     if f.screen == .Browse { fit_search(s, f, mut v, c) }
     v.scroll("fit", ui.Box { h: .Fill }) { mut v =>
         if f.screen == .Browse && f.fail.is_empty() {
-            fit_grid(s, mut v, c)
+            if f.browsing || f.listings.is_empty() {
+                v.col("status", ui.Box { gap: 12.0, pad: ui.Insets.xy(GUTTER, 24.0) }) { mut v =>
+                    let text = if f.browsing { "Loading games…" } else if f.period.is_empty() { "No games found on this page." } else { "No matches in this list." }
+                    label(mut v, "message", text, words(15.0, MEDIUM, c.soft))
+                    if !f.browsing && !f.period.is_empty() { fit_button(mut v, c, "all", "Search all games", 160.0, line_style(c), .Period { name: "" }) }
+                }
+            } else { fit_grid(s, mut v, c) }
         } else {
             v.col("body", ui.Box { gap: 16.0, pad: ui.Insets { left: GUTTER, right: GUTTER, top: 8.0, bottom: 36.0 } }) { mut v =>
                 if f.confirm_reset {

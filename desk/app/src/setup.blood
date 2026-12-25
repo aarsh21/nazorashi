@@ -57,11 +57,13 @@ struct SetupChoice {
     window: bool
     store: str
     keep: bool
+    arguments: str
 }
 
 pub struct SetupRun {
     pub path: str = ""
     pub title: str = ""
+    pub auto_install: bool = false
     pub known: bool = false
     pub facts: SetupFacts = SetupFacts {}
     pub folder: str = ""
@@ -89,7 +91,10 @@ pub fn setup_doubt(f: SetupFacts) -> str {
     if f.incomplete { "Some of the files next to this setup are still downloading, so it may fail." } else { "" }
 }
 
-pub fn setup_options(r: SetupRun, window: bool) -> str { std.json.encode(SetupChoice { title: r.title.clone(), folder: if r.facts.kind == "linux" { r.facts.folder.clone() } else { "" }, window, store: r.facts.store.clone(), keep: true }) }
+pub fn setup_options(r: SetupRun, window: bool) -> str {
+    let arguments = if r.auto_install { "/SP- /SILENT /NORESTART" } else { "" }
+    std.json.encode(SetupChoice { title: r.title.clone(), folder: if r.facts.kind == "linux" { r.facts.folder.clone() } else { "" }, window, store: r.facts.store.clone(), keep: true, arguments })
+}
 
 priv fn lasted(secs: u64) -> str {
     if secs < 60 { return "$secs s" }
@@ -110,7 +115,7 @@ priv fn figures(p: SetupProgress) -> str {
 priv fn stage(r: SetupRun) -> str {
     let linux = r.facts.kind == "linux"
     match r.progress.step {
-        "setup" => if linux && !r.window { "Copying the game's files" } else { "Follow the setup window. The game joins your library when setup finishes." },
+        "setup" => if r.auto_install { "Installing with default options. If setup asks a question, answer it in the Wine window." } else if linux && !r.window { "Copying the game's files" } else { "Follow the setup window. The game joins your library when setup finishes." },
         "finish" => "Finishing",
         _ => if linux { "Starting the installer" } else { "Preparing the game's Windows folder" },
     }

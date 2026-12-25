@@ -202,7 +202,8 @@ priv fn add_program(mut s: S, path: str) {
     let source = if s.install.setup.facts.store.is_empty() { "Installed" } else { s.install.setup.facts.store.clone() }
     let title = if r.title.is_empty() { s.install.setup.title.clone() } else { r.title.clone() }
     let same = path == r.best
-    let one = Find { source, title, path: path.clone(), prefix: r.prefix.clone(), cover: "", launch: if same { r.launch.clone() } else { "" }, cwd: if same { r.cwd.clone() } else { "" } }
+    let cover = if s.fit.installable() && s.install.setup.path == s.fit.setup { s.fit.covers.get_cloned(s.fit.listing_at) ?? "" } else { "" }
+    let one = Find { source, title, path: path.clone(), prefix: r.prefix.clone(), cover, launch: if same { r.launch.clone() } else { "" }, cwd: if same { r.cwd.clone() } else { "" } }
     s.install.running = s.install.setup.path.clone()
     s.install.setup.progress.step = "finish"
     s.install.landing = path.clone()
@@ -211,6 +212,11 @@ priv fn add_program(mut s: S, path: str) {
 
 priv fn landed(mut s: S) {
     if s.install.landing.is_empty() { return }
+    if s.fit.installable() && s.install.setup.path == s.fit.setup {
+        fit_clear_job(mut s)
+        s.fit.screen = .Browse
+        fit_save(mut s)
+    }
     s.install.landing = ""
     s.install.running = ""
     s.install.programs = []
@@ -234,7 +240,7 @@ priv fn start_setup(mut s: S, path: str) {
     let whole = if file.starts_with("~/") { "${s.install.home}${file[1..file.len()]}" } else { "$file" }
     s.install.programs = []
     s.install.problem = ""
-    let title = if whole == s.fit.setup && !s.fit.title.is_empty() { s.fit.title.clone() } else { setup_title(whole) }
+    let title = if whole == s.fit.setup && !s.fit.title.is_empty() { fit_game_title(s.fit.title) } else { setup_title(whole) }
     s.install.setup = SetupRun { path: whole.clone(), title }
     read_setup(mut s)
 }
@@ -404,6 +410,7 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             if here {
                 s.query = ""
                 s.only_favorites = false
+                s.collection = ""
             }
             for g in games { if g.path == path { if here { s.selected = g.id.clone() } else { s.say("${g.title} is in your library", false) } } }
             s.take_games(move games)
@@ -434,6 +441,15 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             if fill { s.install.setup.folder = short(s, f.folder) }
             s.install.setup.facts = f
             s.install.setup.known = true
+            if s.install.setup.auto_install {
+                let facts = s.install.setup.facts
+                if path == s.fit.setup && s.fit.installable() && facts.kind == "windows" && facts.bytes > 0 && s.install.total == 0 && setup_wall(facts).is_empty() && setup_doubt(facts).is_empty() {
+                    run_setup(mut s, false)
+                } else {
+                    s.install.setup.auto_install = false
+                    s.say("Check the setup in Add games before installing.", true)
+                }
+            }
         },
         .Ticked => {
             s.install.watching = false

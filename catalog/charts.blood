@@ -1,0 +1,58 @@
+namespace catalog
+
+@derive(std.Json)
+struct ChartPost {
+    slug: str
+    class_list: Vec<str>
+}
+
+fn chart_rows(page: str, heading: str, limit: u64) -> Vec<Listing> {
+    let rows: Vec<Listing> = []
+    let seen = Set.new<str>()
+    for widget in page.split("<div class=\"jetpack_top_posts_widget\">") {
+        let title = entities(between(widget, "class=\"widgettitle\">", "</h2>"))
+        if title != heading { continue }
+        let .Some(grid) = find_div(widget, 0, "widgets-grid-layout") else { break }
+        let .Some(end) = div_close(widget, grid) else { break }
+        let items = widget[grid..end].clone().split("class=\"widget-grid-view-image\"")
+        for rank in 1..std.num.min(items.len(), limit + 1) {
+            let link = between(items[rank], "<a ", ">")
+            let url = attribute(link, "href")
+            let name = collapse_space(attribute(link, "title"))
+            if slug(url).is_empty() || name.is_empty() || name.len() > 512 || !seen.insert(url.clone()) { continue }
+            let image = attribute(between(items[rank], "<img ", ">"), "src")
+            let cover = image.split("?")[0].replace("https://i0.wp.com/", "https://")
+            if cover_key(cover).is_empty() { cover = "" }
+            rows.push(Listing { title: name, url, cover, rank, date: "", genre: "", packed: 0, original: 0 })
+        }
+        break
+    }
+    rows
+}
+
+fn chart(heading: str, limit: u64) -> Vec<Listing> needs { std.sys.Process } {
+    let path = if limit == 150 { "popular-repacks-of-the-year" } else { "pop-repacks" }
+    let rows = chart_rows(fetch("https://fitgirl-repacks.site/$path/"), heading, limit)
+    if rows.is_empty() { return [] }
+    let requests: Vec<std.sys.Command> = []
+    let start: u64 = 0
+    while start < rows.len() {
+        let end = std.num.min(start + 50, rows.len())
+        let names = std.text.join([slug(rows[i].url) for i in start..end], ",")
+        requests.push(request("https://fitgirl-repacks.site/wp-json/wp/v2/posts?slug=$names&per_page=50&_fields=slug,class_list", 12))
+        start = end
+    }
+    let replies = std.sys.run_capture_batch(requests, 3) catch { std.sys.IoError { .. } => return [] }
+    let games = Set.new<str>()
+    for reply in replies {
+        if !(reply.status is .Code(0)) { return [] }
+        let text = std.text.from_utf8_slice(reply.stdout) catch { std.Malformed { .. } => return [] }
+        let posts = std.json.decode<Vec<ChartPost>>(text) catch { std.json.Bad { .. } => return [] }
+        for post in posts {
+            if post.class_list.contains("category-lossless-repack") && !post.class_list.contains("tag-adult") {
+                let _ = games.insert(post.slug.clone())
+            }
+        }
+    }
+    [row.clone() for row in rows if games.contains(slug(row.url))]
+}

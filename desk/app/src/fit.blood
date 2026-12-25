@@ -4,6 +4,7 @@ const FIT_CAP_MAX: u64 = 2_097_151
 const FIT_FILES_MAX: u64 = 4096
 const FIT_INDEX_MAX: u64 = 1_000_000
 const FIT_PATH_MAX: u64 = 1024
+pub const FIT_PAGE_SIZE: u64 = 20
 const FIT_STOP_GRACE_NS: u64 = 3_000_000_000
 const FIT_PROGRESS_STEP_NS: u64 = 250_000_000
 pub const FIT_MARKER: str = ".nazorashi-job"
@@ -40,12 +41,36 @@ pub fn fit_optional_path(path: str) -> bool {
 
 pub fn fit_setup_path(path: str) -> bool { fold(base_name(path)) == "setup.exe" }
 
+pub fn fit_auto_problem(s: S) -> str {
+    if !s.install.running.is_empty() || s.install.total > 0 || !s.install.setup.path.is_empty() || !s.install.programs.is_empty() {
+        return "Finish the current setup or import first. You can still download the files."
+    }
+    if s.doctor_known && s.doctor.runners.is_empty() { return "Install Wine or set up Proton in Settings before installing this game." }
+    let setups: u64 = 0
+    for file in s.fit.files {
+        if file.selected && fit_setup_path(file.path) { setups += 1 }
+    }
+    if setups != 1 { return "Check the setup files after downloading. Automatic install needs a single setup.exe." }
+    ""
+}
+
 pub fn fit_abs_path(path: str) -> bool {
     if path.is_empty() || path.len() > 4096 || !path.starts_with("/") || path == "/" { return false }
     for c in path.chars() {
         if c < 32 || c == 127 || c == '\\' { return false }
     }
     std.path.normalize(path) == path
+}
+
+pub fn fit_game_title(title: str) -> str {
+    let end = title.len()
+    for sep in [" – v", " - v", ", v", " – Build ", " - Build ", ", Build ", " + All DLC", " + DLC", " + Bonus "] {
+        let at = title.find(sep) catch { NotFound => continue }
+        let next = at + sep.len()
+        if !sep.starts_with(" + ") && (next == title.len() || !std.text.is_ascii_digit(title.byte(next))) { continue }
+        if at > 0 && at < end { end = at }
+    }
+    title[0..end].trim().clone()
 }
 
 pub fn fit_folder_slug(title: str) -> str {
@@ -207,6 +232,7 @@ priv fn fit_pick(mut s: S, at: u64) {
         s.fit.magnet = ""
         s.fit.resolving = false
         s.fit.agree = false
+        s.fit.auto_install = false
         s.fit.files = []
         s.fit.file_at = 0
         s.fit.chosen_bytes = 0
@@ -246,11 +272,49 @@ priv fn fit_show_shot(mut s: S, at: u64) {
     if fit_local(path) { s.want(fit_shot_big_key(path), path, 1280, 720) }
 }
 
+priv fn fit_show_page(mut s: S, move rows: Vec<FitListing>, more: bool) {
+    s.fit.browsing = false
+    s.fit.has_rows = more
+    s.fit.listing_at = 0
+    for i in 0..rows.len() {
+        if rows[i].url == s.fit.selected { s.fit.listing_at = i; break }
+    }
+    if s.fit.screen == .Browse && s.fit.job == .None {
+        s.fit.fail = ""
+        if s.fit.listing_at < rows.len() && rows[s.fit.listing_at].url == s.fit.selected {
+            s.fit.title = rows[s.fit.listing_at].title.clone()
+        } else {
+            let title = if rows.is_empty() { "" } else { rows[0].title.clone() }
+            let url = if rows.is_empty() { "" } else { rows[0].url.clone() }
+            fit_clear_job(mut s)
+            s.fit.title = title
+            s.fit.selected = url
+        }
+    }
+    s.fit.listings = move rows
+    s.fit.covers = Vec.filled(s.fit.listings.len(), "")
+    fit_request_covers(mut s)
+}
+
+priv fn fit_chart_page(mut s: S) {
+    let rows = [row.clone() for row in s.fit.chart if matches(row.title, s.fit.active)]
+    s.fit.matches = rows.len()
+    let start = std.num.min((s.fit.page - 1) * FIT_PAGE_SIZE, rows.len())
+    let end = std.num.min(start + FIT_PAGE_SIZE, rows.len())
+    fit_show_page(mut s, rows.slice(start, end), end < rows.len())
+}
+
 priv fn fit_browse(mut s: S) {
     s.fit.browse_serial += 1
     s.fit.browsing = true
     s.fit.fail = ""
+    s.fit.has_rows = false
     let serial = s.fit.browse_serial
+    if !s.fit.period.is_empty() {
+        if !s.fit.chart.is_empty() { fit_chart_page(mut s); return }
+        s.tool(.Fit { tag: .Browse { serial } }, ["catalog", "chart", s.fit.period.clone()])
+        return
+    }
     let query = s.fit.active.clone()
     let page = s.fit.page
     s.tool(.Fit { tag: .Browse { serial } }, ["catalog", "browse", query, "$page"])
@@ -261,7 +325,7 @@ priv fn fit_request_covers(mut s: S) {
     let serial = s.fit.cover_serial
     let urls: Vec<str> = []
     let any = false
-    let n = std.num.min(s.fit.listings.len(), 20)
+    let n = std.num.min(s.fit.listings.len(), FIT_PAGE_SIZE)
     for i in 0..n {
         let cover = s.fit.listings[i].cover.clone()
         if fit_catalog_url(cover) {
@@ -594,6 +658,7 @@ priv fn fit_cancel(mut s: S) {
 
 priv fn fit_clear_job(mut s: S) {
     s.fit.job = .None
+    s.fit.auto_install = false
     s.fit.progress = FitProgress {}
     s.fit.pausing = false
     s.fit.folder = ""
@@ -678,14 +743,25 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
             s.scroll_to = .Some(0.0)
             fit_browse(mut s)
         },
-        .Latest => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Clear => if s.fit.job == .None && s.fit.screen == .Browse {
             s.fit.query = ""
             s.fit.active = ""
             s.fit.page = 1
             s.scroll_to = .Some(0.0)
             fit_browse(mut s)
         },
-        .Page { by } => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Period { name } => if s.fit.job == .None && s.fit.screen == .Browse {
+            if s.fit.period != name {
+                s.fit.period = name
+                s.fit.chart = []
+                s.fit.matches = 0
+            }
+            s.fit.active = s.fit.query.trim().clone()
+            s.fit.page = 1
+            s.scroll_to = .Some(0.0)
+            fit_browse(mut s)
+        },
+        .Page { by } => if s.fit.job == .None && s.fit.screen == .Browse && !s.fit.browsing {
             let target = s.fit.page.to_i64() + by
             if target < 1 || target > 10000 { return }
             if by > 0 && !s.fit.has_rows { return }
@@ -697,13 +773,13 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
         .Pick { at } => if s.fit.job == .None && s.fit.screen == .Browse {
             fit_pick(mut s, at)
         },
-        .Open { at } => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Open { at } => if s.fit.job == .None && s.fit.screen == .Browse && !s.fit.browsing {
             if at < s.fit.listings.len() {
                 fit_pick(mut s, at)
                 fit_detail_start(mut s)
             }
         },
-        .OpenHere => if s.fit.job == .None && s.fit.screen == .Browse {
+        .OpenHere => if s.fit.job == .None && s.fit.screen == .Browse && !s.fit.browsing {
             if s.fit.listing_at < s.fit.listings.len() {
                 fit_pick(mut s, s.fit.listing_at)
                 fit_detail_start(mut s)
@@ -775,7 +851,7 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
             if target >= 0 && target.to_u64() < s.fit.files.len() {
                 s.fit.file_at = target.to_u64()
                 s.by_key = true
-                let top = 248.0 + 38.0 * s.fit.file_at.to_f32()
+                let top = FIT_FILES_TOP + 38.0 * s.fit.file_at.to_f32()
                 fit_keep_row(mut s, top, 38.0, s.tall - 164.0)
             }
         },
@@ -787,6 +863,9 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
         .Cap { kib } => if s.fit.screen == .Files {
             s.fit.cap = std.num.min(kib, FIT_CAP_MAX)
             s.fit.fail = ""
+        },
+        .AutoInstall => if s.fit.screen == .Files || s.fit.screen == .Download {
+            s.fit.auto_install = !s.fit.auto_install && fit_auto_problem(s).is_empty()
         },
         .Start => if s.fit.screen == .Files {
             s.fit.confirm_reset = false
@@ -904,7 +983,7 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
                 s.fit.title = s.fit.listings[at].title.clone()
                 s.fit.browse_place = keep_place
             }
-            s.scroll_to = .Some(0.0)
+            s.scroll_to = .Some(keep_place)
             fit_save(mut s)
             if s.fit.listings.is_empty() && !s.fit.browsing { fit_browse(mut s) }
         },
@@ -928,55 +1007,18 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
                 if browsing { s.fit.fail = "The game list couldn't be read. Try again." }
                 return
             }
-            let rows = page.rows
-            s.fit.has_rows = page.has_rows
-            let at: u64 = 0
-            let kept = false
-            for i in 0..rows.len() {
-                if rows[i].url == s.fit.selected {
-                    at = i
-                    kept = true
-                    break
-                }
-            }
-            if browsing {
-                s.fit.fail = ""
-                if kept {
-                    s.fit.listing_at = at
-                    s.fit.title = rows[at].title.clone()
-                } else if s.fit.detail.is_none() && s.fit.magnet.is_empty() {
-                    if !s.fit.selected.is_empty() {
-                        s.fit.files = []
-                        s.fit.file_at = 0
-                        s.fit.chosen_bytes = 0
-                        s.fit.agree = false
-                    }
-                    if rows.is_empty() {
-                        s.fit.listing_at = 0
-                        s.fit.selected = ""
-                        s.fit.title = ""
-                    } else {
-                        s.fit.listing_at = 0
-                        s.fit.selected = rows[0].url.clone()
-                        s.fit.title = rows[0].title.clone()
-                    }
-                } else if !rows.is_empty() {
-                    s.fit.listing_at = 0
-                }
-            } else if kept {
-                s.fit.listing_at = at
+            if s.fit.period.is_empty() {
+                fit_show_page(mut s, page.rows, page.has_rows)
             } else {
-                s.fit.listing_at = 0
+                s.fit.chart = page.rows
+                fit_chart_page(mut s)
             }
-            s.fit.listings = rows
-            s.fit.covers = Vec.filled(s.fit.listings.len(), "")
-            fit_request_covers(mut s)
         },
         .Covers { serial } => {
             if serial != s.fit.cover_serial || !ok { return }
             let got = (try std.json.decode<Vec<str>>(out)).ok()
             let .Some(paths) = move got else { return }
-            let n = std.num.min(std.num.min(paths.len(), s.fit.covers.len()), 20)
+            let n = std.num.min(std.num.min(paths.len(), s.fit.covers.len()), FIT_PAGE_SIZE)
             for i in 0..n {
                 let path = paths[i].clone()
                 if fit_local(path) {
@@ -1031,6 +1073,7 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             let changed = !s.fit.magnet.is_empty() && s.fit.magnet != magnet
             s.fit.magnet = magnet
             if changed {
+                s.fit.auto_install = false
                 s.fit.files = []
                 s.fit.file_at = 0
                 s.fit.chosen_bytes = 0
@@ -1105,7 +1148,7 @@ pub fn fit_done(mut s: S, token: u64, code: u8, out: str, wrong: str) {
     s.fit.pausing = false
     if code == 0 {
         let setup = out.trim().clone()
-        let good = fit_abs_path(setup) && (s.fit.folder.is_empty() || setup.starts_with("${s.fit.folder}/"))
+        let good = fit_abs_path(setup) && fit_abs_path(s.fit.folder) && setup.starts_with("${s.fit.folder}/") && fit_setup_path(setup)
         if !good {
             s.fit.job = .Failed
             s.fit.fail = "The download finished without a usable setup file. Retry the download."
@@ -1125,8 +1168,20 @@ pub fn fit_done(mut s: S, token: u64, code: u8, out: str, wrong: str) {
             s.fit.progress.done = s.fit.progress.total
         }
         s.fit.screen = .Done
-        s.scroll_to = .Some(0.0)
+        if s.tab == .Install && s.install.place == .FitGirl { s.scroll_to = .Some(0.0) }
         fit_save(mut s)
+        if s.fit.auto_install {
+            s.fit.auto_install = false
+            let problem = fit_auto_problem(s)
+            if !problem.is_empty() {
+                s.fit.fail = problem
+                s.say("Download complete. Review setup in FitGirl.", true)
+                return
+            }
+            s.install.place = .Setup
+            install_update(mut s, .Setup { path: s.fit.setup.clone() })
+            s.install.setup.auto_install = true
+        }
         return
     }
     if code == 3 {

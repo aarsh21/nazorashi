@@ -10,8 +10,23 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() < 2 || args.len() > 4 {
-            std.sys.Stdio.eprintln("Expected search QUERY [PAGE] [FILTER], browse QUERY [PAGE] [FILTER], covers JSON, details URL, open URL, resolve URL or magnet URL.")
+            std.sys.Stdio.eprintln("Expected search QUERY [PAGE] [FILTER], browse QUERY [PAGE] [FILTER], chart PERIOD, covers JSON, details URL, open URL, resolve URL or magnet URL.")
             return 2
+        }
+        if args[0] == "chart" && args.len() == 2 {
+            let rows = match args[1] {
+                "today" => chart("Today’s Most Popular Repacks", 10),
+                "week" => chart("Most Popular Repacks of the Week", 30),
+                "month" => chart("Most Popular Repacks of the Month", 50),
+                "year" => chart("Top 150 Repacks of the Year", 150),
+                _ => { std.sys.Stdio.eprintln("Choose today, week, month or year."); return 2 },
+            }
+            if rows.is_empty() {
+                std.sys.Stdio.eprintln("Couldn’t load the rankings. Check your connection and try again.")
+                return 1
+            }
+            std.sys.Stdio.write_out(std.json.encode(SearchPage { rows, has_rows: false })) catch { std.sys.IoError { .. } => return 1 }
+            return 0
         }
         if args[0] == "search" || args[0] == "search-page" || args[0] == "browse" {
             let paginated = args[0] != "search"

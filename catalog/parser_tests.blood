@@ -1,5 +1,21 @@
 namespace catalog
 
+test "charts keep source ranks and use only the requested grid and allowed hosts" {
+    let page = """
+        <div class="jetpack_top_posts_widget"><h2 class="widgettitle">Week</h2><div class="widgets-grid-layout"></div></div>
+        <div class="jetpack_top_posts_widget"><h2 class="widgettitle">Today&#8217;s games</h2><div class='widgets-grid-layout no-grav'>
+        <div class="widget-grid-view-image"><a href="https://other.test/bad/" title="Bad"></a></div>
+        <div class="widget-grid-view-image"><a href="https://fitgirl-repacks.site/one/" title="A &amp; B"><img src="https://i0.wp.com/i3.imageban.ru/out/2026/10/25/abcdef0123456789abcdef0123456789.jpg?resize=150"></a></div>
+        <div class="widget-grid-view-image"><a href="https://fitgirl-repacks.site/one/" title="Duplicate"></a></div>
+        <div class="widget-grid-view-image"><a href="https://fitgirl-repacks.site/two/" title="Two"><img src="https://i0.wp.com/other.test/img.jpg"></a></div>
+        </div></div><div class="widget-grid-view-image"><a href="https://fitgirl-repacks.site/extra/" title="Extra"></a></div>
+    """
+    let rows = chart_rows(page, "Today’s games", 10)
+    assert rows.len() == 2 && rows[0].rank == 2 && rows[1].rank == 4
+    assert rows[0].title == "A & B" && rows[0].cover == "https://i3.imageban.ru/out/2026/10/25/abcdef0123456789abcdef0123456789.jpg"
+    assert rows[1].cover.is_empty() && chart_rows(page, "Month", 50).is_empty()
+}
+
 test "only valid first-party repack listings survive" {
     let body = """
         <article id="post-12" class="category-lossless-repack">

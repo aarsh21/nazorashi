@@ -9,6 +9,7 @@ struct Listing {
     genre: str
     packed: u64
     original: u64
+    rank: u64 = 0
 }
 
 @derive(std.Json)
