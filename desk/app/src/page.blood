@@ -194,6 +194,7 @@ priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
             v.space()
             let name = v.style(fitting(g.title, words(title_size(g.title, s.wide, if s.wide < 1000.0 { 60.0 } else { 80.0 }), SERIF, c.ink)))
             v.text_box("title", g.title, .Fill, .Hug, name)
+            v.describe(0, SAYS_HEADING)
             label(mut v, "meta", meta_of(s, g), words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(8.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>

@@ -6,6 +6,7 @@ priv fn fit_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, sty
 
 priv fn fit_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     v.text_box(key, text, .Fill, .Hug, v.style(fitting(text, style)))
+    if style.font.face == SERIF { v.describe(0, SAYS_HEADING) }
 }
 
 priv fn fit_field(c: Ink, mono: bool) -> ui.Style {
@@ -26,6 +27,7 @@ priv fn fit_tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
         border_w: if on { 0.0 } else { 1.5 }, border: .Some(c.soft),
     })
     v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.decorative()
         if on { label(mut v, "on", "✓", words(12.0, BOLD, c.on_trace)) }
     }
 }
@@ -157,7 +159,7 @@ priv fn fit_peers(f: FitState, mut v: ui.View<Msg>, c: Ink) {
         v.on_click(.Fit { msg: .Agree })
         v.on_key(.Space, ui.Mods {}, .Fit { msg: .Agree })
         v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Agree })
-        v.describe_switch(f.agree)
+        v.describe(if f.agree { ui.CHECKED } else { 0 }, SAYS_SWITCH)
         fit_tick(mut v, c, f.agree)
         label(mut v, "confirm", "I have permission to download and share these files.", words(14.0, MEDIUM, c.ink))
     }
@@ -174,7 +176,7 @@ priv fn fit_file(mut v: ui.View<Msg>, c: Ink, file: FitChoice, here: bool) {
             v.on_click(.Fit { msg: .File { index: file.index } })
             v.on_key(.Enter, ui.Mods {}, .Fit { msg: .File { index: file.index } })
             v.on_key(.Space, ui.Mods {}, .Fit { msg: .File { index: file.index } })
-            v.describe_switch(file.selected)
+            v.describe(if file.selected { ui.CHECKED } else { 0 }, SAYS_SWITCH)
             fit_tick(mut v, c, file.selected)
         } else { v.spacer("indent", .Fixed(18.0), .Fixed(18.0)) }
         let path = v.style(fitting(file.path, words(12.5, MONO, if file.selected { c.ink } else { c.soft })))

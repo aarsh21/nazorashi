@@ -1,0 +1,289 @@
+namespace desk
+
+const BUS_CHUNK: u64 = 16384
+const BUS_MOST: u64 = 4194304
+const BUS_HELLO: str = "AUTH EXTERNAL\r\nDATA\r\nBEGIN\r\n"
+const BUS_NAME: str = "org.freedesktop.DBus"
+const BUS_PATH: str = "/org/freedesktop/DBus"
+
+pub const MAIL_CALL: u8 = 1
+pub const MAIL_REPLY: u8 = 2
+pub const MAIL_ERROR: u8 = 3
+pub const MAIL_SIGNAL: u8 = 4
+
+pub struct Mail {
+    pub kind: u8 = 0
+    pub quiet: bool = false
+    pub serial: u32 = 0
+    pub answers: u32 = 0
+    pub path: str = ""
+    pub face: str = ""
+    pub member: str = ""
+    pub sender: str = ""
+    pub to: str = ""
+    pub error: str = ""
+    pub signature: str = ""
+    pub body: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub at: u64 = 0
+}
+
+pub struct Bus {
+    pub raw: i32 = -1
+    greeted: bool = false
+    serial: u32 = 0
+    inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    outbox: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn wire_pad(mut b: std.bytes.Bytes, to: u64) { while b.len() % to != 0 { b.push_byte(0) } }
+
+pub fn wire_u32(mut b: std.bytes.Bytes, v: u32) {
+    wire_pad(mut b, 4)
+    b.push_u32_le(v)
+}
+
+pub fn wire_i32(mut b: std.bytes.Bytes, v: i32) { wire_u32(mut b, v.to_u32()) }
+
+pub fn wire_text(mut b: std.bytes.Bytes, text: str) {
+    wire_u32(mut b, text.len().to_u32())
+    b.push_str(text)
+    b.push_byte(0)
+}
+
+pub fn wire_kind(mut b: std.bytes.Bytes, kind: str) {
+    b.push_byte(kind.len().to_u8())
+    b.push_str(kind)
+    b.push_byte(0)
+}
+
+pub fn wire_list(mut b: std.bytes.Bytes, each: u64, fill: |mut std.bytes.Bytes| -> ()) {
+    wire_u32(mut b, 0)
+    let size_at = b.len() - 4
+    wire_pad(mut b, each)
+    let start = b.len()
+    fill(mut b)
+    b.put_u32_le(size_at, (b.len() - start).to_u32())
+}
+
+priv fn padded(at: u64, to: u64) -> u64 { (at + to - 1) / to * to }
+
+pub fn Mail.u32(mut m: Mail) -> u32 {
+    let at = padded(m.at, 4)
+    m.at = at + 4
+    if at + 4 > m.body.len() { 0 } else { std.bytes.load_u32_le(m.body.view_of(), at) }
+}
+
+pub fn Mail.i32(mut m: Mail) -> i32 { m.u32().to_i32() }
+
+pub fn Mail.text(mut m: Mail) -> str {
+    let size = m.u32().to_u64()
+    let from = m.at
+    m.at = from + size + 1
+    if m.at > m.body.len() { "" } else { m.body.to_str_range(from, from + size) ?? "" }
+}
+
+pub fn Mail.kind_text(mut m: Mail) -> str {
+    if m.at >= m.body.len() { return "" }
+    let size = m.body.byte(m.at).to_u64()
+    let from = m.at + 1
+    m.at = from + size + 1
+    if m.at > m.body.len() { "" } else { m.body.to_str_range(from, from + size) ?? "" }
+}
+
+pub fn Mail.struct_start(mut m: Mail) { m.at = padded(m.at, 8) }
+
+priv fn field(mut b: std.bytes.Bytes, code: u8, kind: str, text: str) {
+    if text.is_empty() { return }
+    wire_pad(mut b, 8)
+    b.push_byte(code)
+    wire_kind(mut b, kind)
+    if kind == "g" { wire_kind(mut b, text) } else { wire_text(mut b, text) }
+}
+
+pub fn wire_mail(m: Mail) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("l")
+    b.push_byte(m.kind)
+    b.push_byte(if m.quiet { 1 } else { 0 })
+    b.push_byte(1)
+    b.push_u32_le(m.body.len().to_u32())
+    b.push_u32_le(m.serial)
+    wire_list(mut b, 8) { mut b =>
+        field(mut b, 1, "o", m.path)
+        field(mut b, 2, "s", m.face)
+        field(mut b, 3, "s", m.member)
+        field(mut b, 4, "s", m.error)
+        if m.answers > 0 {
+            wire_pad(mut b, 8)
+            b.push_byte(5)
+            wire_kind(mut b, "u")
+            wire_u32(mut b, m.answers)
+        }
+        field(mut b, 6, "s", m.to)
+        field(mut b, 8, "g", m.signature)
+    }
+    wire_pad(mut b, 8)
+    b.push_bytes(m.body.view_of())
+    b
+}
+
+pub fn read_mail(bytes: [u8]) -> Option<(Mail, u64)> {
+    if bytes.len < 16 { return .None }
+    let body = std.bytes.load_u32_le(bytes, 4).to_u64()
+    let fields = std.bytes.load_u32_le(bytes, 12).to_u64()
+    let start = padded(16 + fields, 8)
+    if bytes[0] != 'l' || body > BUS_MOST || fields > BUS_MOST { return .Some((Mail {}, 0)) }
+    if bytes.len < start + body { return .None }
+    let head = Mail { at: 16 }
+    head.body.push_bytes(bytes[0..16 + fields])
+    let m = Mail { kind: bytes[1], quiet: (bytes[2] & 1) == 1, serial: std.bytes.load_u32_le(bytes, 8) }
+    while head.at < head.body.len() {
+        head.struct_start()
+        if head.at >= head.body.len() { break }
+        let code = head.body.byte(head.at)
+        head.at += 1
+        let kind = head.kind_text()
+        let (text, number) = match kind { "s" | "o" => (head.text(), 0u32), "g" => (head.kind_text(), 0u32), "u" => ("", head.u32()), _ => return .Some((Mail {}, 0)) }
+        match code {
+            1 => m.path = text,
+            2 => m.face = text,
+            3 => m.member = text,
+            4 => m.error = text,
+            5 => m.answers = number,
+            7 => m.sender = text,
+            8 => m.signature = text,
+            _ => {},
+        }
+    }
+    m.body.push_bytes(bytes[start..start + body])
+    .Some((m, start + body))
+}
+
+pub fn bus_socket(address: str) -> str {
+    for one in address.split(";") {
+        if !one.starts_with("unix:") { continue }
+        for part in one.replace("unix:", "").split(",") {
+            if part.starts_with("path=/") && !part.contains("%") { return part["path=".len()..part.len()].clone() }
+        }
+    }
+    ""
+}
+
+pub fn Bus.open(mut b: Bus, address: str) -> bool needs { std.os.Libc } {
+    b.close()
+    let path = bus_socket(address)
+    if path.is_empty() { return false }
+    let fd = std.os.unix_connect_nonblocking(path) catch { std.os.Errno { .. } => return false }
+    b.raw = std.os.into_raw(move fd)
+    b.outbox.push_byte(0)
+    b.outbox.push_str(BUS_HELLO)
+    true
+}
+
+pub fn Bus.close(mut b: Bus) needs { std.os.Libc } {
+    if b.raw >= 0 { std.os.close_quiet(std.os.from_raw(b.raw)) }
+    b = Bus {}
+}
+
+pub fn Bus.send(mut b: Bus, m: Mail) -> u32 {
+    if b.raw < 0 { return 0 }
+    b.serial += 1
+    let out = wire_mail(Mail { serial: b.serial, body: m.body.clone(), kind: m.kind, quiet: m.quiet, answers: m.answers, path: m.path.clone(), face: m.face.clone(), member: m.member.clone(), to: m.to.clone(), error: m.error.clone(), signature: m.signature.clone() })
+    b.outbox.push_bytes(out.view_of())
+    b.serial
+}
+
+pub fn Bus.hello(mut b: Bus) -> u32 { b.send(Mail { kind: MAIL_CALL, to: BUS_NAME, path: BUS_PATH, face: BUS_NAME, member: "Hello" }) }
+
+pub fn Bus.waiting(b: Bus) -> bool { b.raw >= 0 && !b.outbox.is_empty() }
+
+pub fn Bus.flush(mut b: Bus) needs { std.os.Libc } {
+    while b.waiting() {
+        let fd = std.os.from_raw(b.raw)
+        let sent: Result<u64, std.os.Errno> = try { std.os.send(fd, b.outbox.view_of())? }
+        let _ = std.os.into_raw(move fd)
+        match sent {
+            .Ok(n) => b.outbox.consume(n),
+            .Err(e) => {
+                if e.code != std.os.EAGAIN || b.outbox.len() > BUS_MOST { b.close() }
+                return
+            },
+        }
+    }
+}
+
+priv fn Bus.greet(mut b: Bus) {
+    while !b.greeted {
+        let end = b.inbox.len()
+        for i in 0..b.inbox.len() { if end == b.inbox.len() && b.inbox.byte(i) == '\n' { end = i } }
+        if end == b.inbox.len() { return }
+        b.greeted = end >= 2 && b.inbox.byte(0) == 'O' && b.inbox.byte(1) == 'K'
+        b.inbox.consume(end + 1)
+    }
+}
+
+pub fn Bus.read(mut b: Bus, wait_ms: i32) -> Vec<Mail> needs { std.os.Libc } {
+    let out: Vec<Mail> = []
+    if b.raw < 0 { return out }
+    let batch = std.os.poll_batch(b.raw, 1)
+    let ready = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), wait_ms) catch { std.os.Errno { .. } => 0 }
+    if ready <= 0 { return out }
+    let buffer: [u8; 16384] = [0u8; 16384]
+    loop {
+        let got = std.os.Libc.read(b.raw, mut buffer) catch {
+            std.os.Errno { code } => {
+                if code != std.os.EAGAIN { b.close() }
+                break
+            }
+        }
+        if got <= 0 {
+            b.close()
+            return out
+        }
+        b.inbox.push_bytes(buffer[0..got.to_u64()])
+        if got.to_u64() < BUS_CHUNK { break }
+    }
+    b.greet()
+    if !b.greeted { return out }
+    while read_mail(b.inbox.view_of()) is .Some(found) {
+        let (mail, size) = move found
+        if size == 0 {
+            b.close()
+            return out
+        }
+        b.inbox.consume(size)
+        out.push(move mail)
+    }
+    out
+}
+
+test "a message survives the wire and a short one waits for the rest" {
+    let body = std.bytes.Bytes.new()
+    wire_text(mut body, "héllo")
+    wire_i32(mut body, -7)
+    let sent = wire_mail(Mail { kind: MAIL_CALL, serial: 9, path: "/a/b", face: "x.y.Z", member: "Do", to: ":1.4", signature: "si", body: body.clone() })
+    assert read_mail(sent.view_range(0, sent.len() - 1)).is_none()
+    let .Some(found) = read_mail(sent.view_of()) else { assert false; return }
+    let (m, size) = move found
+    assert size == sent.len() && m.serial == 9 && m.path == "/a/b" && m.face == "x.y.Z" && m.member == "Do" && m.signature == "si"
+    assert m.text() == "héllo" && m.i32() == -7
+}
+
+test "message headers match the bytes the D-Bus specification describes" {
+    let sent = wire_mail(Mail { kind: MAIL_REPLY, serial: 2, answers: 1 })
+    let wanted: [u8; 24] = [108, 2, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 8, 0, 0, 0, 5, 1, 117, 0, 1, 0, 0, 0]
+    assert sent.len() == 24
+    for i in 0..24u64 { assert sent.byte(i) == wanted[i] }
+}
+
+test "damaged messages end the connection instead of being read" {
+    assert read_mail([66u8; 32]) is .Some(found) && found.1 == 0
+    let huge: [u8; 16] = [108, 1, 0, 1, 255, 255, 255, 255, 1, 0, 0, 0, 0, 0, 0, 0]
+    assert read_mail(huge) is .Some(found) && found.1 == 0
+}
+
+test "only a plain socket path is taken from a bus address" {
+    assert bus_socket("unix:path=/run/user/1000/bus") == "/run/user/1000/bus"
+    assert bus_socket("tcp:host=x;unix:path=/run/a,guid=12") == "/run/a"
+    assert bus_socket("unix:abstract=/tmp/x").is_empty() && bus_socket("").is_empty()
+}

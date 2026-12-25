@@ -194,3 +194,30 @@ test "choosing a game is instant from the keyboard and glides from the pointer" 
         assert scene.wants_frame_now() != by_key
     }
 }
+
+test "a screen reader hears a name for every control and a heading on every screen" {
+    let screens: u64 = 0
+    let headed: u64 = 0
+    let unnamed: u64 = 0
+    each_screen { _, scene =>
+        let all = spoken_nodes(scene.a11y)
+        screens += 1
+        if [one.id for one in all if one.role == ROLE_HEADING].len() > 0 { headed += 1 }
+        unnamed += [one.id for one in all if (one.states & IS_FOCUSABLE) != 0 && one.name.is_empty()].len()
+    }
+    assert screens == SCREENS && headed == SCREENS && unnamed == 0
+}
+
+test "a screen reader hears whether a setting is on" {
+    for on in [false, true] {
+        let s = library_of(1, "dark")
+        s.settings.big_screen = on
+        send_to(mut s, .Go { tab: .Settings })
+        let _ = fit_window(mut s, 1280.0, 860.0)
+        let all = spoken_nodes(staged(s, 1280.0, 860.0).a11y)
+        let switches = [(one.states & IS_CHECKED) != 0 for one in all if one.role == ROLE_CHECK && one.name.starts_with("Big screen")]
+        let themes = [one.name.clone() for one in all if one.role == ROLE_RADIO && (one.states & IS_CHECKED) != 0]
+        assert switches == [on]
+        assert themes.contains("Dark") && !themes.contains("Light")
+    }
+}

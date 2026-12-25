@@ -375,6 +375,7 @@ priv fn theme_tile(mut v: ui.View<Msg>, c: Ink, name: str, text: str, on: bool, 
     let look = v.style(ringed(c, ui.Style { radius: 10.0 }))
     v.col(name, ui.Box { w: .Fixed(w + 8.0), gap: 6.0, align: .Center, style: look }) { mut v =>
         v.on_click(.Theme { name: name.clone() })
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_RADIO)
         let ring = v.style(ui.Style { radius: 10.0, border_w: 2.0, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }) })
         v.col("ring", ui.Box { pad: ui.Insets.all(4.0), style: ring }) { mut v =>
             let frame = v.style(ui.Style { radius: 6.0, clip_children: true })
@@ -416,6 +417,7 @@ pub fn segments(mut v: ui.View<Msg>, key: str, dark: bool, c: Ink, parts: Vec<Pa
             let on = if dark { c.rule } else { c.raise }
             let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), pressed_bg: .Some(on), ..quiet_style(c) } } else { ui.Style { hover_bg: .Some(ui.Color.clear()), ..soft_style(c) } }
             button(mut v, c, p.key, p.text, 28.0, ui.Style { radius: 6.0, ..style }, p.msg.clone())
+            v.describe(if p.on { ui.CHECKED } else { 0 }, SAYS_RADIO)
         }
     }
 }
@@ -440,6 +442,7 @@ pub fn toggle(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: b
     let look = v.style(row_style(c))
     v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
         v.on_click(move msg)
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_SWITCH)
         named(mut v, text, note, REGULAR, c)
         switch(mut v, c, on)
     }
@@ -459,6 +462,7 @@ pub fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, face:
     let look = v.style(row_style(c))
     v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
         v.on_click(move msg)
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_RADIO)
         named(mut v, text, note, face, c)
         radio(mut v, on, c)
     }
@@ -694,6 +698,7 @@ priv fn shelf_link(s: S, mut v: ui.View<Msg>, c: Ink, shelf: Shelf, wide: bool) 
     let look = v.style(ringed(c, ui.Style { bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press), radius: 6.0 }))
     v.row(name, ui.Box { w: if wide { .Fill } else { .Hug }, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(if wide { SIDE } else { 9.0 }, 0.0), style: look }) { mut v =>
         v.on_click(.Settings { msg: .Show { shelf } })
+        if on { v.describe(ui.SELECTED, "") }
         let said = v.style(ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })
         v.text_box("text", name, .Hug, .Hug, said)
     }

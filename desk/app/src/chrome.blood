@@ -11,6 +11,7 @@ pub const ROOMY: f32 = 960.0
 pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     let id = v.style(fitting(text, style))
     v.text(key, text, id)
+    if style.font.face == SERIF { v.describe(0, SAYS_HEADING) }
 }
 
 const SINK_X: f32 = 1.5
@@ -71,6 +72,7 @@ priv fn link(mut v: ui.View<Msg>, key: str, text: str, on: bool, to: Tab, c: Ink
     let row = v.style(side_style(c, on))
     v.row(key, ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
         v.on_click(.Go { tab: to })
+        if on { v.describe(ui.SELECTED, "") }
         label(mut v, "text", text, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) })
     }
 }
@@ -132,6 +134,7 @@ priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     let row = v.style(side_style(c, open))
     v.row(g.id, ui.Box { h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
         v.on_click(.Visit { id: g.id.clone() })
+        v.describe(if open { ui.SELECTED } else { 0 }, if s.is_running(g.id) { "${g.title}, playing now" } else { "" })
         thumb(s, g, mut v, 20.0, false)
         let name = v.style(fitting(g.title, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.0, if open || near { MEDIUM } else { REGULAR }, if open || near { c.ink } else { c.soft }) }))
         v.text_box("name", g.title, .Fill, .Fixed(18.0), name)

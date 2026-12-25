@@ -1,0 +1,710 @@
+namespace desk
+
+const AT: str = "org.a11y.atspi"
+const AT_ROOT: str = "/org/a11y/atspi/accessible/root"
+const AT_FRAME: str = "/org/a11y/atspi/accessible/window"
+const AT_NODE: str = "/org/a11y/atspi/accessible/"
+const AT_REGISTRY: str = "org.a11y.atspi.Registry"
+const AT_BUS: str = "org.a11y.Bus"
+const AT_BUS_PATH: str = "/org/a11y/bus"
+const AT_STATUS: str = "org.a11y.Status"
+const PROPERTIES: str = "org.freedesktop.DBus.Properties"
+const APP_NAME: str = "Nazorashi"
+const ANSWER_MS: i32 = 2
+const ANSWER_ROUNDS: u64 = 200
+
+const ROLE_CHECK: u32 = 7
+const ROLE_FRAME: u32 = 23
+const ROLE_LABEL: u32 = 29
+const ROLE_PANEL: u32 = 39
+const ROLE_BUTTON: u32 = 43
+const ROLE_RADIO: u32 = 44
+const ROLE_APP: u32 = 75
+const ROLE_ENTRY: u32 = 79
+const ROLE_HEADING: u32 = 83
+
+const IS_ACTIVE: u64 = 1 << 1
+const IS_CHECKED: u64 = 1 << 4
+const IS_EDITABLE: u64 = 1 << 7
+const IS_ENABLED: u64 = 1 << 8
+const IS_FOCUSABLE: u64 = 1 << 11
+const IS_FOCUSED: u64 = 1 << 12
+const IS_SELECTABLE: u64 = 1 << 22
+const IS_SELECTED: u64 = 1 << 23
+const IS_SENSITIVE: u64 = 1 << 24
+const IS_SHOWING: u64 = 1 << 25
+const IS_SINGLE_LINE: u64 = 1 << 26
+const IS_VISIBLE: u64 = 1 << 30
+const IS_CHECKABLE: u64 = 1 << 41
+const IS_SEEN: u64 = IS_ENABLED | IS_SENSITIVE | IS_SHOWING | IS_VISIBLE
+
+pub const SAYS_HEADING: str = "heading"
+pub const SAYS_RADIO: str = "radio"
+pub const SAYS_SWITCH: str = "switch"
+
+@derive(Eq)
+pub struct Spoken {
+    pub id: u64
+    pub parent: u64 = 0
+    pub role: u32 = ROLE_LABEL
+    pub name: str = ""
+    pub text: str = ""
+    pub states: u64 = IS_SEEN
+    pub at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+pub struct Voice {
+    session: Bus = Bus {}
+    bus: Bus = Bus {}
+    asks: Vec<u32> = []
+    address: u32 = 0
+    hello: u32 = 0
+    embed: u32 = 0
+    own: str = ""
+    above: str = ""
+    above_path: str = ""
+    number: i32 = 0
+    ready: bool = false
+    nodes: Vec<Spoken> = []
+    window: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    focus: u64 = 0
+    caret: u64 = 0
+    active: bool = false
+    said: str = ""
+    pointed: str = ""
+}
+
+@derive(Copy, Eq)
+enum Thing { Root, Frame, Node { at: u64 }, Missing }
+
+priv fn slice_text(bytes: Vec<u8>, at: u32, size: u32) -> str {
+    let from = at.to_u64()
+    let end = from + size.to_u64()
+    if size == 0 || end > bytes.len() { return "" }
+    std.bytes.to_str(bytes.items.slice_u8(from, end)) ?? ""
+}
+
+pub fn spoken_nodes(tree: ui.engine.Access) -> Vec<Spoken> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = tree.pack_full(mut nodes, mut gone, mut bytes)
+    let places: Map<u64, (f32, f32, u64)> = Map.new()
+    let unnamed: Set<u64> = Set.new()
+    let out: Vec<Spoken> = []
+    for n in nodes {
+        let (x, y, owner) = places.lookup(n.parent) ?? (0.0, 0.0, 0)
+        let name = slice_text(bytes, n.label_at, n.label_len)
+        let value = slice_text(bytes, n.value_at, n.value_len)
+        let control = n.role == 4 || n.role == 7 || n.role == 8 || n.role == 9
+        let _ = places.insert(n.id, (x + n.x, y + n.y, if owner == 0 && control { out.len() + 1 } else { owner }))
+        if owner > 0 {
+            if unnamed.contains(owner) && !name.is_empty() {
+                let before = out[owner - 1].name.clone()
+                out[owner - 1].name = if before.is_empty() { name } else { "$before, $name" }
+            }
+            continue
+        }
+        if (name.is_empty() && value.is_empty() && !control) { continue }
+        let one = Spoken { id: n.id, parent: n.parent, at: ui.Rect { x: x + n.x, y: y + n.y, w: n.w, h: n.h } }
+        if (n.flags & ui.SELECTED) != 0 { one.states = one.states | IS_SELECTABLE | IS_SELECTED }
+        else if (n.flags & ui.SELECTABLE) != 0 { one.states = one.states | IS_SELECTABLE }
+        if n.role == 8 {
+            one.role = ROLE_ENTRY
+            one.states = one.states | IS_FOCUSABLE | IS_EDITABLE | IS_SINGLE_LINE
+            one.text = value
+            one.name = name
+            if !out.is_empty() {
+                let last = out[out.len() - 1]
+                if last.role == ROLE_LABEL && last.parent == n.parent { one.name = last.name.clone() }
+            }
+        } else if control {
+            let toggles = n.role == 9 || value == SAYS_SWITCH
+            let radio = value == SAYS_RADIO
+            one.role = if toggles { ROLE_CHECK } else if radio { ROLE_RADIO } else { ROLE_BUTTON }
+            one.states = one.states | IS_FOCUSABLE
+            if toggles || radio { one.states = one.states | IS_CHECKABLE }
+            if (n.flags & ui.CHECKED) != 0 { one.states = one.states | IS_CHECKED }
+            one.name = if toggles || radio || value.is_empty() { name } else { value }
+            if one.name.is_empty() { let _ = unnamed.insert(out.len() + 1) }
+        } else {
+            one.role = if n.role == 5 || value == SAYS_HEADING { ROLE_HEADING } else if n.role == 6 { ROLE_LABEL } else { ROLE_PANEL }
+            one.name = name
+        }
+        out.push(one)
+    }
+    out
+}
+
+priv fn letters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let scalar: u32 = c
+        out.push(scalar)
+    }
+    out
+}
+
+priv fn piece(all: Vec<u32>, from: u64, end: u64) -> str {
+    let out = ""
+    for i in from..std.num.min(end, all.len()) { out.push(std.text.from_scalar(all[i])) }
+    out
+}
+
+priv fn unit_at(all: Vec<u32>, at: u64, unit: u32) -> (u64, u64) {
+    let here = std.num.min(at, all.len())
+    if unit == 0 { return (here, std.num.min(here + 1, all.len())) }
+    if unit > 1 { return (0, all.len()) }
+    let from = here
+    let end = here
+    while from > 0 && all[from - 1] != 32 { from -= 1 }
+    while end < all.len() && all[end] != 32 { end += 1 }
+    (from, end)
+}
+
+test "a screen reader reads a letter, a word or the whole field" {
+    let all = letters("Dead Cëlls")
+    assert unit_at(all, 6, 0) == (6, 7) && unit_at(all, 6, 1) == (5, 10) && unit_at(all, 6, 3) == (0, 10) && unit_at(all, 99, 0) == (10, 10)
+    assert piece(all, 5, 99) == "Cëlls"
+}
+
+priv fn node_path(id: u64) -> str { if id == 0 { AT_FRAME.clone() } else { "$AT_NODE$id" } }
+
+priv fn Voice.thing(v: Voice, path: str) -> Thing {
+    if path == AT_ROOT { return .Root }
+    if path == AT_FRAME { return .Frame }
+    if !path.starts_with(AT_NODE) { return .Missing }
+    let id = std.num.parse_u64(path[AT_NODE.len()..path.len()]) ?? 0
+    for i in 0..v.nodes.len() { if v.nodes[i].id == id { return .Node { at: i } } }
+    .Missing
+}
+
+priv fn wire_ref(mut b: std.bytes.Bytes, name: str, path: str) {
+    wire_pad(mut b, 8)
+    wire_text(mut b, name)
+    wire_text(mut b, path)
+}
+
+priv fn Voice.states(v: Voice, thing: Thing) -> u64 {
+    match thing {
+        .Root => IS_SEEN,
+        .Frame => IS_SEEN | if v.active { IS_ACTIVE } else { 0 },
+        .Node { at } => v.nodes[at].states | if v.nodes[at].id == v.focus { IS_FOCUSED } else { 0 },
+        .Missing => 0,
+    }
+}
+
+priv fn Voice.faces(v: Voice, thing: Thing) -> Vec<str> {
+    let all: Vec<str> = ["$AT.Accessible"]
+    match thing {
+        .Root => all.push("$AT.Application"),
+        .Frame => all.push("$AT.Component"),
+        .Node { at } => {
+            all.push("$AT.Component")
+            if v.nodes[at].role == ROLE_ENTRY { all.push("$AT.Text") }
+            if (v.nodes[at].states & IS_FOCUSABLE) != 0 { all.push("$AT.Action") }
+        },
+        .Missing => {},
+    }
+    all
+}
+
+priv fn role_name(role: u32) -> str {
+    match role {
+        7 => "check box",
+        23 => "frame",
+        39 => "panel",
+        43 => "push button",
+        44 => "radio button",
+        75 => "application",
+        79 => "entry",
+        83 => "heading",
+        _ => "label",
+    }
+}
+
+priv fn Voice.role(v: Voice, thing: Thing) -> u32 {
+    match thing { .Root => ROLE_APP, .Frame => ROLE_FRAME, .Node { at } => v.nodes[at].role, .Missing => 0 }
+}
+
+priv fn Voice.child_count(v: Voice, thing: Thing) -> u64 { match thing { .Root => 1, .Frame => v.nodes.len(), _ => 0 } }
+
+priv fn Voice.wire_child(v: Voice, thing: Thing, at: u64, mut b: std.bytes.Bytes) {
+    if thing == .Root && at == 0 { wire_ref(mut b, v.own, AT_FRAME) }
+    else if thing == .Frame && at < v.nodes.len() { wire_ref(mut b, v.own, node_path(v.nodes[at].id)) }
+    else { wire_ref(mut b, "", "/org/a11y/atspi/null") }
+}
+
+priv fn variant_text(mut b: std.bytes.Bytes, text: str) {
+    wire_kind(mut b, "s")
+    wire_text(mut b, text)
+}
+
+priv fn variant_i32(mut b: std.bytes.Bytes, n: i32) {
+    wire_kind(mut b, "i")
+    wire_i32(mut b, n)
+}
+
+const FACE_PROPERTIES: [(str, str); 14] = [
+    ("Accessible", "Name"), ("Accessible", "Description"), ("Accessible", "Parent"), ("Accessible", "ChildCount"), ("Accessible", "Locale"),
+    ("Accessible", "AccessibleId"), ("Accessible", "HelpText"), ("Application", "ToolkitName"), ("Application", "Version"), ("Application", "AtspiVersion"),
+    ("Application", "Id"), ("Action", "NActions"), ("Text", "CharacterCount"), ("Text", "CaretOffset"),
+]
+
+priv fn Voice.wire_property(v: Voice, thing: Thing, name: str, mut b: std.bytes.Bytes) -> bool {
+    match name {
+        "Name" => variant_text(mut b, match thing { .Node { at } => v.nodes[at].name.clone(), _ => APP_NAME.clone() }),
+        "Parent" => {
+            wire_kind(mut b, "(so)")
+            match thing { .Root => wire_ref(mut b, v.above, v.above_path), .Frame => wire_ref(mut b, v.own, AT_ROOT), _ => wire_ref(mut b, v.own, AT_FRAME) }
+        },
+        "ChildCount" => variant_i32(mut b, v.child_count(thing).to_i32()),
+        "ToolkitName" => variant_text(mut b, APP_NAME),
+        "AtspiVersion" => variant_text(mut b, "2.1"),
+        "Id" => variant_i32(mut b, v.number),
+        "NActions" => variant_i32(mut b, 1),
+        "CharacterCount" => variant_i32(mut b, if thing is .Node { at } { letters(v.nodes[at].text).len().to_i32() } else { 0 }),
+        "CaretOffset" => variant_i32(mut b, if thing is .Node { at } && v.nodes[at].id == v.focus { v.caret.to_i32() } else { 0 }),
+        "Description" | "Locale" | "AccessibleId" | "HelpText" | "Version" => variant_text(mut b, ""),
+        _ => return false,
+    }
+    true
+}
+
+priv fn Voice.box_of(v: Voice, thing: Thing) -> ui.Rect { if thing is .Node { at } { v.nodes[at].at } else { v.window } }
+
+priv fn wire_box(mut b: std.bytes.Bytes, r: ui.Rect) {
+    wire_i32(mut b, r.x.to_i32())
+    wire_i32(mut b, r.y.to_i32())
+    wire_i32(mut b, r.w.to_i32())
+    wire_i32(mut b, r.h.to_i32())
+}
+
+priv fn Voice.answer_accessible(v: Voice, thing: Thing, mut m: Mail, mut b: std.bytes.Bytes) -> str {
+    match m.member {
+        "GetChildAtIndex" => {
+            let at = m.i32()
+            v.wire_child(thing, if at < 0 { std.u64.MAX } else { at.to_u64() }, mut b)
+            "(so)"
+        },
+        "GetChildren" => {
+            wire_list(mut b, 8) { mut b => for i in 0..v.child_count(thing) { v.wire_child(thing, i, mut b) } }
+            "a(so)"
+        },
+        "GetIndexInParent" => {
+            wire_i32(mut b, if thing is .Node { at } { at.to_i32() } else { 0 })
+            "i"
+        },
+        "GetRelationSet" => {
+            wire_list(mut b, 8) { mut _b => }
+            "a(ua(so))"
+        },
+        "GetRole" => {
+            wire_u32(mut b, v.role(thing))
+            "u"
+        },
+        "GetRoleName" | "GetLocalizedRoleName" => {
+            wire_text(mut b, role_name(v.role(thing)))
+            "s"
+        },
+        "GetState" => {
+            let states = v.states(thing)
+            wire_list(mut b, 4) { mut b =>
+                wire_u32(mut b, (states & 0xFFFFFFFF).to_u32())
+                wire_u32(mut b, (states >> 32).to_u32())
+            }
+            "au"
+        },
+        "GetAttributes" => {
+            wire_list(mut b, 8) { mut _b => }
+            "a{ss}"
+        },
+        "GetApplication" => {
+            wire_ref(mut b, v.own, AT_ROOT)
+            "(so)"
+        },
+        "GetInterfaces" => {
+            wire_list(mut b, 4) { mut b => for one in v.faces(thing) { wire_text(mut b, one) } }
+            "as"
+        },
+        _ => "",
+    }
+}
+
+priv fn Voice.answer_component(v: Voice, thing: Thing, mut m: Mail, mut b: std.bytes.Bytes, mut acts: Vec<(u64, u32)>) -> str {
+    let r = v.box_of(thing)
+    match m.member {
+        "GetExtents" => {
+            wire_pad(mut b, 8)
+            wire_box(mut b, r)
+            "(iiii)"
+        },
+        "GetPosition" => {
+            wire_i32(mut b, r.x.to_i32())
+            wire_i32(mut b, r.y.to_i32())
+            "ii"
+        },
+        "GetSize" => {
+            wire_i32(mut b, r.w.to_i32())
+            wire_i32(mut b, r.h.to_i32())
+            "ii"
+        },
+        "Contains" => {
+            let (x, y) = (m.i32().to_f32(), m.i32().to_f32())
+            wire_u32(mut b, if holds(r, x, y) { 1 } else { 0 })
+            "b"
+        },
+        "GetAccessibleAtPoint" => {
+            let (x, y) = (m.i32().to_f32(), m.i32().to_f32())
+            let hit = v.nodes.len()
+            for i in 0..v.nodes.len() { if holds(v.nodes[i].at, x, y) { hit = i } }
+            if thing is .Node { .. } { wire_ref(mut b, v.own, m.path) } else { v.wire_child(.Frame, hit, mut b) }
+            "(so)"
+        },
+        "GetLayer" => {
+            wire_u32(mut b, if thing == .Frame { 7 } else { 3 })
+            "u"
+        },
+        "GrabFocus" => {
+            if thing is .Node { at } { acts.push((v.nodes[at].id, ui.engine.A11Y_ACT_FOCUS)) }
+            wire_u32(mut b, if thing is .Node { .. } { 1 } else { 0 })
+            "b"
+        },
+        _ => "",
+    }
+}
+
+priv fn holds(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+priv fn Voice.answer_action(v: Voice, at: u64, mut m: Mail, mut b: std.bytes.Bytes, mut acts: Vec<(u64, u32)>) -> str {
+    match m.member {
+        "GetName" | "GetLocalizedName" => {
+            wire_text(mut b, "click")
+            "s"
+        },
+        "GetDescription" | "GetKeyBinding" => {
+            wire_text(mut b, "")
+            "s"
+        },
+        "GetActions" => {
+            wire_list(mut b, 8) { mut b => for text in ["click", "", ""] { wire_text(mut b, text) } }
+            "a(sss)"
+        },
+        "DoAction" => {
+            acts.push((v.nodes[at].id, if v.nodes[at].role == ROLE_ENTRY { ui.engine.A11Y_ACT_FOCUS } else { ui.engine.A11Y_ACT_PRESS }))
+            wire_u32(mut b, 1)
+            "b"
+        },
+        _ => "",
+    }
+}
+
+priv fn wire_span(mut b: std.bytes.Bytes, all: Vec<u32>, from: u64, end: u64) {
+    wire_text(mut b, piece(all, from, end))
+    wire_i32(mut b, from.to_i32())
+    wire_i32(mut b, end.to_i32())
+}
+
+priv fn Voice.answer_text(v: Voice, at: u64, mut m: Mail, mut b: std.bytes.Bytes) -> str {
+    let all = letters(v.nodes[at].text)
+    let first = m.i32()
+    let from = if first < 0 { all.len() } else { std.num.min(first.to_u64(), all.len()) }
+    match m.member {
+        "GetText" => {
+            let end = m.i32()
+            wire_text(mut b, piece(all, from, if end < 0 { all.len() } else { end.to_u64() }))
+            "s"
+        },
+        "GetStringAtOffset" => {
+            let (a, z) = unit_at(all, from, m.u32())
+            wire_span(mut b, all, a, z)
+            "sii"
+        },
+        "GetTextAtOffset" => {
+            let (a, z) = unit_at(all, from, match m.u32() { 0 => 0u32, 1 | 2 => 1u32, _ => 3u32 })
+            wire_span(mut b, all, a, z)
+            "sii"
+        },
+        "GetTextBeforeOffset" | "GetTextAfterOffset" => {
+            wire_span(mut b, all, 0, 0)
+            "sii"
+        },
+        "GetCharacterAtOffset" => {
+            wire_i32(mut b, if from < all.len() { all[from].to_i32() } else { 0 })
+            "i"
+        },
+        "GetNSelections" => {
+            wire_i32(mut b, 0)
+            "i"
+        },
+        "GetSelection" => {
+            wire_i32(mut b, 0)
+            wire_i32(mut b, 0)
+            "ii"
+        },
+        "GetAttributes" | "GetAttributeRun" => {
+            wire_list(mut b, 8) { mut _b => }
+            wire_i32(mut b, 0)
+            wire_i32(mut b, all.len().to_i32())
+            "a{ss}ii"
+        },
+        "GetDefaultAttributes" => {
+            wire_list(mut b, 8) { mut _b => }
+            "a{ss}"
+        },
+        "GetCharacterExtents" | "GetRangeExtents" => {
+            wire_box(mut b, v.nodes[at].at)
+            "iiii"
+        },
+        "SetCaretOffset" | "AddSelection" | "RemoveSelection" | "SetSelection" => {
+            wire_u32(mut b, 0)
+            "b"
+        },
+        _ => "",
+    }
+}
+
+priv fn Voice.answer_properties(mut v: Voice, thing: Thing, mut m: Mail, mut b: std.bytes.Bytes) -> str {
+    let face = m.text()
+    match m.member {
+        "Get" => {
+            let name = m.text()
+            if v.wire_property(thing, name, mut b) { "v" } else { "" }
+        },
+        "GetAll" => {
+            let view_of = v
+            wire_list(mut b, 8) { mut b =>
+                for (owner, name) in FACE_PROPERTIES {
+                    if face != "$AT.$owner" || !view_of.faces(thing).contains(face) { continue }
+                    wire_pad(mut b, 8)
+                    wire_text(mut b, name)
+                    let _ = view_of.wire_property(thing, name, mut b)
+                }
+            }
+            "a{sv}"
+        },
+        "Set" => {
+            if m.text() == "Id" && m.kind_text() == "i" { v.number = m.i32() }
+            "-"
+        },
+        _ => "",
+    }
+}
+
+priv fn Voice.answer(mut v: Voice, mut m: Mail, mut acts: Vec<(u64, u32)>) {
+    let thing = v.thing(m.path)
+    let b = std.bytes.Bytes.new()
+    let face = m.face.clone()
+    let kind = if face == "org.freedesktop.DBus.Peer" && m.member == "Ping" { "-" }
+        else if thing == .Missing { "" }
+        else if face == PROPERTIES { v.answer_properties(thing, mut m, mut b) }
+        else if !v.faces(thing).contains(face) && face != "$AT.Application" { "" }
+        else if face == "$AT.Accessible" { v.answer_accessible(thing, mut m, mut b) }
+        else if face == "$AT.Component" { v.answer_component(thing, mut m, mut b, mut acts) }
+        else if face == "$AT.Application" && m.member == "GetLocale" {
+            wire_text(mut b, "")
+            "s"
+        }
+        else if thing is .Node { at } { if face == "$AT.Action" { v.answer_action(at, mut m, mut b, mut acts) } else { v.answer_text(at, mut m, mut b) } }
+        else { "" }
+    if m.quiet { return }
+    let reply = Mail { kind: MAIL_REPLY, quiet: true, answers: m.serial, to: m.sender.clone(), body: move b }
+    if kind.is_empty() {
+        reply = Mail { kind: MAIL_ERROR, quiet: true, answers: m.serial, to: m.sender.clone(), error: "org.freedesktop.DBus.Error.UnknownMethod" }
+    } else if kind != "-" { reply.signature = kind.clone() }
+    let _ = v.bus.send(reply)
+}
+
+priv fn Voice.tell(mut v: Voice, path: str, group: str, member: str, detail: str, a: i32, z: i32, any: |mut std.bytes.Bytes| -> ()) {
+    let b = std.bytes.Bytes.new()
+    wire_text(mut b, detail)
+    wire_i32(mut b, a)
+    wire_i32(mut b, z)
+    any(mut b)
+    wire_list(mut b, 8) { mut _b => }
+    let _ = v.bus.send(Mail { kind: MAIL_SIGNAL, quiet: true, path: path.clone(), face: "$AT.Event.$group", member: member.clone(), signature: "siiva{sv}", body: move b })
+}
+
+priv fn Voice.tell_state(mut v: Voice, id: u64, state: str, on: bool) {
+    if id == 0 && state == "focused" { return }
+    v.tell(node_path(id), "Object", "StateChanged", state, if on { 1 } else { 0 }, 0) { mut b => variant_i32(mut b, 0) }
+}
+
+priv fn Voice.tell_child(mut v: Voice, how: str, at: u64, id: u64) {
+    let own = v.own.clone()
+    v.tell(AT_FRAME, "Object", "ChildrenChanged", how, at.to_i32(), 0) { mut b =>
+        wire_kind(mut b, "(so)")
+        wire_ref(mut b, own, node_path(id))
+    }
+}
+
+pub fn Voice.say(mut v: Voice, text: str) {
+    if v.ready && !text.is_empty() { v.tell(AT_FRAME, "Object", "Announcement", "", 1, 0) { mut b => variant_text(mut b, text) } }
+}
+
+priv fn Voice.tell_typed(mut v: Voice, id: u64, was: str, now: str) {
+    let old = letters(was)
+    let new = letters(now)
+    let same: u64 = 0
+    while same < old.len() && same < new.len() && old[same] == new[same] { same += 1 }
+    let tail: u64 = 0
+    while tail < old.len() - same && tail < new.len() - same && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    let lost = piece(old, same, old.len() - tail)
+    let added = piece(new, same, new.len() - tail)
+    if !lost.is_empty() { v.tell(node_path(id), "Object", "TextChanged", "delete", same.to_i32(), (old.len() - tail - same).to_i32()) { mut b => variant_text(mut b, lost) } }
+    if !added.is_empty() { v.tell(node_path(id), "Object", "TextChanged", "insert", same.to_i32(), (new.len() - tail - same).to_i32()) { mut b => variant_text(mut b, added) } }
+}
+
+priv fn Voice.show(mut v: Voice, move nodes: Vec<Spoken>, focus: u64, caret: u64) {
+    let was = std.mem.replace(mut v.nodes, move nodes)
+    let had: Map<u64, u64> = Map.new()
+    for i in 0..was.len() { let _ = had.insert(was[i].id, i) }
+    let has: Set<u64> = Set.new()
+    for n in v.nodes { let _ = has.insert(n.id) }
+    for i in 0..was.len() { if !has.contains(was[i].id) { v.tell_child("remove", i, was[i].id) } }
+    for i in 0..v.nodes.len() {
+        let n = v.nodes[i].clone()
+        let .Some(at) = had.lookup(n.id) else {
+            v.tell_child("add", i, n.id)
+            continue
+        }
+        let old = was[at].clone()
+        if old == n { continue }
+        if old.name != n.name { v.tell(node_path(n.id), "Object", "PropertyChange", "accessible-name", 0, 0) { mut b => variant_text(mut b, n.name) } }
+        if old.text != n.text { v.tell_typed(n.id, old.text, n.text) }
+        let turned = old.states ^ n.states
+        if (turned & IS_CHECKED) != 0 { v.tell_state(n.id, "checked", (n.states & IS_CHECKED) != 0) }
+        if (turned & IS_SELECTED) != 0 { v.tell_state(n.id, "selected", (n.states & IS_SELECTED) != 0) }
+    }
+    let moved = v.focus != focus
+    if moved {
+        v.tell_state(v.focus, "focused", false)
+        v.focus = focus
+        if v.active { v.tell_state(focus, "focused", true) }
+    }
+    if v.caret != caret || moved {
+        v.caret = caret
+        if v.thing(node_path(focus)) is .Node { at } { if v.nodes[at].role == ROLE_ENTRY { v.tell(node_path(focus), "Object", "TextCaretMoved", "", caret.to_i32(), 0) { mut b => variant_i32(mut b, 0) } } }
+    }
+}
+
+priv fn Voice.window_active(mut v: Voice, on: bool) {
+    if v.active == on { return }
+    v.active = on
+    v.tell(AT_FRAME, "Window", if on { "Activate" } else { "Deactivate" }, "", 0, 0) { mut b => variant_text(mut b, APP_NAME) }
+    v.tell(AT_FRAME, "Object", "StateChanged", "active", if on { 1 } else { 0 }, 0) { mut b => variant_i32(mut b, 0) }
+    if on { v.tell_state(v.focus, "focused", true) }
+}
+
+priv fn Voice.ask_status(mut v: Voice) {
+    for name in ["IsEnabled", "ScreenReaderEnabled"] {
+        let b = std.bytes.Bytes.new()
+        wire_text(mut b, AT_STATUS)
+        wire_text(mut b, name)
+        v.asks.push(v.session.send(Mail { kind: MAIL_CALL, to: AT_BUS, path: AT_BUS_PATH, face: PROPERTIES, member: "Get", signature: "ss", body: move b }))
+    }
+}
+
+pub fn Voice.open(mut v: Voice, address: str) needs { std.os.Libc } {
+    if !v.session.open(address) { return }
+    let _ = v.session.hello()
+    let b = std.bytes.Bytes.new()
+    wire_text(mut b, "type='signal',path='$AT_BUS_PATH',interface='$PROPERTIES',member='PropertiesChanged'")
+    let _ = v.session.send(Mail { kind: MAIL_CALL, to: BUS_NAME, path: BUS_PATH, face: BUS_NAME, member: "AddMatch", signature: "s", body: move b })
+    v.ask_status()
+}
+
+pub fn Voice.close(mut v: Voice) needs { std.os.Libc } {
+    v.bus.close()
+    v.session.close()
+}
+
+priv fn Voice.hear_session(mut v: Voice) needs { std.os.Libc } {
+    for m in v.session.read(0) {
+        let mail = Mail { body: m.body.clone() }
+        if m.kind == MAIL_SIGNAL && m.path == AT_BUS_PATH { v.ask_status() }
+        else if m.kind != MAIL_REPLY { continue }
+        else if v.asks.contains(m.answers) {
+            if mail.kind_text() == "b" && mail.u32() == 1 && v.bus.raw < 0 && v.address == 0 {
+                v.address = v.session.send(Mail { kind: MAIL_CALL, to: AT_BUS, path: AT_BUS_PATH, face: AT_BUS, member: "GetAddress" })
+            }
+        } else if m.answers == v.address && v.address != 0 {
+            v.address = 0
+            v.ready = false
+            if v.bus.open(mail.text()) { v.hello = v.bus.hello() }
+        }
+    }
+}
+
+priv fn Voice.hear_bus(mut v: Voice, mut acts: Vec<(u64, u32)>) needs { std.os.Libc } {
+    let wait: i32 = 0
+    for _ in 0..ANSWER_ROUNDS {
+        let all = v.bus.read(wait)
+        if all.is_empty() { break }
+        for m in all {
+            let mail = Mail { kind: m.kind, quiet: m.quiet, serial: m.serial, path: m.path.clone(), face: m.face.clone(), member: m.member.clone(), sender: m.sender.clone(), body: m.body.clone() }
+            if m.kind == MAIL_CALL { v.answer(mut mail, mut acts) }
+            else if m.kind == MAIL_REPLY && m.answers == v.hello {
+                v.own = mail.text()
+                let b = std.bytes.Bytes.new()
+                wire_ref(mut b, v.own, AT_ROOT)
+                v.embed = v.bus.send(Mail { kind: MAIL_CALL, to: AT_REGISTRY, path: AT_ROOT, face: "$AT.Socket", member: "Embed", signature: "(so)", body: move b })
+            } else if m.kind == MAIL_REPLY && m.answers == v.embed {
+                mail.struct_start()
+                v.above = mail.text()
+                v.above_path = mail.text()
+                v.ready = true
+            }
+        }
+        v.bus.flush()
+        wait = ANSWER_MS
+    }
+}
+
+priv fn highlighted(s: S) -> str {
+    if !s.command.open { return "" }
+    let all = commands(s)
+    if s.command.at >= all.len() { return "" }
+    let one = all[s.command.at]
+    if one.hint.is_empty() { one.text.clone() } else { "${one.text}, ${one.hint}" }
+}
+
+pub fn Voice.step(mut v: Voice, mut s: S, mut r: ui.app.Runner<Win, Msg>, w: f32, h: f32, focused: bool) needs { ui.WindowHost, std.os.Libc } {
+    v.hear_session()
+    let acts: Vec<(u64, u32)> = []
+    v.hear_bus(mut acts)
+    if v.ready {
+        v.window = ui.Rect { x: 0.0, y: 0.0, w, h }
+        let .Some(at) = r.find_slot(.Main) else { return }
+        if r.take_slot(at) is .Some(live) {
+            let nodes = spoken_nodes(live.session.scene.a11y)
+            let focus = live.session.scene.focused().bits
+            let known = false
+            let card: u64 = 0
+            for n in nodes {
+                if n.id == focus { known = n.role == ROLE_ENTRY || live.session.scene.focus_visible() }
+                if (n.states & IS_SELECTABLE) != 0 && (n.states & IS_SELECTED) != 0 && n.role == ROLE_BUTTON { card = n.id }
+            }
+            let caret: u64 = 0
+            if live.session.scene.eph.caret is .Some(c) { caret = c.at.to_u64() }
+            for n in nodes { if n.id == focus { caret = letters(n.text[0..std.num.min(caret, n.text.len())]).len() } }
+            r.restore_slot(at, move live)
+            v.show(move nodes, if known || card == 0 { focus } else { card }, caret)
+        }
+        v.window_active(focused)
+        if s.toast != v.said {
+            v.said = s.toast.clone()
+            v.say(s.toast)
+        }
+        let now = highlighted(s)
+        if now != v.pointed {
+            v.pointed = now.clone()
+            v.say(now)
+        }
+    }
+    for (id, act) in acts { let _ = r.with_window(.Main, { mut sh => let _ = sh.post_event(ui.engine.EV_A11Y_ACTION, act, (id & 0xFFFFFFFF).to_u32().to_i32(), (id >> 32).to_u32().to_i32()) }) }
+    v.session.flush()
+    v.bus.flush()
+    s.ears = [one for one in [v.session.raw, v.bus.raw] if one >= 0]
+    s.speaking = v.session.waiting() || v.bus.waiting()
+}

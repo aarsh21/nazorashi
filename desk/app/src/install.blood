@@ -485,6 +485,7 @@ pub fn size_words(bytes: u64) -> str {
 priv fn tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
     let look = v.style(ui.Style { radius: 5.0, bg: .Some(if on { c.trace } else { ui.Color.clear() }), border_w: if on { 0.0 } else { 1.5 }, border: .Some(c.soft) })
     v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v =>
+        v.decorative()
         if on { label(mut v, "on", "✓", words(12.0, BOLD, c.on_trace)) }
     }
 }
@@ -509,6 +510,7 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink) {
     })
     v.row(f.path, ui.Box { h: .Fixed(FIND_ROW), gap: 14.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
         v.on_click(.Install { msg: .Tick { path: f.path.clone() } })
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_SWITCH)
         tick(mut v, c, on)
         find_cover(s, f, mut v)
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
@@ -628,6 +630,7 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("head", ui.Box { w: .Fixed(column), h: if long { .Hug } else { .Fixed(64.0) }, gap: 24.0, align: .Center, pad: ui.Insets.xy(GUTTER, if long { 6.0 } else { 0.0 }) }) { mut v =>
         let big = v.style(fitting(title, words(if long { 32.0 } else if s.wide >= SPLIT { 44.0 } else { 34.0 }, SERIF, c.ink)))
         v.text_box("title", title, .Fill, if long { .Hug } else { .Fixed(58.0) }, big)
+        v.describe(0, SAYS_HEADING)
         if here && s.install.total == 0 && n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", main_style(c), .Add) }
     }
     v.row("places", ui.Box { w: .Fixed(column), h: .Fixed(56.0), gap: 8.0, align: .Center, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER - HANG, bottom: 0.0 } }) { mut v =>

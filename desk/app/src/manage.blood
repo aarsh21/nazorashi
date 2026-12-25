@@ -712,7 +712,10 @@ pub fn manage_row(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn prose(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     let look = v.style(fitting(text, style))
-    v.col(key, ui.Box { pad: ui.Insets.xy(HANG, 0.0) }) { mut v => v.text_box("text", text, .Fill, .Hug, look) }
+    v.col(key, ui.Box { pad: ui.Insets.xy(HANG, 0.0) }) { mut v =>
+        v.text_box("text", text, .Fill, .Hug, look)
+        if style.font.face == SERIF { v.describe(0, SAYS_HEADING) }
+    }
 }
 
 priv fn said(s: S, mut v: ui.View<Msg>, c: Ink) {

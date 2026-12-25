@@ -100,6 +100,8 @@ pub struct S {
     pub aim: Option<ui.Id> = .None
     pub grow: bool = false
     pub scale: u64 = 1000
+    pub ears: Vec<i32> = []
+    pub speaking: bool = false
     pub composing: ui.Id = ui.NO_KEY
     pub settings: Settings = Settings {}
     pub system_dark: bool = true

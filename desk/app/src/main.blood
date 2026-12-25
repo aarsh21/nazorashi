@@ -144,6 +144,8 @@ priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     })
     sh.fd(bell, .Pump)
     pad_watch(s.pad, mut sh)
+    for raw in s.ears { sh.fd(raw, .Pump) }
+    if s.speaking { sh.every("speaking", std.time.millis(16), .Pump) }
     if s.page.manage.focus.is_some() || s.toast_new || s.aim.is_some() || s.grow { sh.every("pump", std.time.millis(16), .Pump) }
     if s.prefs.build.on || s.prefs.fetch.on { sh.every("downloads", std.time.millis(400), .Settings { msg: .Watch }) }
 }
@@ -274,6 +276,8 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys, std.os.Libc } {
     let s = open_state(dir)
     s.pad.open()
+    let voice = Voice {}
+    voice.open(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus")
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
@@ -320,6 +324,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             scroll(mut r, screen_id(s), to)
             fresh = true
         }
+        if r.window(.Main) is .Some(info) { voice.step(mut s, mut r, info.w, info.h, info.focused) }
         s.day = local_day((std.sys.Clock.wall().ns / 1000000000).to_u64(), s.zone)
         let (held, focused) = touched(mut r)
         if held != s.held || focused != s.focused {
@@ -357,6 +362,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
     }
     fit_quit(mut s)
     s.pad.close()
+    voice.close()
     for req in settings_end(s) { let _ = quick.try_send(req.clone()) }
     0
 }
