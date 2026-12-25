@@ -1,7 +1,7 @@
 namespace engine
 
-const UPDATE_VERSION: str = "0.3.0"
-const UPDATE_NOTES: str = "New window\nNazorashi now has a native window built with Blood’s own UI tools.\n\nFitGirl catalog\nSearch the catalog, choose optional files and set a download cap separate from the launcher limit. Pause or resume downloads, and start the installer with Wine when you choose.\n\nGOG Linux and multipart setups\nInstall GOG Linux games from their setup files. Nazorashi checks that every part of a multipart Windows setup is present before it starts.\n\nProtonDB ratings\nSee ProtonDB ratings for games.\n\nGame tools\nAdd launch arguments and environment variables for a game, move it, or view its launch log.\n\nGE-Proton installation\nInstall GE-Proton for Windows games.\n\nShared download limit\nSet one bandwidth limit in Settings for updates and runner downloads."
+const UPDATE_VERSION: str = "0.3.1"
+const UPDATE_NOTES: str = "Safer moves and uninstalls\nIf a game’s program or folder changes after you review a move or uninstall, Nazorashi stops and asks you to review it again. It could miss a change made at almost the same moment.\n\nThe right setup after a restart\nIf more than one setup is unfinished when you reopen Nazorashi, it picks up the one you started last. It could pick the wrong one when two started within the same second."
 const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nazorashi/releases/latest"
 const UPDATE_FILE: str = "nazorashi-linux-x86_64.tar.gz"
 

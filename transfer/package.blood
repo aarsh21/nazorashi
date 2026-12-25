@@ -1,6 +1,6 @@
 Package {
     name: "nazorashi.transfer"
-    version: "0.3.0"
+    version: "0.3.1"
     toolchain: "0.0.19"
     deps: [Dep {
         name: "btorrent"

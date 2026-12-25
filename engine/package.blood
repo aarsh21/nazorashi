@@ -1,6 +1,6 @@
 Package {
     name: "engine"
-    version: "0.3.0"
+    version: "0.3.1"
     entry: "engine.main"
     toolchain: "0.0.22"
     ffi: Ffi {}
