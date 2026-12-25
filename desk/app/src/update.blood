@@ -65,10 +65,16 @@ priv fn flag(mut s: S, name: str) {
 }
 
 pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let moved = !(msg is .Pump) && !(msg is .Hush { .. }) && !(msg is .Leave { .. })
+    let moved = !(msg is .Pump) && !(msg is .PadsChanged) && !(msg is .Hush { .. }) && !(msg is .Leave { .. })
     if moved { s.by_key = false }
     match move msg {
         .Pump => {},
+        .PadsChanged => s.pad.listening = false,
+        .Big => {
+            s.settings.big_screen = !s.settings.big_screen
+            s.grow = true
+            s.keep_settings()
+        },
         .Go { tab } => go(mut s, tab),
         .Pick { id } => pick(mut s, id),
         .Open { id } => {
@@ -175,6 +181,14 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         s.page.manage.focus = .None
         cmds.focus(id)
         if s.page.manage.settle.is_some() { cmds.after(std.time.millis(20), .Page { msg: .Manage { msg: .Settle } }) }
+    }
+    if s.aim is .Some(id) {
+        s.aim = .None
+        cmds.focus(id)
+    }
+    if s.grow {
+        s.grow = false
+        cmds.fullscreen()
     }
     if !s.launched.is_empty() {
         let id = std.mem.replace(mut s.launched, "")

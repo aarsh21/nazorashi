@@ -29,6 +29,7 @@ pub struct Settings {
     pub mangohud: bool = false
     pub gamescope: bool = false
     pub own_prefix: bool = true
+    pub big_screen: bool = false
     pub sort: str = "recent"
     pub download_limit: std.json.Value = std.json.Value.Null
 }

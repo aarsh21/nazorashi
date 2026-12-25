@@ -5,6 +5,8 @@ pub enum Tab { Library, Page, Install, Settings }
 
 pub enum Msg {
     Pump
+    PadsChanged
+    Big
     Go { tab: Tab }
     Pick { id: str }
     Open { id: str }
@@ -93,6 +95,10 @@ pub struct S {
     pub collections: Vec<str> = []
     pub collection: str = ""
     pub launched: str = ""
+    pub pad: PadState = PadState {}
+    pub aim: Option<ui.Id> = .None
+    pub grow: bool = false
+    pub scale: u64 = 1000
     pub settings: Settings = Settings {}
     pub system_dark: bool = true
     pub doctor: Doctor = Doctor {}

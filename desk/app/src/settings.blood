@@ -661,6 +661,7 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
             plain_row(mut v, "size", "Cover size", "", REGULAR, c) { mut v =>
                 segments(mut v, "sizes", s.dark(), c, [size_part(s, "small", "Small"), size_part(s, "medium", "Medium"), size_part(s, "large", "Large")])
             }
+            toggle(mut v, c, "big_screen", "Big screen for a television or controller", "", s.settings.big_screen, .Big)
         },
         .Library => {
             toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, .Flag { name: "online_art" })

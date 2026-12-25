@@ -220,6 +220,11 @@ priv fn spot(s: S, row: str, name: str) -> ui.Id {
     ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("page").child("chore").child(row).child(name)
 }
 
+pub fn is_blank(s: S, id: ui.Id) -> bool {
+    for name in ["title", "program", "launch", "saves", "remote", "new", "place"] { if id == spot(s, name, "field") { return true } }
+    false
+}
+
 priv fn first_focus(s: S, chore: Chore) -> Option<ui.Id> {
     match chore {
         .None => .None,
@@ -569,6 +574,7 @@ pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: s
             if move known is .Some(m) {
                 m.saves = short_path(s, m.saves)
                 m.remote = short_path(s, m.remote)
+                if !s.page.manage.folders_known && s.page.manage.chore == .Saves { aim(mut s, .Saves) }
                 s.page.manage.folders = move m
                 s.page.manage.folders_known = true
             } else { failed(mut s, true, "The save folders couldn't be read", wrong) }

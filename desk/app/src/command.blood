@@ -77,6 +77,7 @@ priv fn actions(s: S) -> Vec<Command> {
     all.push(Command { key: "settings", text: "Settings", hint: "Ctrl ,", msg: .Go { tab: .Settings } })
     let other = if s.dark() { "light" } else { "dark" }
     all.push(Command { key: "theme", text: "Use the $other theme", hint: "", msg: .Theme { name: other } })
+    all.push(Command { key: "big", text: if s.settings.big_screen { "Leave big screen" } else { "Use big screen" }, hint: "", msg: .Big })
     if s.games.len() > 1 {
         if s.settings.sort != "recent" { all.push(sorting("recent", "recently played")) }
         if s.settings.sort != "title" { all.push(sorting("title", "title")) }

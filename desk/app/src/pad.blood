@@ -1,0 +1,465 @@
+namespace desk
+
+const PAD_LIST: str = "/proc/bus/input/devices"
+const PAD_MOST: u64 = 8
+const PAD_BYTES: u64 = 24
+const PAD_SOUTH: u64 = 304
+const PAD_WAIT: u64 = 400_000_000
+const PAD_AGAIN: u64 = 110_000_000
+const PAD_TWIN: u64 = 60_000_000
+const PAD_TRIES: u64 = 8
+const PAD_RETRY: u64 = 500_000_000
+const EVENT_KEY: u32 = 1
+const EVENT_AXIS: u32 = 3
+const READ_QUIETLY: i32 = 526336
+const CTRL: u32 = 1
+
+@derive(Copy, Eq)
+pub enum Press { Up, Down, Left, Right, Select, Back, Star, Details, Before, After, PageUp, PageDown, Search, Big }
+
+@derive(Copy, Eq)
+struct Axis { low: i32 = 0, high: i32 = 0, at: i32 = 0 }
+
+struct Pad {
+    raw: i32
+    path: str
+    x: Axis = Axis {}
+    y: Axis = Axis {}
+    left: Axis = Axis {}
+    right: Axis = Axis {}
+    hat_x: Axis = Axis { low: -1, high: 1 }
+    hat_y: Axis = Axis { low: -1, high: 1 }
+}
+
+@derive(Copy)
+struct Turn { press: Press, down: bool }
+
+pub struct PadState {
+    pads: Vec<Pad> = []
+    list: i32 = -1
+    held: Option<Press> = .None
+    next: u64 = 0
+    last: Option<Press> = .None
+    last_from: i32 = -1
+    last_at: u64 = 0
+    tries: u64 = 0
+    retry_at: u64 = 0
+    listening: bool = false
+}
+
+@derive(Copy)
+pub struct Stop { pub id: ui.Id, pub at: ui.Rect }
+
+priv fn has_bit(words: str, bit: u64) -> bool {
+    let all = [w.clone() for w in words.trim().split(" ") if !w.is_empty()]
+    let from_end = bit / 64
+    if from_end >= all.len() { return false }
+    let word: u64 = 0
+    let text = all[all.len() - 1 - from_end].clone()
+    if text.len() > 16 { return false }
+    for i in 0..text.len() {
+        let .Some(digit) = std.enc.hex_nibble(text.byte(i)) else { return false }
+        word = (word << 4) | digit.to_u64()
+    }
+    (word >> (bit % 64)) & 1 == 1
+}
+
+pub fn pad_paths(listing: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for block in listing.split("\n\n") {
+        let event = ""
+        let is_pad = false
+        for line in block.split("\n") {
+            if line.starts_with("H: Handlers=") {
+                let words = line["H: Handlers=".len()..line.len()].clone()
+                for word in words.split(" ") { if word.starts_with("event") { event = word.clone() } }
+            }
+            if line.starts_with("B: KEY=") { is_pad = has_bit(line["B: KEY=".len()..line.len()].clone(), PAD_SOUTH) }
+        }
+        if is_pad && !event.is_empty() && out.len() < PAD_MOST { out.push("/dev/input/$event") }
+    }
+    out
+}
+
+priv fn axis_range(raw: i32, axis: u64) -> Axis needs { std.os.Libc } {
+    let value = std.os.SockValue { bytes: [0u8; 128] }
+    let _ = std.os.Libc.ioctl(raw, 2149074240 + axis, mut value) catch { std.os.Errno { .. } => return Axis {} }
+    Axis { low: std.os.SockValue.load_u32_le(value, 4).to_i32(), high: std.os.SockValue.load_u32_le(value, 8).to_i32() }
+}
+
+priv fn Axis.turn(mut a: Axis, value: i32, back: Press, on: Press, mut out: Vec<Turn>) {
+    if a.high <= a.low { return }
+    let place = (value.to_f32() - a.low.to_f32()) / (a.high.to_f32() - a.low.to_f32()) * 2.0 - 1.0
+    let need: f32 = if a.at == 0 { 0.6 } else { 0.4 }
+    let to: i32 = if place > need { 1 } else if place < 0.0 - need { -1 } else { 0 }
+    if to == a.at { return }
+    if a.at != 0 { out.push(Turn { press: if a.at > 0 { on } else { back }, down: false }) }
+    if to != 0 { out.push(Turn { press: if to > 0 { on } else { back }, down: true }) }
+    a.at = to
+}
+
+priv fn Axis.pull(mut a: Axis, value: i32, press: Press, mut out: Vec<Turn>) {
+    if a.high <= a.low { return }
+    let place = (value.to_f32() - a.low.to_f32()) / (a.high.to_f32() - a.low.to_f32())
+    let to: i32 = if place > (if a.at == 0 { 0.5 } else { 0.3 }) { 1 } else { 0 }
+    if to == a.at { return }
+    a.at = to
+    out.push(Turn { press, down: to == 1 })
+}
+
+priv fn button_press(code: u32) -> Option<Press> {
+    match code {
+        304 => .Some(.Select),
+        305 => .Some(.Back),
+        307 => .Some(.Star),
+        308 => .Some(.Details),
+        310 => .Some(.Before),
+        311 => .Some(.After),
+        314 => .Some(.Big),
+        315 => .Some(.Search),
+        544 => .Some(.Up),
+        545 => .Some(.Down),
+        546 => .Some(.Left),
+        547 => .Some(.Right),
+        _ => .None,
+    }
+}
+
+priv fn Pad.read_event(mut p: Pad, kind: u32, code: u32, value: i32) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    if kind == EVENT_KEY && value != 2 && button_press(code) is .Some(press) { out.push(Turn { press, down: value == 1 }) }
+    if kind == EVENT_AXIS {
+        match code {
+            0 => p.x.turn(value, .Left, .Right, mut out),
+            1 => p.y.turn(value, .Up, .Down, mut out),
+            2 => p.left.pull(value, .PageUp, mut out),
+            5 => p.right.pull(value, .PageDown, mut out),
+            16 => p.hat_x.turn(value, .Left, .Right, mut out),
+            17 => p.hat_y.turn(value, .Up, .Down, mut out),
+            _ => {},
+        }
+    }
+    out
+}
+
+priv fn repeats(press: Press) -> bool { press == .Up || press == .Down || press == .Left || press == .Right || press == .PageUp || press == .PageDown }
+
+priv fn PadState.take(mut p: PadState, turn: Turn, from: i32, now: u64, mut out: Vec<Press>) {
+    if !turn.down {
+        if p.held == .Some(turn.press) { p.held = .None }
+        return
+    }
+    if p.last == .Some(turn.press) && p.last_from != from && now - p.last_at < PAD_TWIN { return }
+    p.last = .Some(turn.press)
+    p.last_from = from
+    p.last_at = now
+    out.push(turn.press)
+    p.held = if repeats(turn.press) { Option<Press>.Some(turn.press) } else { Option<Press>.None }
+    p.next = now + PAD_WAIT
+}
+
+priv fn PadState.again(mut p: PadState, now: u64, mut out: Vec<Press>) {
+    if p.held is .Some(press) && now >= p.next {
+        out.push(press)
+        p.next = now + PAD_AGAIN
+    }
+}
+
+priv fn number_at(bytes: [u8], at: u64, size: u64) -> u32 {
+    let out: u32 = 0
+    for i in 0..size { out = out | (bytes[at + i].to_u32() << (i * 8).to_u32()) }
+    out
+}
+
+priv fn PadState.drain(mut p: PadState, now: u64, mut out: Vec<Press>) needs { std.os.Libc } {
+    let buffer = [0u8; 1536]
+    let gone: Vec<i32> = []
+    for i in 0..p.pads.len() {
+        loop {
+            let got = std.os.Libc.read(p.pads[i].raw, mut buffer) catch {
+                std.os.Errno { code } => {
+                    if code != 11 && code != 4 { gone.push(p.pads[i].raw) }
+                    break
+                }
+            }
+            if got < PAD_BYTES.to_i64() { break }
+            for n in 0..got.to_u64() / PAD_BYTES {
+                let at = n * PAD_BYTES
+                let turns = p.pads[i].read_event(number_at(buffer, at + 16, 2), number_at(buffer, at + 18, 2), number_at(buffer, at + 20, 4).to_i32())
+                for turn in turns { p.take(turn, p.pads[i].raw, now, mut out) }
+            }
+        }
+    }
+    if gone.is_empty() { return }
+    let kept: Vec<Pad> = []
+    for one in std.mem.take(mut p.pads) {
+        if gone.contains(one.raw) { std.os.close_quiet(std.os.from_raw(one.raw)) } else { kept.push(one.clone()) }
+    }
+    p.pads = move kept
+    p.held = .None
+}
+
+priv fn PadState.look(mut p: PadState, now: u64) needs { std.sys.Fs, std.os.Libc } {
+    let listing = (try std.sys.Fs.read_text(PAD_LIST)).ok() ?? ""
+    let missed = false
+    for path in pad_paths(listing) {
+        let known = false
+        for one in p.pads { if one.path == path { known = true } }
+        if known { continue }
+        let raw = std.os.Libc.open(path, READ_QUIETLY, 0u32) catch {
+            std.os.Errno { .. } => {
+                missed = true
+                continue
+            }
+        }
+        p.pads.push(Pad { raw, path: path.clone(), x: axis_range(raw, 0), y: axis_range(raw, 1), left: axis_range(raw, 2), right: axis_range(raw, 5) })
+    }
+    p.retry_at = if missed && p.tries < PAD_TRIES { now + PAD_RETRY } else { 0 }
+    p.tries = if missed { p.tries + 1 } else { 0 }
+}
+
+pub fn PadState.open(mut p: PadState) needs { std.os.Libc } {
+    p.list = std.os.Libc.open(PAD_LIST, READ_QUIETLY, 0u32) catch { std.os.Errno { .. } => -1 }
+}
+
+pub fn PadState.close(mut p: PadState) needs { std.os.Libc } {
+    for one in p.pads { std.os.close_quiet(std.os.from_raw(one.raw)) }
+    if p.list >= 0 { std.os.close_quiet(std.os.from_raw(p.list)) }
+    p = PadState {}
+}
+
+pub fn PadState.changed(p: PadState) -> bool needs { std.os.Libc } {
+    if p.list < 0 { return false }
+    let batch = std.os.poll_batch(p.list, 1)
+    let n = std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1), 0) catch { std.os.Errno { .. } => return false }
+    n > 0
+}
+
+pub fn PadState.presses(mut p: PadState, focused: bool, now: u64) -> Vec<Press> needs { std.sys.Fs, std.os.Libc } {
+    let out: Vec<Press> = []
+    if !focused {
+        p.listening = false
+        p.held = .None
+        return out
+    }
+    if !p.listening || (p.retry_at > 0 && now >= p.retry_at) { p.look(now) }
+    p.drain(now, mut out)
+    if !p.listening {
+        p.listening = true
+        p.held = .None
+        return []
+    }
+    p.again(now, mut out)
+    out
+}
+
+pub fn pad_watch(p: PadState, mut sh: ui.app.Shell<Win, Msg>) {
+    if !p.listening { return }
+    if p.list >= 0 { sh.fd(p.list, .PadsChanged) }
+    for one in p.pads { sh.fd(one.raw, .Pump) }
+    if p.held.is_some() { sh.every("pad-held", std.time.millis(55), .Pump) }
+    if p.retry_at > 0 { sh.every("pad-retry", std.time.millis(500), .Pump) }
+}
+
+priv fn middle(r: ui.Rect) -> (f32, f32) { (r.x + r.w / 2.0, r.y + r.h / 2.0) }
+
+priv fn apart(a: f32, a_long: f32, b: f32, b_long: f32) -> f32 { std.num.max(0.0, std.num.max(b - (a + a_long), a - (b + b_long))) }
+
+pub fn nearest(from: ui.Rect, stops: Vec<Stop>, press: Press) -> Option<Stop> {
+    let best: Option<Stop> = .None
+    let least: f32 = 0.0
+    let (x, y) = middle(from)
+    for stop in stops {
+        let r = stop.at
+        let (to_x, to_y) = middle(r)
+        let across = press == .Left || press == .Right
+        let ahead = match press {
+            .Left => to_x < x && r.x + r.w <= from.x + from.w / 2.0,
+            .Right => to_x > x && r.x >= from.x + from.w / 2.0,
+            .Up => to_y < y && r.y + r.h <= from.y + from.h / 2.0,
+            .Down => to_y > y && r.y >= from.y + from.h / 2.0,
+            _ => false,
+        }
+        if !ahead { continue }
+        let along = if across { apart(from.x, from.w, r.x, r.w) } else { apart(from.y, from.h, r.y, r.h) }
+        let aside = if across { apart(from.y, from.h, r.y, r.h) } else { apart(from.x, from.w, r.x, r.w) }
+        let drift = if across { std.f32.abs(to_y - y) } else { std.f32.abs(to_x - x) }
+        let score = along + aside * 4.0 + drift * 0.05
+        if best.is_none() || score < least {
+            best = .Some(stop)
+            least = score
+        }
+    }
+    best
+}
+
+priv fn stops_of(mut r: ui.app.Runner<Win, Msg>) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    let .Some(at) = r.find_slot(.Main) else { return out }
+    if r.take_slot(at) is .Some(w) {
+        for target in w.session.scene.routing.displayed.tabs {
+            let id = ui.Id { bits: target.owner.key }
+            if w.session.scene.slab.shown.find(id) is .Some(row) {
+                let rect = w.session.scene.slab.shown.presented[row]
+                if rect.w > 0.0 && rect.h > 0.0 { out.push(Stop { id, at: rect }) }
+            }
+        }
+        r.restore_slot(at, move w)
+    }
+    out
+}
+
+priv fn post_key(mut r: ui.app.Runner<Win, Msg>, code: i32, mods: u32) needs { ui.WindowHost } {
+    let _ = r.with_window(.Main, { mut sh => let _ = sh.post_event(ui.engine.EV_KEY, mods, code, 0) })
+}
+
+priv fn arrow(press: Press) -> i32 {
+    match press {
+        .Up => ui.engine.HOST_KEY_UP,
+        .Down => ui.engine.HOST_KEY_DOWN,
+        .Left => ui.engine.HOST_KEY_LEFT,
+        _ => ui.engine.HOST_KEY_RIGHT,
+    }
+}
+
+priv fn panel_top(s: S) -> f32 { if s.beside { INSET } else { TOP } }
+
+priv fn panel_left(s: S) -> f32 { if s.beside { SIDEBAR } else { 0.0 } }
+
+priv fn aim_at(mut s: S, stop: Stop) {
+    s.aim = .Some(stop.id)
+    if stop.at.x < panel_left(s) { return }
+    let top = panel_top(s)
+    if stop.at.y >= top && stop.at.y + stop.at.h <= top + s.tall { return }
+    s.scroll_to = .Some(std.num.max(0.0, s.place + stop.at.y + stop.at.h / 2.0 - top - s.tall / 2.0))
+}
+
+priv fn first_stop(s: S, stops: Vec<Stop>) -> Option<Stop> {
+    let play = ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("page").child("lead").child("words").child("acts").child("play")
+    let best: Option<Stop> = .None
+    for one in stops {
+        if one.id == play { return .Some(one) }
+        if one.at.x < panel_left(s) || one.at.y < panel_top(s) { continue }
+        if best is .Some(b) && (b.at.y < one.at.y || (b.at.y == one.at.y && b.at.x <= one.at.x)) { continue }
+        best = .Some(one)
+    }
+    best
+}
+
+priv fn on_first_row(s: S) -> bool {
+    for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { return i < s.columns } }
+    true
+}
+
+pub fn pad_steer(mut s: S, stops: Vec<Stop>, press: Press) -> bool {
+    let from: Option<Stop> = .None
+    for one in stops { if one.id == s.focused { from = .Some(one) } }
+    let shelf = s.tab == .Library && !s.order.is_empty()
+    let grid = panel_top(s) + LEAD + shelf_tall(s) - s.place
+    if from is .Some(here) {
+        let near = [one for one in stops if !shelf || one.at.x < panel_left(s) || one.at.y < grid]
+        let aside = here.at.x < panel_left(s)
+        let beside = [one for one in near if (one.at.x < panel_left(s)) == aside]
+        let across = press == .Left || press == .Right
+        let found = nearest(here.at, beside, press)
+        if found.is_none() && across { found = nearest(here.at, near, press) }
+        if found is .Some(to) { aim_at(mut s, to) }
+        else if shelf && press == .Down { s.aim = .Some(ui.Id.none()) }
+        return true
+    }
+    if shelf {
+        if press != .Up || !on_first_row(s) { return false }
+        for one in stops { if one.id == shelf_first(s) { aim_at(mut s, one) } }
+        return true
+    }
+    if first_stop(s, stops) is .Some(to) { aim_at(mut s, to) }
+    true
+}
+
+priv fn shelf_first(s: S) -> ui.Id { ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("library").child("head").child("all") }
+
+priv fn next_tab(tab: Tab, by: i64) -> i32 {
+    let at: i64 = match tab { .Library | .Page => 0, .Install => 1, .Settings => 2 }
+    match (at + by + 3) % 3 { 0 => 49, 1 => 50, _ => 44 }
+}
+
+priv fn focus_of(mut r: ui.app.Runner<Win, Msg>) -> ui.Id {
+    let .Some(at) = r.find_slot(.Main) else { return ui.NO_KEY }
+    let out = ui.NO_KEY
+    if r.take_slot(at) is .Some(w) {
+        out = w.session.scene.focused()
+        r.restore_slot(at, move w)
+    }
+    out
+}
+
+pub fn pad_press(mut s: S, mut r: ui.app.Runner<Win, Msg>, press: Press) needs { ui.WindowHost } {
+    if s.focused.is_none() && s.tab != .Library { s.focused = focus_of(mut r) }
+    match press {
+        .Select => if s.command.open || !is_blank(s, focus_of(mut r)) { post_key(mut r, ui.engine.HOST_KEY_ENTER, 0) },
+        .Back => if s.tab == .Library && !s.focused.is_none() && !s.command.open { s.aim = .Some(ui.Id.none()) } else { post_key(mut r, ui.engine.HOST_KEY_ESCAPE, 0) },
+        .Star => post_key(mut r, 100, CTRL),
+        .Details => post_key(mut r, 105, CTRL),
+        .Before => post_key(mut r, next_tab(s.tab, -1), CTRL),
+        .After => post_key(mut r, next_tab(s.tab, 1), CTRL),
+        .PageUp => post_key(mut r, ui.engine.HOST_KEY_PAGE_UP, 0),
+        .PageDown => post_key(mut r, ui.engine.HOST_KEY_PAGE_DOWN, 0),
+        .Search => post_key(mut r, 107, CTRL),
+        .Big => post_key(mut r, 98, CTRL + 2),
+        _ => if s.command.open || !pad_steer(mut s, stops_of(mut r), press) { post_key(mut r, arrow(press), 0) },
+    }
+}
+
+const TWO_PADS: str = "I: Bus=0003 Vendor=045e Product=028e Version=0110\nN: Name=\"Pad\"\nH: Handlers=event17 js0 \nB: PROP=0\nB: EV=20000b\nB: KEY=7cdb000000000000 0 0 0 0\nB: ABS=3003f\n\nI: Bus=0011 Vendor=0001\nN: Name=\"AT Keyboard\"\nH: Handlers=sysrq kbd event3 leds \nB: KEY=402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n\n"
+
+test "only devices with a controller's main button are opened" {
+    assert pad_paths(TWO_PADS) == ["/dev/input/event17"]
+    assert pad_paths("").is_empty() && pad_paths("H: Handlers=event1\nB: KEY=\n\n").is_empty()
+    assert has_bit("1 0 0 0 0", 256) && !has_bit("1 0 0 0", 256) && !has_bit("zz", 0)
+}
+
+test "a stick moves once past its edge, lets go inside it and repeats while held" {
+    let p = PadState { pads: [Pad { raw: 5, path: "/e", x: Axis { low: -32768, high: 32767 }, y: Axis { low: 0, high: 255 } }] }
+    let out: Vec<Press> = []
+    for (code, value) in [(0u32, 12000i32), (0, 25000), (0, 21000), (0, 15000), (0, 9000), (1, 128), (1, 0)] {
+        for turn in p.pads[0].read_event(EVENT_AXIS, code, value) { p.take(turn, 5, 1000, mut out) }
+    }
+    assert out == [.Right, .Up] && p.held == .Some(.Up)
+    p.again(1000 + PAD_WAIT - 1, mut out)
+    assert out.len() == 2
+    p.again(1000 + PAD_WAIT, mut out)
+    p.again(1000 + PAD_WAIT + 1, mut out)
+    assert out == [.Right, .Up, .Up]
+}
+
+test "the same press from Steam's copy of a controller counts once" {
+    let p = PadState {}
+    let out: Vec<Press> = []
+    let on = Turn { press: .Select, down: true }
+    p.take(on, 5, 1_000_000_000, mut out)
+    p.take(on, 6, 1_004_000_000, mut out)
+    assert out.len() == 1
+    p.take(on, 5, 1_030_000_000, mut out)
+    assert out.len() == 2
+}
+
+priv fn stop_at(n: u64, x: f32, y: f32, w: f32) -> Stop { Stop { id: ui.Id { bits: n }, at: ui.Rect { x, y, w, h: 32.0 } } }
+
+priv fn went(stops: Vec<Stop>, from: u64, press: Press) -> u64 { if nearest(stops[from - 1].at, stops, press) is .Some(to) { to.id.bits } else { 0 } }
+
+test "a controller moves to the closest control in the direction pressed" {
+    let stops: Vec<Stop> = [stop_at(1, 0.0, 0.0, 100.0), stop_at(2, 110.0, 0.0, 100.0), stop_at(3, 400.0, 0.0, 100.0), stop_at(4, 0.0, 60.0, 500.0), stop_at(5, 120.0, 100.0, 80.0)]
+    assert went(stops, 1, .Right) == 2 && went(stops, 2, .Right) == 3 && went(stops, 3, .Left) == 2
+    assert went(stops, 2, .Down) == 4 && went(stops, 4, .Down) == 5 && went(stops, 5, .Up) == 4
+    assert went(stops, 1, .Up) == 0 && went(stops, 1, .Left) == 0
+}
+
+test "up and down stay in the sidebar or the page, left and right can cross" {
+    let s = S { tab: .Page, focused: ui.Id { bits: 2 } }
+    let stops: Vec<Stop> = [stop_at(1, 10.0, 300.0, 200.0), stop_at(2, 260.0, 200.0, 100.0), stop_at(3, 900.0, 500.0, 100.0)]
+    assert pad_steer(mut s, stops, .Down) && s.aim is .Some(id) && id.bits == 3
+    assert pad_steer(mut s, stops, .Left) && s.aim is .Some(side) && side.bits == 1
+    s.focused = ui.Id { bits: 1 }
+    s.aim = .None
+    assert pad_steer(mut s, stops, .Down) && s.aim.is_none()
+}
