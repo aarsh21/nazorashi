@@ -905,9 +905,8 @@ priv fn play_game(id: str) -> ()
     let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() { let _ = try std.sys.Fs.write(log, []) }
     sync_saves(id, .Before)
-    let steam = steam_command(games[idx])?
-    if !steam.is_empty() {
-        play_through_steam(storage, games[idx], steam)?
+    if store_client(games[idx])? is .Some(client) {
+        play_through_client(storage, games[idx], client)?
         return
     }
     let windows = is_windows_path(path)

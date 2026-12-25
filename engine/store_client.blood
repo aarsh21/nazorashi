@@ -1,0 +1,178 @@
+namespace engine
+
+const CLIENT_WAIT_NS: u64 = 180000000000
+const CLIENT_REFUSED_NS: u64 = 5000000000
+const CLIENT_SCAN_NS: u64 = 1000000000
+const CLIENT_GONE_NS: u64 = 3000000000
+const CLIENT_HELPERS: [str; 4] = ["steam", "steamwebhelper", "gameoverlayui", "legendary"]
+
+struct StoreClient {
+    name: str
+    words: Vec<str>
+    marks: Vec<str>
+}
+
+enum ClientEnd {
+    Finished
+    Stopped
+    NeverStarted
+    Refused
+}
+
+struct ClientRun {
+    end: ClientEnd
+    seconds: u64
+    seen: bool
+}
+
+fn store_client(game: Game) -> Option<StoreClient> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    if !game.launch.trim().is_empty() || !load_runtime_config(game.id)?.runner.is_empty() { return .None }
+    if steam_client(game) is .Some(client) { return .Some(client) }
+    heroic_client(game)
+}
+
+priv fn client_own_family() -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<u64> = []
+    let pid = std.sys.Process.pid().to_u64()
+    while pid > 1 && out.len() < 64 {
+        out.push(pid)
+        let .Some(info) = session_proc(pid) else { break }
+        pid = info.parent
+    }
+    out
+}
+
+priv fn client_owned_process(pid: u64, marks: Vec<str>) -> bool needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read("/proc/$pid/environ") catch { std.sys.IoError { .. } => return false }
+    let values = "\u{0}${std.text.from_utf8_lossy(raw.view_of())}\u{0}"
+    let marked = false
+    for mark in marks { if values.contains("\u{0}$mark\u{0}") { marked = true } }
+    if !marked { return false }
+    let name = (session_read_text("/proc/$pid/comm") ?? "").trim().clone()
+    for helper in CLIENT_HELPERS { if name == helper { return false } }
+    true
+}
+
+priv fn client_game_processes(marks: Vec<str>, skip: Vec<u64>) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    let entries = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
+    for entry in entries {
+        let pid = std.num.parse_u64(entry.name) ?? 0u64
+        if pid > 1 && !skip.contains(pid) && client_owned_process(pid, marks) { out.push(pid) }
+    }
+    out
+}
+
+priv fn client_stop_game(marks: Vec<str>, skip: Vec<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for step in 0..SESSION_GRACE_STEPS + SESSION_KILL_STEPS {
+        let running = client_game_processes(marks, skip)
+        if running.is_empty() { return }
+        if step == 0 || step >= SESSION_GRACE_STEPS {
+            let signal = if step == 0 { SESSION_SIGTERM } else { SESSION_SIGKILL }
+            for pid in running { let _ = try std.sys.Process.kill(pid, signal) }
+        }
+        std.time.sleep(std.time.nanos(SESSION_STEP_NS))
+    }
+}
+
+priv fn client_environment() -> Vec<str> needs { std.sys.Env } {
+    let env = env_list(.None)
+    for name in ["SteamAppId", "SteamGameId", "SteamOverlayGameId", "HEROIC_APP_NAME"] { env.retain(|entry| !entry.starts_with("$name=")) }
+    env
+}
+
+fn follow_client_game(root: str, token: str, client: StoreClient, log: str, limit: u64) -> ClientRun
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let marks = client.marks
+    let cmd = std.sys.command(client.words[0])
+    for word in client.words[1..] { std.sys.arg(mut cmd, word) }
+    cmd.env = .Some(client_environment())
+    let output: std.sys.Stream = if log.is_empty() { .Null } else { .File { path: log.clone(), append: true } }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: output, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true }
+    provide { std.sys.Signals.Live } {
+        let watcher = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit])?
+        defer { let _ = try std.sys.Signals.close(move watcher) }
+        let opener = std.sys.spawn_io(cmd, options)?
+        let skip = client_own_family()
+        skip.push(std.sys.IoChild.pid(opener).to_u64())
+        let begun = std.sys.Clock.now()
+        let first = 0u64
+        let last = 0u64
+        let scan_at = 0u64
+        let refused = false
+        let exited = false
+        let end = loop {
+            if session_stop_requested(root, token, watcher) {
+                client_stop_game(marks, skip)
+                break ClientEnd.Stopped
+            }
+            let now = std.sys.Clock.now()
+            if now >= scan_at {
+                scan_at = now + CLIENT_SCAN_NS
+                if !client_game_processes(marks, skip).is_empty() {
+                    if first == 0 { first = now }
+                    last = now
+                } else if first > 0 {
+                    if now - last >= CLIENT_GONE_NS { break ClientEnd.Finished }
+                } else if refused && now - begun >= CLIENT_REFUSED_NS {
+                    break ClientEnd.Refused
+                } else if now - begun >= limit { break ClientEnd.NeverStarted }
+            }
+            if exited {
+                std.time.sleep(std.time.nanos(SESSION_STEP_NS))
+                continue
+            }
+            let status = std.sys.IoChild.wait_within(mut opener, SESSION_STEP_NS) catch { std.sys.IoError { .. } => .None }
+            if status is .Some(code) {
+                exited = true
+                refused = !(code is .Code(0))
+            }
+        }
+        match std.sys.IoChild.detach(move opener) {
+            .Ok(_) => (),
+            .Err(std.sys.IoDetachError { child, .. }) => std.sys.IoChild.abort(move child),
+        }
+        ClientRun { end, seconds: (last - first) / 1000000000, seen: first > 0 }
+    }
+}
+
+fn play_through_client(storage: Storage, game: Game, client: StoreClient)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { EngineError } {
+    let note = std.bytes.of_str("Started through ${client.name}: ${std.text.join(client.words, " ")}\n")
+    if (try log_target(storage, game.id)).ok() is .Some(path) { let _ = try std.sys.Fs.write(path, note) }
+    let log = std.path.join(storage.root, "logs/${std.text.ascii_lower_str(client.name)}.log")
+    ensure_private_dir(parent_dir(log))?
+    ensure_private_file(log)?
+    let _ = try std.sys.Fs.write(log, [])
+    let token = session_register(storage.root, "game", game.id) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "The game session couldn't be started: ${kind.message()}" },
+    }
+    defer session_unregister(storage.root, token)
+    let run = follow_client_game(storage.root, token, client, log, CLIENT_WAIT_NS) catch {
+        e => fail EngineError { text: process_message(client.name, e) },
+    }
+    if run.seen {
+        let wall = std.sys.Clock.wall().ns
+        update_library(game.id, .Played { elapsed: run.seconds, finished: if wall > 0i64 { (wall / 1000000000i64).to_u64() } else { 0u64 } })?
+        sync_saves(game.id, .After)
+    }
+    match run.end {
+        .Finished => (),
+        .Stopped => fail EngineError { text: STOPPED },
+        .NeverStarted => fail EngineError { text: "${client.name} didn't start this game. Open ${client.name} to see whether it is updating or asking for something." },
+        .Refused => fail play_failure("${client.name} couldn't start.", log, 0),
+    }
+}
+
+test "a game its store client never starts ends after the wait" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-client")?
+        defer { td.close_quiet() }
+        let token = session_register(td.path(), "game", "quiet")?
+        defer session_unregister(td.path(), token)
+        let run = follow_client_game(td.path(), token, StoreClient { name: "Steam", words: ["/bin/true"], marks: ["SteamAppId=990099"] }, "", 1500000000)?
+        assert run.end is .NeverStarted && !run.seen && run.seconds == 0
+    }
+}

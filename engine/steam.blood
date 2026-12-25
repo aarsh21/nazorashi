@@ -1,23 +1,6 @@
 namespace engine
 
-const STEAM_WAIT_NS: u64 = 180000000000
-const STEAM_REFUSED_NS: u64 = 5000000000
-const STEAM_SCAN_NS: u64 = 1000000000
-const STEAM_GONE_NS: u64 = 3000000000
 const STEAM_FLATPAK: str = "com.valvesoftware.Steam"
-
-enum SteamEnd {
-    Finished
-    Stopped
-    NeverStarted
-    Refused
-}
-
-struct SteamRun {
-    end: SteamEnd
-    seconds: u64
-    seen: bool
-}
 
 priv fn steam_root_has(root: str, appid: str) -> bool needs { std.sys.Fs } {
     let dirs: Vec<str> = []
@@ -51,7 +34,7 @@ priv fn steam_snap_command() -> Vec<str> needs { std.sys.Fs } {
     if executable_path("/snap/bin/steam").is_empty() { [] } else { ["/snap/bin/steam"] }
 }
 
-priv fn steam_client(path: str, appid: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+priv fn steam_program(path: str, appid: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     let native = steam_native_command()
     let flatpak = steam_flatpak_command()
     let snap = steam_snap_command()
@@ -68,152 +51,10 @@ priv fn steam_client(path: str, appid: str) -> Vec<str> needs { std.sys.Env, std
     snap
 }
 
-fn steam_command(game: Game) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    if game.source != "Steam" || !source_is_digits(game.appid) || !game.launch.trim().is_empty() { return [] }
-    if !load_runtime_config(game.id)?.runner.is_empty() { return [] }
-    let words = steam_client(game.path, game.appid)
-    if !words.is_empty() { words.push("steam://rungameid/${game.appid}") }
-    words
-}
-
-priv fn steam_own_family() -> Vec<u64> needs { std.sys.Fs, std.sys.Process } {
-    let out: Vec<u64> = []
-    let pid = std.sys.Process.pid().to_u64()
-    while pid > 1 && out.len() < 64 {
-        out.push(pid)
-        let .Some(info) = session_proc(pid) else { break }
-        pid = info.parent
-    }
-    out
-}
-
-priv fn steam_owned_process(pid: u64, appid: str) -> bool needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read("/proc/$pid/environ") catch { std.sys.IoError { .. } => return false }
-    let values = "\u{0}${std.text.from_utf8_lossy(raw.view_of())}\u{0}"
-    if !values.contains("\u{0}SteamAppId=$appid\u{0}") && !values.contains("\u{0}SteamGameId=$appid\u{0}") { return false }
-    let name = (session_read_text("/proc/$pid/comm") ?? "").trim().clone()
-    name != "steam" && name != "steamwebhelper" && name != "gameoverlayui"
-}
-
-priv fn steam_game_processes(appid: str, skip: Vec<u64>) -> Vec<u64> needs { std.sys.Fs } {
-    let out: Vec<u64> = []
-    let entries = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
-    for entry in entries {
-        let pid = std.num.parse_u64(entry.name) ?? 0u64
-        if pid > 1 && !skip.contains(pid) && steam_owned_process(pid, appid) { out.push(pid) }
-    }
-    out
-}
-
-priv fn steam_stop_game(appid: str, skip: Vec<u64>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    for step in 0..SESSION_GRACE_STEPS + SESSION_KILL_STEPS {
-        let running = steam_game_processes(appid, skip)
-        if running.is_empty() { return }
-        if step == 0 || step >= SESSION_GRACE_STEPS {
-            let signal = if step == 0 { SESSION_SIGTERM } else { SESSION_SIGKILL }
-            for pid in running { let _ = try std.sys.Process.kill(pid, signal) }
-        }
-        std.time.sleep(std.time.nanos(SESSION_STEP_NS))
-    }
-}
-
-priv fn steam_environment() -> Vec<str> needs { std.sys.Env } {
-    let env = env_list(.None)
-    for name in ["SteamAppId", "SteamGameId", "SteamOverlayGameId"] { env.retain(|entry| !entry.starts_with("$name=")) }
-    env
-}
-
-fn follow_steam_game(root: str, token: str, words: Vec<str>, appid: str, log: str, limit: u64) -> SteamRun
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let cmd = std.sys.command(words[0])
-    for word in words[1..] { std.sys.arg(mut cmd, word) }
-    cmd.env = .Some(steam_environment())
-    let output: std.sys.Stream = if log.is_empty() { .Null } else { .File { path: log.clone(), append: true } }
-    let options = std.sys.SpawnOptions { stdin: .Null, stdout: output, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true }
-    provide { std.sys.Signals.Live } {
-        let watcher = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit])?
-        defer { let _ = try std.sys.Signals.close(move watcher) }
-        let client = std.sys.spawn_io(cmd, options)?
-        let skip = steam_own_family()
-        skip.push(std.sys.IoChild.pid(client).to_u64())
-        let begun = std.sys.Clock.now()
-        let first = 0u64
-        let last = 0u64
-        let scan_at = 0u64
-        let refused = false
-        let exited = false
-        let end = loop {
-            if session_stop_requested(root, token, watcher) {
-                steam_stop_game(appid, skip)
-                break SteamEnd.Stopped
-            }
-            let now = std.sys.Clock.now()
-            if now >= scan_at {
-                scan_at = now + STEAM_SCAN_NS
-                if !steam_game_processes(appid, skip).is_empty() {
-                    if first == 0 { first = now }
-                    last = now
-                } else if first > 0 {
-                    if now - last >= STEAM_GONE_NS { break SteamEnd.Finished }
-                } else if refused && now - begun >= STEAM_REFUSED_NS {
-                    break SteamEnd.Refused
-                } else if now - begun >= limit { break SteamEnd.NeverStarted }
-            }
-            if exited {
-                std.time.sleep(std.time.nanos(SESSION_STEP_NS))
-                continue
-            }
-            let status = std.sys.IoChild.wait_within(mut client, SESSION_STEP_NS) catch { std.sys.IoError { .. } => .None }
-            if status is .Some(code) {
-                exited = true
-                refused = !(code is .Code(0))
-            }
-        }
-        match std.sys.IoChild.detach(move client) {
-            .Ok(_) => (),
-            .Err(std.sys.IoDetachError { child, .. }) => std.sys.IoChild.abort(move child),
-        }
-        SteamRun { end, seconds: (last - first) / 1000000000, seen: first > 0 }
-    }
-}
-
-fn play_through_steam(storage: Storage, game: Game, words: Vec<str>)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { EngineError } {
-    let note = std.bytes.of_str("Started through Steam: ${std.text.join(words, " ")}\n")
-    if (try log_target(storage, game.id)).ok() is .Some(path) { let _ = try std.sys.Fs.write(path, note) }
-    let log = std.path.join(storage.root, "logs/steam.log")
-    ensure_private_dir(parent_dir(log))?
-    ensure_private_file(log)?
-    let _ = try std.sys.Fs.write(log, [])
-    let token = session_register(storage.root, "game", game.id) catch {
-        std.sys.IoError { kind, .. } => fail EngineError { text: "The game session couldn't be started: ${kind.message()}" },
-    }
-    defer session_unregister(storage.root, token)
-    let run = follow_steam_game(storage.root, token, words, game.appid, log, STEAM_WAIT_NS) catch {
-        e => fail EngineError { text: process_message("Steam", e) },
-    }
-    if run.seen {
-        let wall = std.sys.Clock.wall().ns
-        update_library(game.id, .Played { elapsed: run.seconds, finished: if wall > 0i64 { (wall / 1000000000i64).to_u64() } else { 0u64 } })?
-        sync_saves(game.id, .After)
-    }
-    match run.end {
-        .Finished => (),
-        .Stopped => fail EngineError { text: STOPPED },
-        .NeverStarted => fail EngineError { text: "Steam didn't start this game. Open Steam to see whether it is updating or asking for something." },
-        .Refused => fail play_failure("Steam couldn't start.", log, 0),
-    }
-}
-
-test "a Steam game that never appears ends after the wait" {
-    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
-        std.sys.Env.Test.set("TMPDIR", tmp_base)
-        let td = std.r#test.TempDir.with_prefix("engine-steam")?
-        defer { td.close_quiet() }
-        let token = session_register(td.path(), "game", "quiet")?
-        defer session_unregister(td.path(), token)
-        let run = follow_steam_game(td.path(), token, ["/bin/true"], "990099", "", 1500000000)?
-        assert run.end is .NeverStarted && !run.seen && run.seconds == 0
-    }
+priv fn steam_client(game: Game) -> Option<StoreClient> needs { std.sys.Env, std.sys.Fs } {
+    if game.source != "Steam" || !source_is_digits(game.appid) { return .None }
+    let words = steam_program(game.path, game.appid)
+    if words.is_empty() { return .None }
+    words.push("steam://rungameid/${game.appid}")
+    .Some(StoreClient { name: "Steam", words, marks: ["SteamAppId=${game.appid}", "SteamGameId=${game.appid}"] })
 }

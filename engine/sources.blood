@@ -762,7 +762,9 @@ struct HeroicSettings {
 }
 
 priv fn source_heroic_parse_settings(key: str, text: str) -> HeroicSettings {
-    let c = std.json.Cursor.new(text)
+    let whole = std.json.Cursor.new(text)
+    let own = try { whole.opt_field(key)? } catch { std.json.Bad { .. } => Option<std.json.Cursor>.None }
+    let c = own ?? whole
     let app_name = source_cursor_str(c, "app_name")
     let app_alt = source_cursor_str(c, "appName")
     let title = source_cursor_str(c, "title")

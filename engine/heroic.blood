@@ -1,0 +1,45 @@
+namespace engine
+
+priv fn heroic_opens_links() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let roots = source_xdg_data_dirs()
+    roots.push(source_xdg_data())
+    for root in roots {
+        let dir = std.path.join(root, "applications")
+        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue }
+        for entry in entries {
+            if ascii_ends_with(entry.name, ".desktop") && source_read_text(std.path.join(dir, entry.name)).contains("x-scheme-handler/heroic") { return true }
+        }
+    }
+    false
+}
+
+priv fn heroic_epic_name(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    for root in source_heroic_roots() {
+        let c = std.json.Cursor.new(source_read_text(std.path.join(root, "legendaryConfig/legendary/installed.json")))
+        loop {
+            let next = try { c.next_field()? } catch { std.json.Bad { .. } => Option<std.json.Field>.None }
+            let .Some(field) = next else { break }
+            let folder = source_cursor_str(field.value, "install_path")
+            if !std.path.is_abs(folder) { continue }
+            let real = std.sys.Fs.resolve(std.path.normalize(folder)) catch { std.sys.IoError { .. } => continue }
+            let name = source_json_key(field)
+            if source_within(path, real) && heroic_plain_name(name) { return name }
+        }
+    }
+    ""
+}
+
+priv fn heroic_plain_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return false }
+    }
+    !name.is_empty()
+}
+
+priv fn heroic_client(game: Game) -> Option<StoreClient> needs { std.sys.Env, std.sys.Fs } {
+    let name = heroic_epic_name(game.path)
+    if name.is_empty() || !heroic_opens_links() { return .None }
+    let .Some(open) = std.sys.which("xdg-open", .BinaryOnly) else { return .None }
+    .Some(StoreClient { name: "Heroic", words: [open, "heroic://launch?appName=$name&runner=legendary"], marks: ["HEROIC_APP_NAME=$name"] })
+}

@@ -124,6 +124,7 @@ smoke: all
 	sh tests/cross-move.sh
 	sh tests/stop.sh
 	sh tests/steam-play.sh
+	sh tests/heroic-play.sh
 	sh tests/direct.sh
 	BLOOD="$(BLOOD)" sh tests/updates.sh
 
