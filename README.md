@@ -219,8 +219,8 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 
 | Command | Coverage |
 | --- | --- |
-| `make check` | Blood checks, lint and desktop file validation |
-| `make test` | Blood unit tests |
+| `make check` | Project rules (`tests/rules`), Blood checks, lint and desktop file validation |
+| `make test` | Blood unit tests, and design tests that draw the main screens without a window |
 | `make smoke` | Offline engine and catalog tests |
 | `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver, runs six games at once and checks that the window stays idle, then checks on X11 that a finished setup’s game is added at once |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |

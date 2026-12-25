@@ -1,0 +1,56 @@
+namespace rules
+
+priv fn wrong_in(path: str, text: str) -> u64 { problems(Source { path: path.clone(), text: text.clone() }).len() }
+
+test "comments are found in code and never inside text" {
+    for text in ["// a", "let x = 1 // a", "/// a", "let a = \"$${b}\" // c", "let a = \"$${b(\"}\")}\" // c", "let q = '\"' // c", "let q = '\\'' // c", "let q = '\\\\' // c", "let r = r#\"a\"b\"# // c", "let a = \"\"\"b\"\"\" // c", "let a = \"\" // c"] {
+        assert first_comment(text).is_some()
+    }
+    for text in ["let a = \"https://b\"", "let a = \"$${b(\"//c\")}//d\"", "let a = \"\\\"//b\"", "let q = '\"'; let a = \"//b\"", "let r = r#\"a\"//b\"#", "let r = r#test.a / b", "let a = \"$${if b { \"//\" } else { \"c\" }}//d\"", "let a = \"é//b\"; let q = 'é'", "let a = \"\"\"<a href=\"https://b\">//c</a>\"\"\"", "let a = \"\"; let b = \"//c\""] {
+        assert first_comment(text).is_none()
+    }
+    assert line_of("a\nb // c", first_comment("a\nb // c") ?? 0) == 2
+}
+
+test "only the listed parts may be anything but Blood" {
+    for path in ["desk/app/src/page.blood", "Makefile", ".agents/setup", "desk/wgpu-cc", "tests/new.sh", "packaging/debian.sh", "packaging/notices/LICENSE", ".github/workflows/linux.yml", "assets/fonts/Geist-Bold.ttf", "DESIGN.md"] { assert allowed_file(path) }
+    for path in ["desk/app/src/fast.c", "engine/helper.sh", "tests/check.py", "desk/app/src/glow.wgsl", "assets/run.sh", "package.json", "packaging/tool.js", "packaging/notices/run.py", ".github/workflows/check.py", "engine/Makefile"] { assert !allowed_file(path) }
+}
+
+test "new programs, packages and foreign code are refused in the app" {
+    assert wrong_in("engine/a.blood", "let c = std.sys.command(\"curl\")") == 0
+    assert wrong_in("engine/a.blood", "let c = std.sys.command(\"$$dir/nazorashi-engine\")") == 0
+    assert wrong_in("engine/a.blood", "s.ask(.Tool { args: [\"engine\", \"list\"] })") == 0
+    assert wrong_in("engine/a.blood", "let c = std.sys.command(\"python3\")") == 1
+    assert wrong_in("engine/a.blood", "s.ask(.Open { args: [\"node\"] })") == 1
+    assert wrong_in("engine/a.blood", "let c = ri_tool(\"jq\")?") == 1
+    assert wrong_in("engine/a_tests.blood", "let c = std.sys.command(\"python3\")") == 0
+    assert wrong_in("desk/app/package.blood", "Package { deps: [Dep { name: \"ui\", allow_ffi: true }] }") == 0
+    assert wrong_in("desk/app/package.blood", "Package { deps: [Dep {\n    name: \"gtk\"\n}] }") == 1
+    assert wrong_in("engine/package.blood", "Package {\n    ffi: Ffi {}\n}") == 0
+    assert wrong_in("engine/package.blood", "Package { ffi: Ffi { sources: [\"a.c\"] } }") == 1
+    assert wrong_in("engine/a.blood", "extern service Gtk {}") == 1
+    assert wrong_in("desk/app/src/page.blood", "let a = ui.Color.from_rgb(0xFF0000, 1.0)") == 1
+    assert wrong_in("desk/app/src/palette.blood", "let a = ui.Color.from_rgb(0xFF0000, 1.0)") == 0
+}
+
+test "shell comments are refused but the first line and text after code stay" {
+    assert wrong_in("tests/a.sh", "#!/bin/sh\necho '#'\n") == 0
+    assert wrong_in("tests/a.sh", "#!/bin/sh\n  # why\n") == 1
+    assert wrong_in("Makefile", "# why\nall:\n") == 1
+    assert wrong_in("DESIGN.md", "# Heading") == 0
+}
+
+test "a changed, added or removed copied file changes the digest" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/desk/pkg/ui")?
+        std.sys.write_text("/p/desk/pkg/ui/a.blood", "one")?
+        let first = kit_digest("/p")?
+        assert kit_digest("/p")? == first
+        std.sys.write_text("/p/desk/pkg/ui/a.blood", "two")?
+        assert kit_digest("/p")? != first
+        std.sys.write_text("/p/desk/pkg/ui/a.blood", "one")?
+        std.sys.write_text("/p/desk/pkg/ui/b.blood", "")?
+        assert kit_digest("/p")? != first
+    }
+}

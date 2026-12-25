@@ -76,8 +76,12 @@ $(UPDATER_FILES):
 	mkdir -p $(@D)
 	echo 'Nazorashi 0.2.1 looks for this file before it updates.' > $@
 
-check: transfer-deps $(WGPU_FETCHED)
-	@set -e; for pkg in $(PACKAGES); do (cd "$$pkg" && "$(BLOOD)" check && "$(BLOOD)" lint); done
+build/rules: FORCE | build
+	cd tests/rules && "$(BLOOD)" build -o ../../$@
+
+check: transfer-deps $(WGPU_FETCHED) build/rules
+	build/rules .
+	@set -e; for pkg in $(PACKAGES) tests/rules; do (cd "$$pkg" && "$(BLOOD)" check && "$(BLOOD)" lint); done
 	$(DESK_BLOOD) check app
 	$(DESK_BLOOD) lint app
 	$(TRANSFER_BLOOD) check transfer.main
@@ -85,7 +89,7 @@ check: transfer-deps $(WGPU_FETCHED)
 	desktop-file-validate packaging/$(APP_ID).desktop
 
 test: $(WGPU_FETCHED)
-	@set -e; for pkg in $(PACKAGES); do (cd "$$pkg" && "$(BLOOD)" test); done
+	@set -e; for pkg in $(PACKAGES) tests/rules; do (cd "$$pkg" && "$(BLOOD)" test); done
 	export WGPU_RUN_PATH="$(WGPU_NATIVE)/lib" && $(DESK_BLOOD) test app
 
 smoke: all

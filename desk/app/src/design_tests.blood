@@ -1,0 +1,196 @@
+namespace desk
+
+const SIZES: [(f32, f32); 3] = [(760.0, 520.0), (1280.0, 860.0), (2200.0, 1300.0)]
+const TABS: [Tab; 4] = [.Library, .Page, .Install, .Settings]
+const SCREENS: u64 = 66
+const NAMES: [str; 12] = ["Ctrl", "FitGirl", "GameMode", "GitHub", "K", "Linux", "MangoHud", "Proton", "ProtonDB", "Steam", "Windows", "Wine"]
+
+priv fn library_of(count: u64, theme: str) -> S {
+    let s = S { calm_known: true, doctor_known: true }
+    s.settings.theme = theme.clone()
+    s.settings.online_art = false
+    let games: Vec<Game> = []
+    for n in 0..count {
+        games.push(Game {
+            id: "g$n", title: if n % 5 == 3 { "the long chronicle of game $n and its many sequels" } else { "game $n" }, path: "/games/g$n", prefix: "",
+            favorite: n % 4 == 0, last_played: 1700000000 + n, play_seconds: n * 1700, cover: "", source: "GOG",
+        })
+    }
+    s.take_games(move games)
+    s
+}
+
+priv fn send_to(mut s: S, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds)
+}
+
+priv fn draw_frame(mut scene: ui.Scene<Msg>, s: S) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}) { a, mut v => draw(.Main, a, mut v) }
+}
+
+priv fn staged(s: S, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(w, h)
+    draw_frame(mut scene, s)
+    scene
+}
+
+priv fn each_screen(look: |S, ui.Scene<Msg>| -> ()) {
+    for theme in ["dark", "light"] {
+        for (w, h) in SIZES {
+            for count in [0u64, 1, 300] {
+                for tab in TABS {
+                    if tab == .Page && count == 0 { continue }
+                    let s = library_of(count, theme)
+                    send_to(mut s, .Go { tab })
+                    let _ = fit_window(mut s, w, h)
+                    look(s, staged(s, w, h))
+                }
+            }
+        }
+    }
+}
+
+priv fn filled(scene: ui.Scene<Msg>, color: ui.Color, least: f32) -> u64 {
+    let n: u64 = 0
+    for i in 0..scene.slab.shown.style.len() {
+        let rect = scene.slab.shown.laid[i]
+        let style = scene.slab.shown.style[i]
+        if rect.h >= least && rect.w >= 60.0 && !(style.corners is .Circle) && style.bg == .Some(color) { n += 1 }
+    }
+    n
+}
+
+priv fn button_labels(scene: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in scene.slab.shown.id {
+        let said = scene.a11y.speak(id)
+        if said == "button" { out.push("") }
+        if said.contains(", button") { out.push(said.split(", button")[0].clone()) }
+    }
+    out
+}
+
+priv fn is_sentence_case(text: str) -> bool {
+    let started = false
+    for word in text.split(" ") {
+        if word.is_empty() || !letter(word.byte(0)) { continue }
+        let known = !started || word.byte(0) >= 'a'
+        for name in NAMES { if word == name { known = true } }
+        if !known { return false }
+        started = true
+    }
+    true
+}
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+test "text on plain ground is legible on every screen in both themes" {
+    let seen: u64 = 0
+    let wrong: Vec<str> = []
+    each_screen { s, scene =>
+        seen += 1
+        let theme: ui.tokens.Theme = if s.dark() { .Dark } else { .Light }
+        let found = ui.lint_layout(scene, ui.LayoutLintConfig { theme })
+        ui.lint_contrast(scene, ui.ContrastConfig { theme }, mut found)
+        for one in found { if !(one.rule is .ContentOverflow) && !(one.rule is .PillPadAsymmetry) { wrong.push("${one.rule.slug()}: ${one.detail}") } }
+    }
+    assert seen == SCREENS
+    assert std.text.join(wrong, "; ") == ""
+}
+
+test "text and rating marks stand out from the panel and the canvas" {
+    for dark in [true, false] {
+        let c = ink_of(dark)
+        for ground in [c.paper, c.canvas] {
+            for ink in [c.ink, c.soft, c.bad] { assert contrast(ink, ground) >= 4.5 }
+            assert contrast(c.focus, ground) >= 3.0
+        }
+        assert contrast(c.on_trace, c.trace) >= 4.5 && contrast(c.paper, c.ink) >= 4.5
+        for mark in [native_color(dark), tier_color(.Platinum, dark), tier_color(.Gold, dark), tier_color(.Silver, dark), tier_color(.Bronze, dark), tier_color(.Borked, dark)] { assert contrast(mark, c.paper) >= 3.0 }
+    }
+}
+
+priv fn glow(c: ui.Color) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+priv fn contrast(a: ui.Color, b: ui.Color) -> f32 {
+    let (x, y) = (glow(a) + 0.05, glow(b) + 0.05)
+    if x > y { x / y } else { y / x }
+}
+
+test "each screen has at most one main button and only Play is vermilion" {
+    let seen: u64 = 0
+    let wrong: u64 = 0
+    each_screen { s, scene =>
+        seen += 1
+        let c = ink_of(s.dark())
+        let want: u64 = if (s.tab == .Library || s.tab == .Page) && !s.games.is_empty() { 1 } else { 0 }
+        let play = filled(scene, c.trace, 30.0)
+        if play != want || play + filled(scene, c.ink, 30.0) > 1 { wrong += 1 }
+    }
+    assert seen == SCREENS && wrong == 0
+}
+
+test "every button has a name in sentence case" {
+    let seen: u64 = 0
+    let wrong: Vec<str> = []
+    each_screen { _s, scene =>
+        for text in button_labels(scene) {
+            seen += 1
+            if text.starts_with("game ") || text.starts_with("the long ") { continue }
+            if text.trim().is_empty() || !is_sentence_case(text) { wrong.push("\"$text\"") }
+        }
+    }
+    assert seen > SCREENS * 3
+    assert std.text.join(wrong, ", ") == ""
+    assert !is_sentence_case("Add Games") && !is_sentence_case("? Add Games") && is_sentence_case("Open ProtonDB")
+}
+
+test "every button is tall enough to hit" {
+    let seen: u64 = 0
+    let least: f32 = 1000.0
+    each_screen { _s, scene =>
+        for id in scene.slab.shown.id {
+            let .Some(node) = scene.a11y.node(id) else { continue }
+            if node.role != .Button { continue }
+            seen += 1
+            least = std.num.min(least, node.bounds.h)
+        }
+    }
+    assert seen > SCREENS * 3
+    assert least >= 28.0
+}
+
+test "a larger library draws no more of it" {
+    let few = library_of(300, "dark")
+    let many = library_of(6000, "dark")
+    let _ = fit_window(mut few, 1280.0, 860.0)
+    let _ = fit_window(mut many, 1280.0, 860.0)
+    assert staged(few, 1280.0, 860.0).node_count() == staged(many, 1280.0, 860.0).node_count()
+}
+
+test "the sidebar gives way to the top row in a narrow window" {
+    let s = library_of(1, "dark")
+    let _ = fit_window(mut s, 960.0, 700.0)
+    assert s.beside
+    let _ = fit_window(mut s, 959.0, 700.0)
+    assert !s.beside
+    let _ = fit_window(mut s, 960.0, 700.0)
+    send_to(mut s, .Fold)
+    let _ = fit_window(mut s, 960.0, 700.0)
+    assert !s.beside
+}
+
+test "choosing a game is instant from the keyboard and glides from the pointer" {
+    for by_key in [true, false] {
+        let s = library_of(20, "dark")
+        let _ = fit_window(mut s, 1280.0, 860.0)
+        let scene = staged(s, 1280.0, 860.0)
+        send_to(mut s, if by_key { Msg.Step { by: 1 } } else { Msg.Pick { id: "g18" } })
+        assert s.selected == "g18"
+        scene.invalidate()
+        draw_frame(mut scene, s)
+        assert scene.wants_frame_now() != by_key
+    }
+}
