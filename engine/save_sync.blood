@@ -1,0 +1,149 @@
+namespace engine
+
+const SYNC_UNREACHED: str = "The backup couldn't be reached, so nothing was copied."
+const SYNC_VANISHED: str = "The backup is empty or missing, though it held saves before. Nothing was copied."
+const SYNC_BOTH: str = "The saves here and the backup both changed. Choose which to keep."
+
+@derive(std.Json, Eq)
+struct SaveMark {
+    local: str = ""
+    remote: str = ""
+    note: str = ""
+}
+
+@derive(Copy, Eq)
+enum SyncMoment { Before, After }
+
+@derive(Copy, Eq)
+enum SyncStep { Nothing, Push, Pull, Vanished, Both }
+
+priv fn sync_step(known: SaveMark, local: str, remote: str, moment: SyncMoment) -> SyncStep {
+    if remote.is_empty() && !known.remote.is_empty() { return .Vanished }
+    let local_new = local != known.local
+    let remote_new = remote != known.remote
+    if moment == .Before {
+        if remote.is_empty() || (!remote_new && !local.is_empty()) { return .Nothing }
+        return if local_new && !local.is_empty() { .Both } else { .Pull }
+    }
+    if local.is_empty() || !local_new { return .Nothing }
+    if remote_new { .Both } else { .Push }
+}
+
+test "saves are only copied over a side that hasn't changed since the last copy" {
+    let known = SaveMark { local: "a", remote: "b" }
+    let first = SaveMark {}
+    assert sync_step(known, "a", "b", .Before) == .Nothing && sync_step(known, "a", "b", .After) == .Nothing
+    assert sync_step(known, "a", "new", .Before) == .Pull && sync_step(known, "a", "new", .After) == .Nothing
+    assert sync_step(known, "new", "b", .Before) == .Nothing && sync_step(known, "new", "b", .After) == .Push
+    assert sync_step(known, "new", "new", .Before) == .Both && sync_step(known, "new", "new", .After) == .Both
+    assert sync_step(first, "", "", .Before) == .Nothing && sync_step(first, "", "", .After) == .Nothing
+    assert sync_step(first, "", "new", .Before) == .Pull && sync_step(first, "new", "", .After) == .Push
+    assert sync_step(first, "new", "new", .Before) == .Both && sync_step(first, "new", "new", .After) == .Both
+}
+
+test "a reinstalled game gets its saves back and a missing backup is never refilled or restored" {
+    let known = SaveMark { local: "a", remote: "b" }
+    assert sync_step(known, "", "b", .Before) == .Pull && sync_step(known, "", "b", .After) == .Nothing
+    assert sync_step(known, "new", "", .Before) == .Vanished && sync_step(known, "new", "", .After) == .Vanished
+}
+
+priv fn sync_file(state: LibraryState, id: str) -> str { std.path.join(state.root, "save-sync/${std.enc.hex_32(std.hash.blake3(id))}.json") }
+
+priv fn sync_known(state: LibraryState, meta: LibraryMeta) -> SaveMark needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(sync_file(state, meta.id))).ok() ?? ""
+    (try std.json.decode<SaveMark>(text)).ok() ?? SaveMark {}
+}
+
+priv fn sync_keep(state: LibraryState, id: str, mark: SaveMark) needs { std.sys.Fs } fails { EngineError } {
+    let file = sync_file(state, id)
+    ensure_private_dir(state.root)?
+    ensure_private_dir(parent_dir(file))?
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(std.json.encode(mark))) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot remember the save backup: ${kind.message()}" },
+    }
+}
+
+priv fn sync_forget(state: LibraryState, id: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(sync_file(state, id)) }
+
+priv fn sync_print(move lines: Vec<str>) -> str {
+    if lines.is_empty() { return "" }
+    std.slice.sort(mut lines)
+    std.enc.hex_32(std.hash.blake3(std.text.join(lines, "\n")))
+}
+
+priv fn sync_folder(root: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    let present = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+    if !present { return "" }
+    let lines: Vec<str> = []
+    let queue: Vec<LibraryQueueItem> = [LibraryQueueItem { path: root.clone(), depth: 0 }]
+    let next: u64 = 0
+    while next < queue.len() {
+        let here = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1
+        if depth > 64 || queue.len() > 8192 || lines.len() > 200000 { fail EngineError { text: "The save folder has too many files to copy safely." } }
+        let entries = std.sys.Fs.list(here) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+        for e in entries {
+            let path = std.path.join(here, e.name)
+            if e.kind is .Dir {
+                queue.push(LibraryQueueItem { path, depth: depth + 1 })
+                continue
+            }
+            let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+            lines.push("$path ${st.len} ${st.modified.ns}")
+        }
+    }
+    sync_print(move lines)
+}
+
+priv fn sync_remote(remote: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    if !library_is_rclone(remote) { return sync_folder(remote)? }
+    let cmd = std.sys.command("rclone")
+    for word in ["lsf", remote.clone(), "--recursive", "--files-only", "--format", "pst"] { std.sys.arg(mut cmd, word) }
+    for word in RCLONE_QUICK { std.sys.arg(mut cmd, word) }
+    let vars = ["${pair.0}=${pair.1}" for pair in std.sys.Env.vars()]
+    env_put(mut vars, "TZ", "UTC")
+    cmd.env = .Some(move vars)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+    if out.status is .Code(3) { return "" }
+    if !(out.status is .Code(0)) { fail EngineError { text: SYNC_UNREACHED } }
+    sync_print([line.clone() for line in out.stdout.split("\n") if !line.is_empty()])
+}
+
+priv fn sync_mark(state: LibraryState, meta: LibraryMeta) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    sync_keep(state, meta.id, SaveMark { local: sync_folder(meta.saves)?, remote: sync_remote(meta.remote)? })?
+}
+
+priv fn sync_now(state: LibraryState, meta: LibraryMeta, moment: SyncMoment)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
+    let known = sync_known(state, meta)
+    let step = sync_step(known, sync_folder(meta.saves)?, sync_remote(meta.remote)?, moment)
+    match step {
+        .Nothing => if !known.note.is_empty() { sync_keep(state, meta.id, SaveMark { note: "", ..known })? },
+        .Vanished => fail EngineError { text: SYNC_VANISHED },
+        .Both => fail EngineError { text: SYNC_BOTH },
+        .Push => {
+            library_save_push(meta)?
+            sync_mark(state, meta)?
+        },
+        .Pull => {
+            library_save_pull(state, meta)?
+            sync_mark(state, meta)?
+        },
+    }
+}
+
+fn sync_saves(id: str, moment: SyncMoment) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let _ = try {
+        let state = library_state_paths()?
+        let .Some(meta) = library_find_meta(library_load_meta(state)?, id) else { return }
+        if !meta.auto || meta.saves.is_empty() || meta.remote.is_empty() { return }
+        let done: Result<(), EngineError> = try {
+            library_check_saves(state, meta)?
+            sync_now(state, meta, moment)?
+        }
+        if done is .Err(e) { sync_keep(state, id, SaveMark { note: e.text, ..sync_known(state, meta) })? }
+    }
+}

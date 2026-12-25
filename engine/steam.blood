@@ -195,6 +195,7 @@ fn play_through_steam(storage: Storage, game: Game, words: Vec<str>)
     if run.seen {
         let wall = std.sys.Clock.wall().ns
         update_library(game.id, .Played { elapsed: run.seconds, finished: if wall > 0i64 { (wall / 1000000000i64).to_u64() } else { 0u64 } })?
+        sync_saves(game.id, .After)
     }
     match run.end {
         .Finished => (),

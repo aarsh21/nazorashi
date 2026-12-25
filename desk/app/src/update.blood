@@ -228,6 +228,12 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
                 if s.tab != .Page || s.page.open != id || s.page.manage.chore != .None || why.is_empty() { s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $why" }, true) }
             }
             s.tool(.List, ["engine", "list"])
+            for one in s.groups { if one.id == id && one.auto { s.tool(.SavesChecked { id: id.clone(), title: title.clone() }, ["engine", "library-meta"]) } }
+        },
+        .SavesChecked { id, title } => if ok && parse_groups(out) is .Some(all) {
+            s.groups = all.clone()
+            let note = sync_note(all, id)
+            if !note.is_empty() { s.say("$title: $note", true) }
         },
         .Quiet { why } => if !ok {
             s.say("$why. ${last_line(wrong)}", true)

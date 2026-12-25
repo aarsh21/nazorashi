@@ -42,6 +42,7 @@ pub enum Tag {
     Groups
     Doctor
     Play { id: str, title: str }
+    SavesChecked { id: str, title: str }
     Quiet { why: str }
     Page { tag: PageTag }
     Install { tag: InstallTag }

@@ -24,6 +24,7 @@ pub enum ManageMsg {
     Gpu { name: str }
     Cores { n: u64 }
     Copy { push: bool }
+    Sync
     Group { name: str }
     NewGroup
     Shortcut
@@ -46,6 +47,8 @@ pub enum ManageTag {
     Folders { id: str }
     FoldersKept { id: str, title: str, push: bool }
     Copied { id: str, title: str, push: bool }
+    SyncKept { id: str, on: bool }
+    Synced { id: str }
     Pinned { id: str, title: str }
     Logged { id: str }
     MovePlanned { id: str, to: str }
@@ -99,6 +102,8 @@ pub struct SaveFolders {
     pub collections: Vec<str> = []
     pub saves: str = ""
     pub remote: str = ""
+    pub auto: bool = false
+    pub note: str = ""
 }
 
 pub struct ManageState {
@@ -386,6 +391,25 @@ priv fn copy_saves(mut s: S, push: bool) {
     s.tool(tagged(.FoldersKept { id: g.id.clone(), title: g.title.clone(), push }), ["engine", "library-save", g.id.clone(), std.json.encode(m)])
 }
 
+priv fn flip_sync(mut s: S) {
+    let .Some(g) = s.game() else { return }
+    if !s.page.manage.busy.is_empty() || !s.page.manage.folders_known { return }
+    let m = s.page.manage.folders.clone()
+    m.saves = long_path(s, m.saves)
+    m.remote = long_path(s, m.remote)
+    m.auto = !m.auto
+    s.page.manage.done = ""
+    s.page.manage.trouble = if m.auto { folders_problem(m) } else { "" }
+    if !s.page.manage.trouble.is_empty() { return }
+    s.page.manage.busy = if m.auto { "Checking the backup" } else { "Saving" }
+    s.tool(tagged(.SyncKept { id: g.id.clone(), on: m.auto }), ["engine", "library-save", g.id.clone(), std.json.encode(m)])
+}
+
+pub fn sync_note(groups: Vec<SaveFolders>, id: str) -> str {
+    for one in groups { if one.id == id && one.auto { return one.note.clone() } }
+    ""
+}
+
 pub fn parts() -> Vec<(str, str, str)> {
     [
         ("vcrun2022", "Visual C++ 2022", "For errors that name VCRUNTIME140 or MSVCP140"),
@@ -479,6 +503,7 @@ pub fn manage_update(mut s: S, move msg: ManageMsg) {
         .Gpu { name } => change_options(mut s) { mut c => c.gpu = name.clone() },
         .Cores { n } => change_options(mut s) { mut c => c.cores = n },
         .Copy { push } => copy_saves(mut s, push),
+        .Sync => flip_sync(mut s),
         .Group { name } => flip_group(mut s, g.id, name),
         .NewGroup => new_group(mut s, g.id),
         .Shortcut => {
@@ -513,6 +538,14 @@ priv fn failed(mut s: S, here: bool, what: str, wrong: str) {
         s.page.manage.busy = ""
         s.page.manage.trouble = text
     } else { s.say(text, true) }
+}
+
+priv fn sync_shown(mut s: S, here: bool, id: str) {
+    if here {
+        s.page.manage.busy = ""
+        s.tool(tagged(.Folders { id: id.clone() }), ["engine", "library-meta"])
+    }
+    s.tool(.Groups, ["engine", "library-meta"])
 }
 
 pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: str) {
@@ -594,7 +627,15 @@ pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: s
             }
             s.page.manage.busy = ""
             s.page.manage.done = text
+            s.page.manage.folders.note = ""
             if s.page.manage.chore == .Restore { manage_close(mut s) }
+        },
+        .SyncKept { id, on } => if !ok { failed(mut s, open == id, "That wasn't saved", wrong) }
+            else if on { s.tool(tagged(.Synced { id: id.clone() }), ["engine", "save-copy", id.clone(), "sync"]) }
+            else { sync_shown(mut s, open == id, id) },
+        .Synced { id } => {
+            if !ok { failed(mut s, open == id, "The backup couldn't be checked", wrong) }
+            sync_shown(mut s, open == id, id)
         },
         .Pinned { id, title } => if ok {
             if open == id { s.page.manage.done = "Added to your app menu" } else { s.say("Added $title to your app menu", false) }
@@ -820,6 +861,8 @@ priv fn backups(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
     blank(s, mut v, c, "saves", "Folder that holds the saves", "Full path", m.folders.saves, .Saves, .Copy { push: true })
     blank(s, mut v, c, "remote", "Keep the backup in", "Full path or rclone remote", m.folders.remote, .Remote, .Copy { push: true })
+    v.col("list", ui.Box {}) { mut v => toggle(mut v, c, "sync", "Keep saves in sync", "Gets newer saves before the game starts and backs up after it ends", m.folders.auto, send(.Sync)) }
+    if !m.folders.note.is_empty() && m.trouble.is_empty() && m.busy.is_empty() { prose(mut v, "note", m.folders.note, words(14.0, REGULAR, c.bad)) }
     said(s, mut v, c)
     if !m.busy.is_empty() { return }
     choices(mut v) { mut v =>

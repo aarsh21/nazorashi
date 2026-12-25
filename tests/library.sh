@@ -219,6 +219,12 @@ test "$(cat "$root/same/file.sav")" = untouched
 mkdir -p "$root/bin" "$root/emptybin" "$root/rclone-saves"
 make_exec "$root/bin/rclone" '#!/bin/sh
 printf "%s\n" "$*" >> "$HOME/rclone.log"
+if [ -e "$HOME/offline" ]; then exit 1; fi
+if [ "$1" = lsf ]; then
+    [ -d "$HOME/rclone-cloud" ] || exit 3
+    test "$TZ" = UTC && cd "$HOME/rclone-cloud" && find . -type f -printf "%P;%s;%T+\n"
+    exit
+fi
 if [ "$1" != "copy" ]; then exit 2; fi
 src=$2
 dst=$3
@@ -284,4 +290,69 @@ if XDG_CACHE_HOME="$XDG_DATA_HOME" "$engine" cache-clear 2>/dev/null; then exit 
 ln -s "$XDG_DATA_HOME/nazorashi/covers" "$XDG_CACHE_HOME/nazorashi/covers"
 if "$engine" cache-clear 2>/dev/null; then exit 1; fi
 test "$(cat "$XDG_DATA_HOME/nazorashi/covers/saved.jpg")" = saved
-echo 'Library metadata, save copies and backups, shortcuts, artwork cache and source detection passed.'
+
+shared="$root/shared"
+on_pc() {
+    pc=$1
+    shift
+    HOME="$root/$pc" XDG_DATA_HOME="$root/$pc/data" XDG_STATE_HOME="$root/$pc/state" XDG_CONFIG_HOME="$root/$pc/config" XDG_CACHE_HOME="$root/$pc/cache" "$@"
+}
+play_on() { on_pc "$1" "$engine" play "$(on_pc "$1" "$engine" list | jq -er '.[0].id')"; }
+note_on() { on_pc "$1" "$engine" library-meta | jq -r '.[0].note'; }
+for pc in desk deck; do
+    make_exec "$root/$pc/Diary" '#!/bin/sh
+if [ -e "$HOME/line" ]; then mkdir -p "$HOME/saves"; cat "$HOME/line" >> "$HOME/saves/diary"; rm "$HOME/line"; fi'
+    on_pc "$pc" "$engine" add "$root/$pc/Diary" Diary "" ""
+    on_pc "$pc" "$engine" library-save "$(on_pc "$pc" "$engine" list | jq -er '.[0].id')" "{\"saves\":\"$root/$pc/saves\",\"remote\":\"$shared\",\"auto\":true}"
+done
+play_on desk
+test ! -e "$shared" && test -z "$(note_on desk)"
+echo one > "$root/desk/line"
+play_on desk
+test "$(cat "$shared/diary")" = one
+echo two > "$root/deck/line"
+play_on deck
+test "$(tr '\n' ' ' < "$shared/diary")" = "one two "
+play_on desk
+test "$(tr '\n' ' ' < "$root/desk/saves/diary")" = "one two "
+echo away >> "$root/deck/saves/diary"
+echo three > "$root/desk/line"
+play_on desk
+play_on deck
+test "$(tr '\n' ' ' < "$root/deck/saves/diary")" = "one two away "
+test "$(tr '\n' ' ' < "$shared/diary")" = "one two three "
+note_on deck | grep -q "both changed"
+on_pc deck "$engine" save-copy "$(on_pc deck "$engine" list | jq -er '.[0].id')" pull
+test -z "$(note_on deck)"
+echo four > "$root/deck/line"
+play_on deck
+test "$(tr '\n' ' ' < "$shared/diary")" = "one two three four "
+mv "$shared" "$root/unplugged"
+echo five > "$root/deck/line"
+play_on deck
+test ! -e "$shared"
+note_on deck | grep -q "empty or missing"
+mv "$root/unplugged" "$shared"
+play_on deck
+test "$(tail -n 1 "$shared/diary")" = five && test -z "$(note_on deck)"
+rm -r "$root/deck/saves"
+play_on deck
+test "$(tail -n 1 "$root/deck/saves/diary")" = five
+
+online() { PATH="$root/bin:$PATH" play_on far; }
+rm -rf "$root/far" "$HOME/rclone-cloud"
+make_exec "$root/far/Diary" '#!/bin/sh
+echo line >> "$HOME/saves/diary"'
+mkdir -p "$root/far/saves"
+on_pc far "$engine" add "$root/far/Diary" Diary "" ""
+on_pc far "$engine" library-save "$(on_pc far "$engine" list | jq -er '.[0].id')" "{\"saves\":\"$root/far/saves\",\"remote\":\"cloud:games/Diary\",\"auto\":true}"
+online
+test "$(wc -l < "$root/far/rclone-cloud/diary")" = 1
+touch "$root/far/offline"
+online
+test "$(wc -l < "$root/far/saves/diary")" = 2
+note_on far | grep -q "couldn't be reached"
+rm "$root/far/offline"
+online
+test "$(wc -l < "$root/far/rclone-cloud/diary")" = 3 && test -z "$(note_on far)"
+echo 'Library metadata, save copies, backups and syncing, shortcuts, artwork cache and source detection passed.'

@@ -6,7 +6,11 @@ struct LibraryMeta {
     collections: Vec<str> = []
     saves: str = ""
     remote: str = ""
+    auto: bool = false
+    note: str = ""
 }
+
+const RCLONE_QUICK: [str; 8] = ["--ask-password=false", "--contimeout", "10s", "--timeout", "30s", "--retries", "2", "--low-level-retries=3"]
 
 @derive(std.Json, Eq, Copy)
 struct LibraryCacheInfo {
@@ -174,6 +178,7 @@ priv fn library_clean_meta(input: LibraryMeta) -> LibraryMeta needs { std.sys.En
     meta.collections = move clean_collections
     meta.saves = library_normalize_saves(meta.saves)?
     meta.remote = library_normalize_remote(meta.remote)?
+    meta.note = ""
     meta
 }
 
@@ -287,6 +292,7 @@ priv fn library_save_meta(id: str, raw_json: str) needs { std.sys.Env, std.sys.F
     let fd = library_lock_meta(state)?
     defer std.sys.Fs.close_quiet(move fd)
     let entries = library_load_meta(state)?
+    if library_find_meta(entries, id) is .Some(old) { if old.saves != clean.saves || old.remote != clean.remote { sync_forget(state, id) } }
     let kept: Vec<LibraryMeta> = []
     let replaced = false
     for entry in entries {
@@ -419,6 +425,7 @@ priv fn library_run_rclone(source: str, dest: str) needs { std.sys.Process } fai
     std.sys.arg(mut cmd, "copy")
     std.sys.arg(mut cmd, source)
     std.sys.arg(mut cmd, dest)
+    for word in RCLONE_QUICK { std.sys.arg(mut cmd, word) }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Capture
     let result: Result<std.sys.Output, std.sys.IoError> = try { std.sys.Process.run_status(cmd)? }
@@ -539,8 +546,8 @@ priv fn library_save_pull(state: LibraryState, meta: LibraryMeta)
 
 priv fn library_save_copy(id: str, mode: str)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
-    if mode != "push" && mode != "pull" {
-        fail EngineError { text: "Usage: save-copy ID push|pull" }
+    if mode != "push" && mode != "pull" && mode != "sync" {
+        fail EngineError { text: "Usage: save-copy ID push|pull|sync" }
     }
     library_valid_id(id)?
     let gate = acquire(storage_paths()?, "maintenance", .ExclusiveNonBlocking)?
@@ -550,6 +557,17 @@ priv fn library_save_copy(id: str, mode: str)
     let .Some(meta) = library_find_meta(entries, id) else {
         fail EngineError { text: "This game has no save settings yet." }
     }
+    library_check_saves(state, meta)?
+    if mode == "sync" {
+        sync_saves(id, .After)
+        return
+    }
+    if mode == "push" { library_save_push(meta)? } else { library_save_pull(state, meta)? }
+    sync_forget(state, id)
+    let _ = try sync_mark(state, meta)
+}
+
+priv fn library_check_saves(state: LibraryState, meta: LibraryMeta) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     if meta.saves.is_empty() {
         fail EngineError { text: "This game has no save folder set." }
     }
@@ -563,11 +581,6 @@ priv fn library_save_copy(id: str, mode: str)
         let real = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => fail EngineError { text: "Cannot resolve the save folder." } }
         if real != ancestor { fail EngineError { text: "Choose the actual save folder instead of a link." } }
         if library_dirs_overlap(path, state.backups) { fail EngineError { text: "Choose a folder separate from the restore backups." } }
-    }
-    if mode == "push" {
-        library_save_push(meta)?
-    } else {
-        library_save_pull(state, meta)?
     }
 }
 
@@ -727,6 +740,7 @@ pub fn library_cli(args: Vec<str>) -> bool
         if args.len() != 1u64 { fail EngineError { text: "Usage: library-meta" } }
         let state = library_state_paths()?
         let entries = library_load_meta(state)?
+        for i in 0..entries.len() { entries[i].note = sync_known(state, entries[i]).note }
         write_json(entries)?
         return true
     }
@@ -745,7 +759,7 @@ pub fn library_cli(args: Vec<str>) -> bool
         return true
     }
     if cmd == "save-copy" {
-        if args.len() != 3u64 { fail EngineError { text: "Usage: save-copy ID push|pull" } }
+        if args.len() != 3u64 { fail EngineError { text: "Usage: save-copy ID push|pull|sync" } }
         library_save_copy(args[1], args[2])?
         return true
     }

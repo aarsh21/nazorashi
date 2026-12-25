@@ -904,6 +904,7 @@ priv fn play_game(id: str) -> ()
     defer std.sys.Fs.close_quiet(move lock)
     let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() { let _ = try std.sys.Fs.write(log, []) }
+    sync_saves(id, .Before)
     let steam = steam_command(games[idx])?
     if !steam.is_empty() {
         play_through_steam(storage, games[idx], steam)?
@@ -955,6 +956,7 @@ priv fn play_game(id: str) -> ()
             let wall_ns = std.sys.Clock.wall().ns
             let wall_secs = if wall_ns > 0i64 { (wall_ns / 1000000000i64).to_u64() } else { 0u64 }
             update_library(id, .Played { elapsed: elapsed_secs, finished: wall_secs })?
+            sync_saves(id, .After)
             match outcome {
                 .Stopped => fail EngineError { text: STOPPED },
                 .Finished { output: out } => if !(out.status is .Code(0)) {
