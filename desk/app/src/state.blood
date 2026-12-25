@@ -18,12 +18,14 @@ pub enum Msg {
     Stop
     Favorite
     Favorites { only: bool }
+    Collection { name: str }
     Search { text: str }
     Hush { turn: u64 }
     Theme { name: str }
     Sort { name: str }
     CoverSize { name: str }
     AfterLaunch { name: str }
+    Leave { id: str }
     UseRunner { path: str }
     Flag { name: str }
     Page { msg: PageMsg }
@@ -35,6 +37,7 @@ pub enum Msg {
 
 pub enum Tag {
     List
+    Groups
     Doctor
     Play { id: str, title: str }
     Quiet { why: str }
@@ -86,6 +89,10 @@ pub struct S {
     pub selected: str = ""
     pub query: str = ""
     pub only_favorites: bool = false
+    pub groups: Vec<SaveFolders> = []
+    pub collections: Vec<str> = []
+    pub collection: str = ""
+    pub launched: str = ""
     pub settings: Settings = Settings {}
     pub system_dark: bool = true
     pub doctor: Doctor = Doctor {}
@@ -160,6 +167,10 @@ pub fn S.say(mut s: S, text: str, bad: bool) {
 
 pub fn S.sort(mut s: S) {
     s.order = shelf(s.games, s.query, s.only_favorites, s.settings.sort)
+    if !s.collection.is_empty() {
+        let mine = members(s.groups, s.collection)
+        s.order = [i for i in s.order if mine.contains(s.games[i].id)]
+    }
     if s.settings.sort == "rating" && s.settings.proton_ratings { s.order = s.best_first() }
     let kept = false
     for i in s.order { if s.games[i].id == s.selected { kept = true } }
@@ -196,6 +207,7 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
     s.loaded = true
     s.fail = ""
     s.recent = shelf(s.games, "", false, "recent")
+    s.collect()
     s.sort()
     let small = s.games.len() > 100
     for i in s.order.clone() {

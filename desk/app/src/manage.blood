@@ -6,10 +6,10 @@ const LOG_HEAD: f32 = 370.0
 const LOG_LINE: f32 = 17.0
 
 @derive(Copy, Eq)
-pub enum Chore { None, Remove, Uninstall, Edit, Options, Saves, Restore, Tools, Log, Move, Parts }
+pub enum Chore { None, Remove, Uninstall, Edit, Options, Groups, Saves, Restore, Tools, Log, Move, Parts }
 
 @derive(Copy, Eq)
-pub enum Blank { Title, Program, Launch, Saves, Remote, Place }
+pub enum Blank { Title, Program, Launch, Saves, Remote, Place, Group }
 
 pub enum ManageMsg {
     Open { chore: Chore }
@@ -24,6 +24,8 @@ pub enum ManageMsg {
     Gpu { name: str }
     Cores { n: u64 }
     Copy { push: bool }
+    Group { name: str }
+    NewGroup
     Shortcut
     Folder
     CopyLog
@@ -40,6 +42,7 @@ pub enum ManageTag {
     Edited { id: str }
     Options { id: str }
     OptionsKept { id: str }
+    Grouped { id: str }
     Folders { id: str }
     FoldersKept { id: str, title: str, push: bool }
     Copied { id: str, title: str, push: bool }
@@ -122,6 +125,7 @@ pub struct ManageState {
     pub again: bool = false
     pub folders: SaveFolders = SaveFolders {}
     pub folders_known: bool = false
+    pub group: str = ""
 }
 
 pub fn parse_plan(s: str) -> Option<RemovalPlan> {
@@ -157,8 +161,10 @@ pub fn log_end(text: str, most: u64) -> str {
 
 pub fn through_steam(g: Game, runner: str) -> bool { g.source == "Steam" && !g.appid.is_empty() && g.launch.trim().is_empty() && runner.is_empty() }
 
+pub fn parse_groups(s: str) -> Option<Vec<SaveFolders>> { (try std.json.decode<Vec<SaveFolders>>(s)).ok() }
+
 pub fn parse_folders(s: str, id: str) -> Option<SaveFolders> {
-    let .Some(all) = (try std.json.decode<Vec<SaveFolders>>(s)).ok() else { return .None }
+    let .Some(all) = parse_groups(s) else { return .None }
     for m in all { if m.id == id { return .Some(m.clone()) } }
     .Some(SaveFolders { id: id.clone() })
 }
@@ -222,6 +228,7 @@ priv fn first_focus(s: S, chore: Chore) -> Option<ui.Id> {
         .Restore => .Some(spot(s, "acts", "keep")),
         .Edit => .Some(spot(s, "title", "field")),
         .Saves => .Some(spot(s, "saves", "field")),
+        .Groups => .Some(spot(s, "new", "field")),
         .Move => .Some(if s.page.manage.review.is_some() { spot(s, "acts", "keep") } else { spot(s, "place", "field") }),
         .Tools => .Some(spot(s, "list", "folder")),
         .Options => .Some(spot(s, "head", "back")),
@@ -438,6 +445,7 @@ pub fn manage_update(mut s: S, move msg: ManageMsg) {
                 .Place => s.page.manage.to = move text,
                 .Saves => s.page.manage.folders.saves = move text,
                 .Remote => s.page.manage.folders.remote = move text,
+                .Group => s.page.manage.group = move text,
             }
         },
         .Remove => {
@@ -466,6 +474,8 @@ pub fn manage_update(mut s: S, move msg: ManageMsg) {
         .Gpu { name } => change_options(mut s) { mut c => c.gpu = name.clone() },
         .Cores { n } => change_options(mut s) { mut c => c.cores = n },
         .Copy { push } => copy_saves(mut s, push),
+        .Group { name } => flip_group(mut s, g.id, name),
+        .NewGroup => new_group(mut s, g.id),
         .Shortcut => {
             s.page.manage.trouble = ""
             s.page.manage.done = ""
@@ -548,6 +558,10 @@ pub fn manage_answer(mut s: S, move tag: ManageTag, ok: bool, out: str, wrong: s
                 s.page.manage.options = .Some(r)
             }
             failed(mut s, open == id, "That setting wasn't saved", wrong)
+        },
+        .Grouped { id } => {
+            if !ok { failed(mut s, open == id && s.page.manage.chore == .Groups, "That collection wasn't saved", wrong) }
+            s.tool(.Groups, ["engine", "library-meta"])
         },
         .Folders { id } => {
             if open != id { return }
@@ -643,6 +657,7 @@ pub fn manage_row(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
         let look = soft_style(c)
         button(mut v, c, "edit", "Edit", 32.0, look, send(.Open { chore: .Edit }))
         button(mut v, c, "options", "Game settings", 32.0, look, send(.Open { chore: .Options }))
+        button(mut v, c, "groups", "Collections", 32.0, look, send(.Open { chore: .Groups }))
         if !s.is_running(g.id) { button(mut v, c, "saves", "Save backups", 32.0, look, send(.Open { chore: .Saves })) }
         button(mut v, c, "more", "Manage", 32.0, look, send(.Open { chore: .Tools }))
     }
@@ -807,6 +822,16 @@ priv fn backups(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
+priv fn grouping(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let mine = groups_of(s.groups, g.id)
+    v.col("list", ui.Box {}) { mut v =>
+        for name in s.collections { toggle(mut v, c, "in-$name", name, "", mine.contains(name), send(.Group { name: name.clone() })) }
+    }
+    blank(mut v, c, "new", "New collection", "Name", s.page.manage.group, .Group, .NewGroup)
+    said(s, mut v, c)
+    choices(mut v) { mut v => button(mut v, c, "add", "Add to new collection", 36.0, main_style(c), send(.NewGroup)) }
+}
+
 priv fn restoring(s: S, mut v: ui.View<Msg>, c: Ink) {
     let m = s.page.manage
     prose(mut v, "note", "Saves with the same name are replaced by the backup. Other files stay. Nazorashi first keeps a copy of the current saves in its save-backups folder.", words(15.0, REGULAR, c.ink))
@@ -899,6 +924,7 @@ priv fn heading_of(chore: Chore, title: str) -> str {
         .Uninstall => "Uninstall $title?",
         .Edit => "Edit game",
         .Options => "Game settings",
+        .Groups => "Collections",
         .Saves => "Save backups",
         .Restore => "Restore these saves?",
         .Tools => "Manage game",
@@ -924,6 +950,7 @@ pub fn manage(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
             .Uninstall => uninstalling(s, mut v, c),
             .Edit => editing(s, g, mut v, c),
             .Options => options(s, g, mut v, c),
+            .Groups => grouping(s, g, mut v, c),
             .Saves => backups(s, mut v, c),
             .Restore => restoring(s, mut v, c),
             .Tools => tools(s, g, mut v, c),

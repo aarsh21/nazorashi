@@ -132,9 +132,15 @@ priv fn renew(mut s: S, step: UpStep) {
 
 priv fn held(s: S) -> str {
     if !s.running.is_empty() { return "A game is running. Quit it to restart." }
+    busy(s)
+}
+
+pub fn busy(s: S) -> str {
     if !s.install.running.is_empty() { return "A setup is running. Finish it to restart." }
     if s.install.total > 0 { return "Games are being added. Wait for them to finish." }
     if s.prefs.build.on { return "GE-Proton is being installed. Wait for it or stop it to restart." }
+    if s.prefs.fetch.on && s.prefs.step == .Stage { return "An update is downloading. Wait for it to finish." }
+    if s.fit.job == .Starting || s.fit.job == .Downloading { return "A game is downloading. Pause it to restart." }
     ""
 }
 
@@ -661,6 +667,8 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
             toggle(mut v, c, "proton_ratings", "Ratings from ProtonDB", "The Steam app IDs of Windows games are sent to ProtonDB", s.settings.proton_ratings, .Flag { name: "proton_ratings" })
         },
         .Playing => {
+            let closes = s.settings.after_launch == "close"
+            toggle(mut v, c, "after_launch", "Close Nazorashi when a game starts", "Playtime still counts", closes, .AfterLaunch { name: if closes { "keep" } else { "close" } })
             helper(s, mut v, c, "gamemode", "gamemoderun", "GameMode", "Asks the system for full performance", s.settings.gamemode)
             helper(s, mut v, c, "mangohud", "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", s.settings.mangohud)
             helper(s, mut v, c, "gamescope", "gamescope", "Gamescope", "Runs the game in a display of its own", s.settings.gamescope)

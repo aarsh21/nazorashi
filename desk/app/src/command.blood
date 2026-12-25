@@ -86,6 +86,7 @@ priv fn actions(s: S) -> Vec<Command> {
     if !s.games.is_empty() {
         all.push(Command { key: "favorites", text: if s.only_favorites { "Show all games" } else { "Show favorites" }, hint: "", msg: .Favorites { only: !s.only_favorites } })
     }
+    for name in s.collections { all.push(Command { key: "show-$name", text: "Show $name", hint: "Collection", msg: .Collection { name: name.clone() } }) }
     all
 }
 
@@ -97,7 +98,7 @@ priv fn commands(s: S) -> Vec<Command> {
         out.push(Command { key: "game-${g.id}", text: g.title.clone(), hint: if g.play_seconds == 0 { "" } else { clock(g.play_seconds) }, game: g.id.clone(), msg: .Open { id: g.id.clone() } })
     }
     for one in actions(s) {
-        if s.command.query.is_empty() && one.key.starts_with("sort-") { continue }
+        if s.command.query.is_empty() && (one.key.starts_with("sort-") || one.key.starts_with("show-")) { continue }
         if rank(one.text, s.command.query).is_some() { out.push(one.clone()) }
     }
     out
@@ -115,7 +116,7 @@ priv fn run(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
     if at >= all.len() { return }
     close(mut s, mut cmds)
     let msg = all[at].msg.clone()
-    if msg is .Favorites { .. } || msg is .Sort { .. } { s.tab = .Library }
+    if msg is .Favorites { .. } || msg is .Collection { .. } || msg is .Sort { .. } { s.tab = .Library }
     update(mut s, move msg, mut cmds)
     s.by_key = true
 }

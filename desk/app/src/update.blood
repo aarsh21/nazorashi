@@ -1,5 +1,7 @@
 namespace desk
 
+const LEAVE_AFTER: std.time.Duration = std.time.millis(10000)
+
 priv fn go(mut s: S, to: Tab) {
     if to == .Page { s.back = s.tab }
     s.tab = to
@@ -31,7 +33,7 @@ priv fn scroll_goal(s: S) -> f32 {
     for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { at = i } }
     if at < s.columns { return 0.0 }
     let row = row_height(fitted_width(s.wide, s.columns), s.settings.proton_ratings)
-    let top = LEAD + SHELF_HEAD + (at / s.columns).to_f32() * (row + ROW_GAP)
+    let top = LEAD + shelf_tall(s) + (at / s.columns).to_f32() * (row + ROW_GAP)
     let to = top - (s.tall - row) / 2.0
     if to > 0.0 { to } else { 0.0 }
 }
@@ -41,6 +43,7 @@ priv fn play(mut s: S) {
     if s.is_running(g.id) { return }
     s.running.push(g.id.clone())
     let _ = s.stuck.remove(g.id)
+    s.launched = g.id.clone()
     s.tool(.Play { id: g.id.clone(), title: g.title.clone() }, ["engine", "play", g.id.clone()])
 }
 
@@ -62,7 +65,7 @@ priv fn flag(mut s: S, name: str) {
 }
 
 pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    let moved = !(msg is .Pump) && !(msg is .Hush { .. })
+    let moved = !(msg is .Pump) && !(msg is .Hush { .. }) && !(msg is .Leave { .. })
     if moved { s.by_key = false }
     match move msg {
         .Pump => {},
@@ -91,7 +94,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             } else if s.tab == .Library && !s.query.is_empty() {
                 s.query = ""
                 s.sort()
-            } else if s.tab != .Library { s.tab = .Library }
+            } else if s.tab != .Library { s.tab = .Library } else if !s.collection.is_empty() { show_collection(mut s, "") }
         },
         .Fold => s.folded = !s.folded,
         .Play => play(mut s),
@@ -102,9 +105,11 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Favorites { only } => {
             s.only_favorites = only
+            s.collection = ""
             if !only { s.query = "" }
             s.sort()
         },
+        .Collection { name } => show_collection(mut s, name),
         .Search { text } => {
             s.query = move text
             s.sort()
@@ -127,6 +132,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings.after_launch = move name
             s.keep_settings()
         },
+        .Leave { id } => if s.settings.after_launch == "close" && s.is_running(id) && busy(s).is_empty() { s.prefs.leave = true },
         .UseRunner { path } => {
             s.settings.runner = move path
             s.keep_settings()
@@ -170,6 +176,10 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         cmds.focus(id)
         if s.page.manage.settle.is_some() { cmds.after(std.time.millis(20), .Page { msg: .Manage { msg: .Settle } }) }
     }
+    if !s.launched.is_empty() {
+        let id = std.mem.replace(mut s.launched, "")
+        if s.settings.after_launch == "close" { cmds.after(LEAVE_AFTER, .Leave { id }) }
+    }
     if s.toast_new {
         s.toast_new = false
         cmds.after(std.time.millis(5000), .Hush { turn: s.toast_turn })
@@ -185,6 +195,11 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
                 if s.fail.is_empty() { s.fail = "The library file couldn't be understood." }
             }
         },
+        .Groups => if ok && parse_groups(out) is .Some(all) {
+            s.groups = all.clone()
+            s.collect()
+            s.sort()
+        } else { s.say("Your collections couldn't be read. ${last_line(wrong)}", true) },
         .Doctor => {
             if ok { s.doctor = parse_doctor(out) }
             s.doctor_known = true

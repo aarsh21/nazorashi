@@ -153,6 +153,10 @@ test "$(stat -c %a "$XDG_STATE_HOME/nazorashi/library-meta.json")" = 600
 test "$(stat -c %a "$XDG_STATE_HOME/nazorashi")" = 700
 "$engine" library-save game-1 "{\"id\":\"game-1\",\"collections\":[\"Favorites\"],\"saves\":\"$saves\",\"remote\":\"$remote\"}"
 "$engine" library-meta | jq -e 'length == 1 and .[0].collections == ["Favorites"]' >/dev/null
+"$engine" collections game-1 '["RPG"," RPG ","Co-op"]'
+"$engine" library-meta | jq -e --arg saves "$saves" --arg remote "$remote" 'length == 1 and .[0].collections == ["RPG","Co-op"] and .[0].saves == $saves and .[0].remote == $remote' >/dev/null
+if "$engine" collections game-1 '{"RPG":true}' >"$root/out" 2>"$root/err"; then exit 1; fi
+test ! -s "$root/out" && test -s "$root/err"
 "$engine" library-save game-2 '{"id":"game-2"}'
 "$engine" library-meta | jq -e 'length == 2 and any(.[]; .id == "game-2" and .collections == [] and .saves == "" and .remote == "")' >/dev/null
 if "$engine" library-save game-1 '{"id":"other","collections":[],"saves":"","remote":""}' >"$root/out" 2>"$root/err"; then exit 1; fi

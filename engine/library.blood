@@ -303,6 +303,24 @@ priv fn library_save_meta(id: str, raw_json: str) needs { std.sys.Env, std.sys.F
     library_write_meta(state, kept)?
 }
 
+priv fn library_set_collections(id: str, raw: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    library_valid_id(id)?
+    if raw.len() > 1048576 || has_nul(raw) { fail EngineError { text: "Those collections are not valid." } }
+    let names = std.json.decode<Vec<str>>(raw) catch {
+        std.json.Bad { .. } => fail EngineError { text: "Those collections are not valid JSON." },
+    }
+    let state = library_state_paths()?
+    let fd = library_lock_meta(state)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let entries = library_load_meta(state)?
+    let meta = library_find_meta(entries, id) ?? LibraryMeta { id: id.clone() }
+    meta.collections = move names
+    let clean = library_clean_meta(meta)?
+    let kept = [entry.clone() for entry in entries if entry.id != id]
+    kept.push(move clean)
+    library_write_meta(state, kept)?
+}
+
 priv fn library_find_meta(entries: Vec<LibraryMeta>, id: str) -> Option<LibraryMeta> {
     for entry in entries {
         if entry.id == id { return .Some(entry.clone()) }
@@ -717,6 +735,13 @@ pub fn library_cli(args: Vec<str>) -> bool
         let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
         defer std.sys.Fs.close_quiet(move gate)
         library_save_meta(args[1], args[2])?
+        return true
+    }
+    if cmd == "collections" {
+        if args.len() != 3u64 { fail EngineError { text: "Usage: collections ID JSON_NAMES" } }
+        let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
+        defer std.sys.Fs.close_quiet(move gate)
+        library_set_collections(args[1], args[2])?
         return true
     }
     if cmd == "save-copy" {

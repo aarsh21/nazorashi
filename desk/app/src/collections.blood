@@ -1,0 +1,173 @@
+namespace desk
+
+const GROUP_ROW: f32 = 38.0
+const GROUP_ROWS: u64 = 2
+const GROUP_LETTERS: u64 = 28
+const GROUP_BYTES: u64 = 160
+const MORE_WIDE: f32 = 70.0
+
+pub fn members(groups: Vec<SaveFolders>, name: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for one in groups { if one.collections.contains(name) { let _ = out.insert(one.id.clone()) } }
+    out
+}
+
+pub fn groups_of(groups: Vec<SaveFolders>, id: str) -> Vec<str> {
+    for one in groups { if one.id == id { return one.collections.clone() } }
+    []
+}
+
+pub fn collection_names(groups: Vec<SaveFolders>, games: Vec<Game>) -> Vec<str> {
+    let here: Set<str> = Set.new()
+    for g in games { let _ = here.insert(g.id.clone()) }
+    let known: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for one in groups {
+        if !here.contains(one.id) { continue }
+        for name in one.collections { if known.insert(name.clone()) { out.push(name.clone()) } }
+    }
+    out.sort_by { a, b =>
+        let first = fold(a).cmp(fold(b))
+        if first is .Equal { a.cmp(b) } else { first }
+    }
+    out
+}
+
+pub fn S.collect(mut s: S) {
+    s.collections = collection_names(s.groups, s.games)
+    if !s.collections.contains(s.collection) { s.collection = "" }
+}
+
+pub fn show_collection(mut s: S, name: str) {
+    s.collection = name.clone()
+    s.only_favorites = false
+    s.sort()
+}
+
+priv fn put_groups(mut s: S, id: str, move names: Vec<str>) {
+    let text = std.json.encode(names)
+    let known = false
+    for i in 0..s.groups.len() {
+        if s.groups[i].id == id {
+            s.groups[i].collections = names.clone()
+            known = true
+        }
+    }
+    if !known { s.groups.push(SaveFolders { id: id.clone(), collections: move names }) }
+    s.collect()
+    s.sort()
+    s.tool(.Page { tag: .Manage { tag: .Grouped { id: id.clone() } } }, ["engine", "collections", id.clone(), text])
+}
+
+pub fn flip_group(mut s: S, id: str, name: str) {
+    let had = groups_of(s.groups, id)
+    let names = [one.clone() for one in had if one != name]
+    if names.len() == had.len() { names.push(name.clone()) }
+    let selected = s.selected.clone()
+    put_groups(mut s, id, move names)
+    s.selected = selected
+}
+
+pub fn new_group(mut s: S, id: str) {
+    let name = s.page.manage.group.trim().clone()
+    s.page.manage.trouble = if name.is_empty() { "Enter a name." } else if name.len() > GROUP_BYTES { "Use a shorter name." } else { "" }
+    if !s.page.manage.trouble.is_empty() { return }
+    for one in s.collections { if fold(one) == fold(name) { name = one.clone() } }
+    s.page.manage.group = ""
+    if !groups_of(s.groups, id).contains(name) { flip_group(mut s, id, name) }
+}
+
+priv fn group_wide(name: str) -> f32 {
+    let n: u64 = 0
+    for _ in brief(name, GROUP_LETTERS).chars() { n += 1 }
+    n.to_f32() * 9.0 + 30.0
+}
+
+pub fn group_rows(names: Vec<str>, wide: f32, chosen: str) -> (Vec<Vec<str>>, bool) {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let used: f32 = 0.0
+    for i in 0..names.len() {
+        let w = group_wide(names[i])
+        let last = rows.len() + 1 == GROUP_ROWS
+        let room = if last && i + 1 < names.len() { wide - MORE_WIDE } else { wide }
+        if !row.is_empty() && used + w > room {
+            if last {
+                let shown = row.contains(chosen)
+                for one in rows { if one.contains(chosen) { shown = true } }
+                if !chosen.is_empty() && !shown { row[row.len() - 1] = chosen.clone() }
+                rows.push(move row)
+                return (rows, true)
+            }
+            rows.push(move row)
+            row = []
+            used = 0.0
+        }
+        row.push(names[i].clone())
+        used += w
+    }
+    if !row.is_empty() { rows.push(move row) }
+    (rows, false)
+}
+
+pub fn shelf_tall(s: S) -> f32 {
+    if s.collections.is_empty() { return SHELF_HEAD }
+    let (rows, _) = group_rows(s.collections, s.wide - GUTTER * 2.0, s.collection)
+    SHELF_HEAD + rows.len().to_f32() * GROUP_ROW
+}
+
+pub fn collection_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if s.collections.is_empty() { return }
+    let (rows, more) = group_rows(s.collections, s.wide - GUTTER * 2.0, s.collection)
+    for r in 0..rows.len() {
+        v.row("collections-$r", ui.Box { h: .Fixed(GROUP_ROW), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+            for name in rows[r] {
+                let on = s.collection == name
+                button(mut v, c, "in-$name", brief(name, GROUP_LETTERS), 32.0, pick_style(c, on), .Collection { name: if on { "" } else { name.clone() } })
+            }
+            if more && r + 1 == rows.len() { button(mut v, c, "more", "More", 32.0, soft_style(c), .Command { msg: .Toggle }) }
+        }
+    }
+}
+
+priv fn game_named(id: str) -> Game { Game { id: id.clone(), title: id.clone(), path: "/$id", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" } }
+
+priv fn sorted_games() -> S {
+    let s = S {}
+    s.settings.online_art = false
+    s.groups = [SaveFolders { id: "a", collections: ["rpg", "Co-op"], saves: "/s", remote: "/r" }, SaveFolders { id: "b", collections: ["rpg"] }, SaveFolders { id: "gone", collections: ["Old"] }]
+    s.take_games([game_named("a"), game_named("b"), game_named("c")])
+    s.out = []
+    s
+}
+
+test "a collection shows only its own games and forgets names no game uses" {
+    let s = sorted_games()
+    assert s.collections == ["Co-op", "rpg"]
+    show_collection(mut s, "rpg")
+    assert [s.games[i].id.clone() for i in s.order] == ["a", "b"]
+    show_collection(mut s, "Co-op")
+    assert [s.games[i].id.clone() for i in s.order] == ["a"]
+    s.selected = "a"
+    flip_group(mut s, "a", "Co-op")
+    assert s.collection.is_empty() && s.collections == ["rpg"] && s.order.len() == 3 && s.selected == "a"
+}
+
+test "changing collections sends only the names, so save folders stay as they were" {
+    let s = sorted_games()
+    s.page.manage.group = "  RPG "
+    new_group(mut s, "c")
+    assert groups_of(s.groups, "c") == ["rpg"] && s.groups[0].saves == "/s"
+    assert s.out.len() == 1 && s.out[0] is .Tool { args, .. } && args == ["engine", "collections", "c", "[\"rpg\"]"]
+    s.page.manage.group = " "
+    new_group(mut s, "c")
+    assert s.out.len() == 1 && !s.page.manage.trouble.is_empty()
+}
+
+test "collections fill at most two rows and the chosen one stays in sight" {
+    let names = ["Collection $n" for n in 0..40]
+    let (rows, more) = group_rows(names, 600.0, "Collection 39")
+    assert more && rows.len() == 2 && rows[1].contains("Collection 39")
+    let (few, rest) = group_rows(["A", "B"], 600.0, "")
+    assert !rest && few.len() == 1 && few[0] == ["A", "B"]
+}

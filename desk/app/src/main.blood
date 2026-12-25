@@ -134,6 +134,7 @@ priv fn open_state(dir: str) -> S needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     want_bare_picture(mut s, dir)
     s.ask(.Calm)
     s.tool(.List, ["engine", "list"])
+    s.tool(.Groups, ["engine", "library-meta"])
     s.tool(.Doctor, ["engine", "doctor"])
     look_for_unfinished(mut s)
     s.tool(.Quiet { why: "An unfinished copy wasn't removed" }, ["engine", "tidy"])

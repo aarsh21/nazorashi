@@ -183,7 +183,7 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
     let rows = (s.order.len() + s.columns - 1) / s.columns
     let tall = row_height(w, s.settings.proton_ratings)
     v.col("grid", ui.Box { gap: ROW_GAP, pad: ui.Insets { left: GUTTER - 5.0, top: 4.0, right: GUTTER - 5.0, bottom: 40.0 } }) { mut v =>
-        let (first, end) = seen(s.place - LEAD - SHELF_HEAD, s.tall, tall + ROW_GAP, rows, 2)
+        let (first, end) = seen(s.place - LEAD - shelf_tall(s), s.tall, tall + ROW_GAP, rows, 2)
         if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (tall + ROW_GAP) - ROW_GAP)) }
         for r in first..end {
             let still = v.style(ui.Style { snap_children: true })
@@ -200,7 +200,7 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.row("head", ui.Box { h: .Fixed(SHELF_HEAD), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
-        button(mut v, c, "all", "All games", 32.0, pick_style(c, !s.only_favorites), .Favorites { only: false })
+        button(mut v, c, "all", "All games", 32.0, pick_style(c, !s.only_favorites && s.collection.is_empty()), .Favorites { only: false })
         button(mut v, c, "favorites", "Favorites", 32.0, pick_style(c, s.only_favorites), .Favorites { only: true })
         if s.order.len() < s.games.len() && s.wide >= 900.0 { label(mut v, "count", count(s.order.len(), "game", "games"), words(12.0, MONO, c.soft)) }
         v.space()
@@ -271,6 +271,7 @@ pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("library", ui.Box { h: .Fill }) { mut v =>
         if s.game() is .Some(g) && !s.order.is_empty() { lead(s, g, mut v, c, LEAD) } else { v.spacer("under-bar", .Fill, .Fixed(BAR)) }
         shelf_head(s, mut v, c)
+        collection_rows(s, mut v, c)
         if s.order.is_empty() {
             let none = if s.query.is_empty() { "No favorites yet" } else { "Nothing matches “${s.query}”" }
             empty(mut v, c, none, "", "Show all games", .Favorites { only: false })
