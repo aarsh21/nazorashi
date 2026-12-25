@@ -1,5 +1,5 @@
 pkgname=nazorashi
-pkgver=0.3.1
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='Linux game library and Wine installer launcher'
 arch=('@ARCH@')
