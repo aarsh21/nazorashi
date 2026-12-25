@@ -864,7 +864,7 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
         .KeepJob => {
             s.fit.confirm_reset = false
         },
-        .Install => if s.fit.screen == .Done {
+        .Install => if s.fit.screen == .Done && s.install.place == .FitGirl {
             if !s.fit.installable() {
                 s.fit.fail = "There is no completed setup file to install."
                 return
@@ -874,9 +874,6 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
                 return
             }
             s.install.place = .Setup
-            s.install.programs = []
-            s.install.partial = ""
-            s.install.problem = ""
             s.fit.fail = ""
             s.scroll_to = .Some(0.0)
             install_update(mut s, .Setup { path: s.fit.setup.clone() })

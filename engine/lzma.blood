@@ -1,0 +1,185 @@
+namespace engine
+
+const LZMA_REP: u64 = 192
+const LZMA_REP_NEAR: u64 = 204
+const LZMA_REP_FAR: u64 = 216
+const LZMA_REP_LAST: u64 = 228
+const LZMA_REP_LONG: u64 = 240
+const LZMA_SLOT: u64 = 432
+const LZMA_SPECIAL: u64 = 688
+const LZMA_ALIGN: u64 = 816
+const LZMA_LENGTH: u64 = 832
+const LZMA_REP_LENGTH: u64 = 1346
+const LZMA_LITERAL: u64 = 1860
+
+struct Lzma {
+    body: Vec<u8>
+    at: u64
+    range: u64
+    code: u64
+    chances: Vec<u64>
+    dry: bool
+}
+
+priv fn lzma_byte(mut z: Lzma) -> u64 {
+    if z.at >= z.body.len() {
+        z.dry = true
+        return 0
+    }
+    z.at += 1
+    z.body[z.at - 1].to_u64()
+}
+
+priv fn lzma_refill(mut z: Lzma) {
+    if z.range >= 16777216 { return }
+    z.range = z.range << 8
+    z.code = (z.code << 8) | lzma_byte(mut z)
+}
+
+priv fn lzma_bit(mut z: Lzma, i: u64) -> u64 {
+    lzma_refill(mut z)
+    let chance = z.chances[i]
+    let bound = (z.range >> 11) * chance
+    if z.code < bound {
+        z.range = bound
+        z.chances[i] = chance + ((2048 - chance) >> 5)
+        return 0
+    }
+    z.range -= bound
+    z.code -= bound
+    z.chances[i] = chance - (chance >> 5)
+    1
+}
+
+priv fn lzma_tree(mut z: Lzma, base: u64, bits: u64) -> u64 {
+    let m: u64 = 1
+    for _ in 0..bits { m = m * 2 + lzma_bit(mut z, base + m) }
+    m - (1u64 << bits)
+}
+
+priv fn lzma_reverse_tree(mut z: Lzma, base: u64, bits: u64) -> u64 {
+    let m: u64 = 1
+    let out: u64 = 0
+    for i in 0..bits {
+        let bit = lzma_bit(mut z, base + m)
+        m = m * 2 + bit
+        out |= bit << i
+    }
+    out
+}
+
+priv fn lzma_direct(mut z: Lzma, bits: u64) -> u64 {
+    let out: u64 = 0
+    for _ in 0..bits {
+        lzma_refill(mut z)
+        z.range = z.range >> 1
+        let bit: u64 = if z.code >= z.range { 1 } else { 0 }
+        if bit == 1 { z.code -= z.range }
+        out = out * 2 + bit
+    }
+    out
+}
+
+priv fn lzma_length(mut z: Lzma, base: u64, near: u64) -> u64 {
+    if lzma_bit(mut z, base) == 0 { return 2 + lzma_tree(mut z, base + 2 + near * 8, 3) }
+    if lzma_bit(mut z, base + 1) == 0 { return 10 + lzma_tree(mut z, base + 130 + near * 8, 3) }
+    18 + lzma_tree(mut z, base + 258, 8)
+}
+
+priv fn lzma_distance(mut z: Lzma, length: u64) -> u64 {
+    let slot = lzma_tree(mut z, LZMA_SLOT + std.num.min(length - 2, 3) * 64, 6)
+    if slot < 4 { return slot }
+    let bits = (slot >> 1) - 1
+    let start = (2 | (slot & 1)) << bits
+    if slot < 14 { return start + lzma_reverse_tree(mut z, LZMA_SPECIAL + start - slot, bits) }
+    let high = lzma_direct(mut z, bits - 4) << 4
+    start + high + lzma_reverse_tree(mut z, LZMA_ALIGN, 4)
+}
+
+priv fn lzma_literal(mut z: Lzma, base: u64, matched: u64, plain: bool) -> u8 {
+    let symbol: u64 = 1
+    let rest = matched
+    let same = !plain
+    while symbol < 256 {
+        if same {
+            let want = (rest >> 7) & 1
+            rest = rest << 1
+            let bit = lzma_bit(mut z, base + ((1 + want) << 8) + symbol)
+            symbol = symbol * 2 + bit
+            same = bit == want
+        } else { symbol = symbol * 2 + lzma_bit(mut z, base + symbol) }
+    }
+    (symbol - 256).to_u8()
+}
+
+priv fn lzma_decode(body: Vec<u8>, limit: u64) -> Option<Vec<u8>> {
+    if body.len() < 10 || body[0] >= 225 || body[5] != 0 { return .None }
+    let props = body[0].to_u64()
+    let lc = props % 9
+    let lp = (props / 9) % 5
+    let near_mask = (1u64 << (props / 45)) - 1
+    let z = Lzma { body: body.clone(), at: 10, range: 0xFFFFFFFF, code: 0, chances: [], dry: false }
+    for i in 6u64..10u64 { z.code = (z.code << 8) | body[i].to_u64() }
+    for _ in 0..LZMA_LITERAL + (768u64 << (lc + lp)) { z.chances.push(1024) }
+    let out: Vec<u8> = []
+    let state: u64 = 0
+    let past: [u64; 4] = [0, 0, 0, 0]
+    loop {
+        let near = out.len() & near_mask
+        let plain = lzma_bit(mut z, state * 16 + near) == 0
+        if z.dry { return .Some(out) }
+        if plain {
+            let before: u64 = if out.is_empty() { 0 } else { out[out.len() - 1].to_u64() }
+            let place = ((out.len() & ((1u64 << lp) - 1)) << lc) + (before >> (8 - lc))
+            let matched: u64 = if state >= 7 && past[0] < out.len() { out[out.len() - past[0] - 1].to_u64() } else { 0 }
+            let byte = lzma_literal(mut z, LZMA_LITERAL + place * 768, matched, state < 7)
+            if out.len() >= limit { return .None }
+            out.push(byte)
+            state = if state < 4 { 0 } else if state < 10 { state - 3 } else { state - 6 }
+            continue
+        }
+        let length: u64 = 0
+        if lzma_bit(mut z, LZMA_REP + state) == 0 {
+            past = [0, past[0], past[1], past[2]]
+            length = lzma_length(mut z, LZMA_LENGTH, near)
+            past[0] = lzma_distance(mut z, length)
+            if past[0] == 0xFFFFFFFF { return .Some(out) }
+            state = if state < 7 { 7 } else { 10 }
+        } else {
+            let short = false
+            if lzma_bit(mut z, LZMA_REP_NEAR + state) == 0 {
+                short = lzma_bit(mut z, LZMA_REP_LONG + state * 16 + near) == 0
+            } else {
+                let far = lzma_bit(mut z, LZMA_REP_FAR + state) == 1
+                let last = far && lzma_bit(mut z, LZMA_REP_LAST + state) == 1
+                past = if !far { [past[1], past[0], past[2], past[3]] }
+                    else if !last { [past[2], past[0], past[1], past[3]] }
+                    else { [past[3], past[0], past[1], past[2]] }
+            }
+            if short {
+                length = 1
+                state = if state < 7 { 9 } else { 11 }
+            } else {
+                length = lzma_length(mut z, LZMA_REP_LENGTH, near)
+                state = if state < 7 { 8 } else { 11 }
+            }
+        }
+        if past[0] >= out.len() || length > limit - out.len() { return .None }
+        for _ in 0..length { out.push(out[out.len() - past[0] - 1]) }
+    }
+}
+
+test "packed installer headers unpack and damaged ones never trap" {
+    let packed: Vec<u8> = [93, 0, 0, 128, 0, 0, 38, 24, 73, 199, 119, 140, 158, 223, 76, 56, 117, 230, 217, 224, 174, 32, 52, 185, 76, 239, 57, 139, 193, 160, 33, 255, 255, 249, 153, 224, 0]
+    let plain = "Lantern lantern lantern LANTERN lantern lantern!"
+    assert lzma_decode([1, 2, 3], 64).is_none()
+    for cut in 0..packed.len() { let _ = lzma_decode(packed.slice(0, cut), 64) }
+    for i in 0..packed.len() {
+        let bad = packed.clone()
+        bad[i] = 255 - bad[i]
+        let _ = lzma_decode(bad, 64)
+    }
+    assert lzma_decode(packed, 8).is_none()
+    let out = lzma_decode(packed, 4096) ?? []
+    assert out == std.bytes.of_str(plain)
+}

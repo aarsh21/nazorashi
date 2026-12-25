@@ -8,7 +8,7 @@ const SET_HEAD: f32 = 124.0
 const RELEASES: str = "https://github.com/aarsh21/nazorashi/releases/latest"
 
 @derive(Copy, Eq)
-pub enum Shelf { Look, Library, Playing, Windows, Updates, About }
+pub enum Shelf { Look, Library, Playing, Windows, Downloads, Updates, About }
 
 @derive(Copy, Eq)
 pub enum UpStep { Idle, Local, Auto, Check, Stage, Keep, Apply }
@@ -18,12 +18,38 @@ pub enum SetMsg {
     Step { by: i64 }
     Automatic
     Renew
+    Limit { bytes: u64 }
+    Custom
+    Amount { text: str }
+    Keep
+    Build
+    Halt { kind: str }
+    Watch
 }
 
 pub enum SetTag {
     Update { step: UpStep }
     Reopened
     Paged
+    Built
+    Halted { kind: str }
+    Seen { kind: str }
+}
+
+@derive(std.Json, Eq)
+pub struct FetchNow {
+    pub stage: str = ""
+    pub name: str = ""
+    pub done: u64 = 0
+    pub total: u64 = 0
+    pub speed: u64 = 0
+}
+
+pub struct Fetch {
+    pub on: bool = false
+    pub stopping: bool = false
+    pub reading: bool = false
+    pub now: FetchNow = FetchNow {}
 }
 
 @derive(std.Json, Eq)
@@ -37,6 +63,7 @@ pub struct UpReport {
     pub ready: bool = false
     pub checked: u64 = 0
     pub bytes: u64 = 0
+    pub partial: u64 = 0
 }
 
 pub struct PrefState {
@@ -47,6 +74,13 @@ pub struct PrefState {
     pub step: UpStep = .Idle
     pub wrong: str = ""
     pub leave: bool = false
+    pub home: str = ""
+    pub looked: bool = false
+    pub fetch: Fetch = Fetch {}
+    pub build: Fetch = Fetch {}
+    pub unbuilt: str = ""
+    pub custom: bool = false
+    pub amount: str = ""
 }
 
 priv fn shelf_name(shelf: Shelf) -> str {
@@ -55,18 +89,27 @@ priv fn shelf_name(shelf: Shelf) -> str {
         .Library => "Library",
         .Playing => "Playing",
         .Windows => "Windows games",
+        .Downloads => "Downloads",
         .Updates => "Updates",
         .About => "About",
     }
 }
 
-priv fn shelves() -> [Shelf; 6] { [.Look, .Library, .Playing, .Windows, .Updates, .About] }
+priv fn shelves() -> [Shelf; 7] { [.Look, .Library, .Playing, .Windows, .Downloads, .Updates, .About] }
 
 pub fn settings_start(mut s: S) needs { std.sys.Env, std.sys.Fs } {
     for name in ["gamemoderun", "mangohud", "gamescope"] {
         if std.sys.which(name, std.sys.WhichMode.BinaryOnly).is_some() { let _ = s.prefs.tools.insert("$name") }
     }
+    s.prefs.home = data_dir()
     renew(mut s, .Local)
+}
+
+pub fn settings_end(s: S) -> Vec<Req> {
+    let out: Vec<Req> = []
+    if s.prefs.build.on { out.push(.Tool { tag: .Settings { tag: .Halted { kind: "runner" } }, args: ["engine", "stop", "runner"] }) }
+    if s.prefs.fetch.on { out.push(.Tool { tag: .Settings { tag: .Halted { kind: "update" } }, args: ["engine", "stop", "update"] }) }
+    out
 }
 
 priv fn renew(mut s: S, step: UpStep) {
@@ -83,6 +126,7 @@ priv fn renew(mut s: S, step: UpStep) {
     }
     s.prefs.step = step
     if step != .Local && step != .Auto { s.prefs.wrong = "" }
+    if step == .Stage || step == .Auto { s.prefs.fetch = Fetch { on: true } }
     s.tool(.Settings { tag: .Update { step } }, move args)
 }
 
@@ -90,6 +134,7 @@ priv fn held(s: S) -> str {
     if !s.running.is_empty() { return "A game is running. Quit it to restart." }
     if !s.install.running.is_empty() { return "A setup is running. Finish it to restart." }
     if s.install.total > 0 { return "Games are being added. Wait for them to finish." }
+    if s.prefs.build.on { return "GE-Proton is being installed. Wait for it or stop it to restart." }
     ""
 }
 
@@ -102,8 +147,8 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
         .Step { by } => {
             let all = shelves()
             let at: i64 = 0
-            for i in 0..6u64 { if all[i] == s.prefs.shelf { at = i.to_i64() + by } }
-            if at >= 0 && at < 6 { settings_update(mut s, .Show { shelf: all[at.to_u64()] }) }
+            for i in 0..7u64 { if all[i] == s.prefs.shelf { at = i.to_i64() + by } }
+            if at >= 0 && at < 7 { settings_update(mut s, .Show { shelf: all[at.to_u64()] }) }
         },
         .Automatic => if s.prefs.known { renew(mut s, .Keep) },
         .Renew => {
@@ -113,7 +158,77 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
             else if !r.ready { renew(mut s, .Stage) }
             else if held(s).is_empty() { renew(mut s, .Apply) }
         },
+        .Limit { bytes } => {
+            s.prefs.custom = false
+            s.prefs.amount = ""
+            limit_to(mut s, bytes)
+        },
+        .Custom => s.prefs.custom = true,
+        .Amount { text } => s.prefs.amount = move text,
+        .Keep => if limit_from(s.prefs.amount) is .Some(bytes) {
+            s.prefs.custom = true
+            s.prefs.amount = ""
+            limit_to(mut s, bytes)
+        },
+        .Build => if !s.prefs.build.on {
+            s.prefs.build = Fetch { on: true }
+            s.prefs.unbuilt = ""
+            s.tool(.Settings { tag: .Built }, ["engine", "runner-install", "ge-proton"])
+        },
+        .Halt { kind } => {
+            let going = if kind == "runner" { s.prefs.build.on && !s.prefs.build.stopping } else { s.prefs.fetch.on && !s.prefs.fetch.stopping }
+            if !going { return }
+            if kind == "runner" { s.prefs.build.stopping = true } else { s.prefs.fetch.stopping = true }
+            s.tool(.Settings { tag: .Halted { kind: kind.clone() } }, ["engine", "stop", kind.clone()])
+        },
+        .Watch => {
+            if s.prefs.build.on && !s.prefs.build.reading {
+                s.prefs.build.reading = true
+                s.ask(.Read { tag: .Settings { tag: .Seen { kind: "runner" } }, path: "${s.prefs.home}/download-runner.json" })
+            }
+            if s.prefs.fetch.on && !s.prefs.fetch.reading {
+                s.prefs.fetch.reading = true
+                s.ask(.Read { tag: .Settings { tag: .Seen { kind: "update" } }, path: "${s.prefs.home}/download-update.json" })
+            }
+        },
     }
+}
+
+priv fn limit_to(mut s: S, bytes: u64) {
+    s.settings.download_limit = if bytes == 0 { .Null } else { .Number { value: std.json.Number { text: "$bytes" } } }
+    s.keep_settings()
+}
+
+priv fn limit_from(text: str) -> Option<u64> {
+    let amount = std.num.parse_f64(text.trim().replace(",", ".")) ?? 0.0
+    if amount >= 0.01 && amount <= 10000.0 { .Some((amount * 1000000.0 + 0.5).to_u64()) } else { .None }
+}
+
+priv fn limit_words(bytes: u64) -> str {
+    let cents = (bytes + 5000) / 10000
+    let rest = cents % 100
+    if rest == 0 { return "${cents / 100}" }
+    if rest % 10 == 0 { "${cents / 100}.${rest / 10}" } else { "${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest" }
+}
+
+priv fn speed_words(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${bytes / 1000} kB/s" }
+    if bytes < 10_000_000 { "${bytes / 1_000_000}.${bytes / 100_000 % 10} MB/s" } else { "${bytes / 1_000_000} MB/s" }
+}
+
+test "speed limits read and write as megabytes a second" {
+    assert limit_from("2.5") == .Some(2500000) && limit_from(" 0,05 ") == .Some(50000) && limit_from("0.01") == .Some(10000) && limit_from("10000") == .Some(10000000000)
+    for bad in ["", "0", "-1", "fast", "0.009", "10001", "nan", "inf"] { assert limit_from(bad) is .None }
+    assert limit_words(2500000) == "2.5" && limit_words(20000000) == "20" && limit_words(50000) == "0.05" && limit_words(1230000) == "1.23"
+    assert speed_words(999999) == "999 kB/s" && speed_words(4850000) == "4.8 MB/s" && speed_words(48500000) == "48 MB/s"
+}
+
+test "a damaged speed limit is unlimited and leaves the theme alone" {
+    for bad in ["\"fast\"", "-5", "1.5", "9999", "99999999999999999999999", "null", "{}"] {
+        let some = parse_settings("{\"theme\":\"dark\",\"download_limit\":$bad}")
+        assert some.theme == "dark" && speed_limit(some.download_limit) == 0
+    }
+    assert speed_limit(parse_settings("{\"download_limit\":5000000}").download_limit) == 5000000
 }
 
 priv fn trouble(step: UpStep) -> str {
@@ -131,8 +246,29 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
     match move tag {
         .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nazorashi and open it again." },
         .Paged => if !ok { s.say("The release page couldn't be opened", true) },
+        .Built => {
+            s.prefs.build = Fetch {}
+            s.tool(.Doctor, ["engine", "doctor"])
+            if ok { s.say("${base_name(parent_of(out.trim()))} is installed", false) }
+            else if wrong.contains("already installed") { s.say("You already have the latest GE-Proton", false) }
+            else { s.prefs.unbuilt = last_line(wrong) }
+        },
+        .Halted { kind } => if !ok {
+            if kind == "runner" { s.prefs.build.stopping = false } else { s.prefs.fetch.stopping = false }
+        },
+        .Seen { kind } => {
+            let got = (try std.json.decode<FetchNow>(out)).ok()
+            if kind == "runner" {
+                s.prefs.build.reading = false
+                if move got is .Some(now) { s.prefs.build.now = move now }
+            } else {
+                s.prefs.fetch.reading = false
+                if move got is .Some(now) { s.prefs.fetch.now = move now }
+            }
+        },
         .Update { step } => {
             s.prefs.step = .Idle
+            if step == .Stage || step == .Auto { s.prefs.fetch = Fetch {} }
             if step == .Apply && ok {
                 s.ask(.Open { tag: .Settings { tag: .Reopened }, args: [out.trim().clone()] })
                 return
@@ -141,10 +277,14 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
             if move got is .Some(r) {
                 s.prefs.report = r.clone()
                 s.prefs.known = true
-                if step == .Local && r.automatic { renew(mut s, .Auto) }
+                if step == .Local && r.automatic && !s.prefs.looked { renew(mut s, .Auto) }
+                s.prefs.looked = true
                 if step == .Check && r.automatic && !r.managed && !r.latest.is_empty() && !r.ready { renew(mut s, .Stage) }
                 if step == .Auto && !r.latest.is_empty() && (r.ready || r.managed) && s.running.is_empty() { s.say("Nazorashi ${r.latest} is ${if r.ready { "ready" } else { "available" }}. See Updates in Settings.", false) }
-            } else if step != .Auto { s.prefs.wrong = "${trouble(step)} ${last_line(wrong)}" }
+            } else {
+                if step != .Auto && !(step == .Stage && wrong.is_empty()) { s.prefs.wrong = "${trouble(step)} ${last_line(wrong)}" }
+                if step == .Stage || step == .Auto { renew(mut s, .Local) }
+            }
         },
     }
 }
@@ -200,11 +340,7 @@ priv fn row_width(s: S) -> f32 {
     std.num.min(free, ROWS) + SIDE * 2.0
 }
 
-pub fn ringed(c: Ink, style: ui.Style) -> ui.Style { ui.Style { border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus), ..style } }
-
-priv fn row_style(c: Ink) -> ui.Style {
-    ringed(c, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: .Curve(ui.motion.SWIFT.enter) })
-}
+pub fn ringed(c: Ink, style: ui.Style) -> ui.Style { ui.Style { border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(if c.still { c.focus } else { ui.Color.clear() }), ..style } }
 
 priv fn named(mut v: ui.View<Msg>, text: str, note: str, face: u8, c: Ink) {
     v.col("words", ui.Box { gap: 3.0, pad: ui.Insets.xy(0.0, 11.0) }) { mut v =>
@@ -263,7 +399,6 @@ priv fn themes(s: S, mut v: ui.View<Msg>, c: Ink) {
 pub struct Part {
     pub key: str
     pub text: str
-    pub w: f32
     pub on: bool
     pub msg: Msg
 }
@@ -273,22 +408,20 @@ pub fn segments(mut v: ui.View<Msg>, key: str, dark: bool, c: Ink, parts: Vec<Pa
     v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, pad: ui.Insets.all(2.0), style: ground }) { mut v =>
         for p in parts {
             let on = if dark { c.rule } else { c.raise }
-            let base = ui.Style { radius: 6.0, ..quiet_style(c) }
-            let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), ..base } } else { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), hover_bg: .Some(ui.Color.clear()), ..base } }
-            press(mut v, p.key, p.text, p.w, 28.0, ringed(c, style), p.msg.clone())
-            v.on_key(.Enter, ui.Mods {}, p.msg.clone())
-            v.on_key(.Space, ui.Mods {}, p.msg.clone())
+            let style = if p.on { ui.Style { bg: .Some(on), hover_bg: .Some(on), pressed_bg: .Some(on), ..quiet_style(c) } } else { ui.Style { hover_bg: .Some(ui.Color.clear()), ..soft_style(c) } }
+            button(mut v, c, p.key, p.text, 28.0, ui.Style { radius: 6.0, ..style }, p.msg.clone())
         }
     }
 }
 
 priv fn size_part(s: S, name: str, text: str) -> Part {
     let now = if s.settings.cover_size == "small" || s.settings.cover_size == "large" { s.settings.cover_size.clone() } else { "medium" }
-    Part { key: name.clone(), text: text.clone(), w: 76.0, on: now == name, msg: .CoverSize { name: name.clone() } }
+    Part { key: name.clone(), text: text.clone(), on: now == name, msg: .CoverSize { name: name.clone() } }
 }
 
 priv fn switch(mut v: ui.View<Msg>, c: Ink, on: bool) {
-    let at = v.spring("knob", if on { 1.0 } else { 0.0 }, ui.motion.GLIDE)
+    let to: f32 = if on { 1.0 } else { 0.0 }
+    let at = if c.still { to } else { v.spring("knob", to, ui.motion.SWIFT) }
     let off = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.soft, 0.42)) })
     v.stack("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: off }) { mut v =>
         let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.trace, at)) })
@@ -297,7 +430,7 @@ priv fn switch(mut v: ui.View<Msg>, c: Ink, on: bool) {
     }
 }
 
-priv fn toggle(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, move msg: Msg) {
+pub fn toggle(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, on: bool, move msg: Msg) {
     let look = v.style(row_style(c))
     v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
         v.on_click(move msg)
@@ -316,13 +449,99 @@ priv fn radio(mut v: ui.View<Msg>, on: bool, c: Ink) {
     v.rect("mark", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: look })
 }
 
-priv fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, face: u8, on: bool, path: str) {
+pub fn choice(mut v: ui.View<Msg>, c: Ink, key: str, text: str, note: str, face: u8, on: bool, move msg: Msg) {
     let look = v.style(row_style(c))
     v.row(key, ui.Box { gap: 24.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: look }) { mut v =>
-        v.on_click(.UseRunner { path: path.clone() })
+        v.on_click(move msg)
         named(mut v, text, note, face, c)
         radio(mut v, on, c)
     }
+}
+
+priv fn set_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, style: ui.Style, move msg: SetMsg) { button(mut v, c, key, text, 32.0, style, .Settings { msg: move msg }) }
+
+priv fn set_remark(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color) {
+    let look = v.style(words(13.0, REGULAR, color))
+    v.col(key, ui.Box { pad: ui.Insets.xy(SIDE, 6.0) }) { mut v => v.text_box("text", text, .Fill, .Hug, look) }
+}
+
+priv fn fetch_meter(s: S, mut v: ui.View<Msg>, c: Ink, now: FetchNow) {
+    if now.stage != "fetch" { return }
+    let w = row_width(s) - SIDE * 2.0
+    v.col("meter", ui.Box { gap: 8.0, pad: ui.Insets { left: SIDE, top: 2.0, right: SIDE, bottom: 10.0 } }) { mut v =>
+        if now.total > 0 { meter(mut v, c, w, now.done.to_f32() / now.total.to_f32()) }
+        let size = if now.total > 0 { "${size_words(now.done)} of ${size_words(now.total)}" } else { size_words(now.done) }
+        label(mut v, "size", if now.speed > 0 { "$size at ${speed_words(now.speed)}" } else { size }, words(12.5, MONO, c.soft))
+    }
+}
+
+priv fn has_ge(s: S) -> bool {
+    for all in [s.doctor.runners.clone(), s.doctor.idle.clone()] { for r in all { if r.name.starts_with("GE-Proton") { return true } } }
+    false
+}
+
+priv fn build_state(b: Fetch) -> str {
+    let name = if b.now.name.is_empty() { "GE-Proton" } else { b.now.name }
+    match b.now.stage {
+        "fetch" => "Downloading $name",
+        "check" => "Checking $name",
+        "unpack" => "Unpacking $name",
+        _ => "Looking for the latest GE-Proton",
+    }
+}
+
+priv fn proton_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let b = s.prefs.build
+    let kept = s.doctor.partial
+    let note = if b.on { "" } else if kept > 0 { "${size_words(kept)} downloaded so far" } else { "The latest build from GitHub" }
+    plain_row(mut v, "ge-proton", if b.on { build_state(b) } else { "GE-Proton" }, note, REGULAR, c) { mut v =>
+        if b.stopping { label(mut v, "stopping", "Stopping", words(13.0, REGULAR, c.soft)) }
+        else if b.on { set_button(mut v, c, "act", "Stop", line_style(c), .Halt { kind: "runner" }) }
+        else {
+            let word = if !s.prefs.unbuilt.is_empty() { "Try again" } else if kept > 0 { "Continue" } else if has_ge(s) { "Get latest" } else { "Install" }
+            set_button(mut v, c, "act", word, if s.doctor.runners.is_empty() && s.doctor.umu { main_style(c) } else { line_style(c) }, .Build)
+        }
+    }
+    if b.on { fetch_meter(s, mut v, c, b.now) }
+    if !b.on && !s.prefs.unbuilt.is_empty() { set_remark(mut v, "unbuilt", "GE-Proton wasn't installed. ${s.prefs.unbuilt}", c.bad) }
+    if !s.doctor.umu { set_remark(mut v, "umu", "Proton also needs umu-launcher, which isn't installed. Games can't use GE-Proton until you add it with your package manager.", c.soft) }
+}
+
+priv fn limit_part(s: S, bytes: u64) -> Part {
+    let on = !custom_limit(s) && speed_limit(s.settings.download_limit) == bytes
+    Part { key: "limit-$bytes", text: if bytes == 0 { "Unlimited" } else { "${limit_words(bytes)} MB/s" }, on, msg: .Settings { msg: .Limit { bytes } } }
+}
+
+priv fn custom_limit(s: S) -> bool {
+    let now = speed_limit(s.settings.download_limit)
+    s.prefs.custom || (now != 0 && now != 1_000_000 && now != 5_000_000 && now != 20_000_000)
+}
+
+priv fn limit_choices(s: S, mut v: ui.View<Msg>, c: Ink) {
+    segments(mut v, "limits", s.dark(), c, [
+        limit_part(s, 0), limit_part(s, 1_000_000), limit_part(s, 5_000_000), limit_part(s, 20_000_000),
+        Part { key: "limit-custom", text: "Custom", on: custom_limit(s), msg: .Settings { msg: .Custom } },
+    ])
+}
+
+priv fn limit_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let note = "Updates, GE-Proton and artwork"
+    if row_width(s) >= 660.0 { plain_row(mut v, "limit", "Speed limit", note, REGULAR, c) { mut v => limit_choices(s, mut v, c) } } else {
+        plain_row(mut v, "limit", "Speed limit", note, REGULAR, c) { mut _v => {} }
+        v.col("under", ui.Box { pad: ui.Insets.xy(SIDE, 0.0) }) { mut v => limit_choices(s, mut v, c) }
+    }
+    if !custom_limit(s) { return }
+    let now = speed_limit(s.settings.download_limit)
+    let typed = s.prefs.amount
+    v.row("custom", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0) }) { mut v =>
+        named(mut v, "Custom limit", if now == 0 { "Not set yet" } else { "Now ${limit_words(now)} MB/s" }, REGULAR, c)
+        let look = v.style(field_style(c, typed.is_empty(), MONO))
+        v.field("amount", "2.5", typed, ui.FieldSpec { w: .Fixed(96.0), h: .Fixed(32.0), style: look }) { move text => .Settings { msg: .Amount { text: move text } } }
+        v.on_key(.Enter, ui.Mods {}, .Settings { msg: .Keep })
+        label(mut v, "unit", "MB/s", words(13.0, REGULAR, c.soft))
+        if limit_from(typed).is_some() { set_button(mut v, c, "keep", "Set", line_style(c), .Keep) }
+    }
+    if !typed.trim().is_empty() && limit_from(typed).is_none() { set_remark(mut v, "wrong", "Enter a number from 0.01 to 10000.", c.bad) }
 }
 
 priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
@@ -332,14 +551,22 @@ priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
         return
     }
     if s.doctor.runners.is_empty() && now.is_empty() {
-        plain_row(mut v, "none", "No Wine or Proton found", "Games made for Windows need one of them.", REGULAR, c) { mut _v => {} }
+        if s.doctor.idle.is_empty() { plain_row(mut v, "none", "No Wine or Proton found", "Games made for Windows need one of them.", REGULAR, c) { mut _v => {} } }
+        idle_protons(s, mut v, c)
         return
     }
     let known = now.is_empty()
     for r in s.doctor.runners { if r.path == now { known = true } }
-    choice(mut v, c, "automatic", "Automatic", "The best one on this computer", REGULAR, now.is_empty(), "")
-    for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, short(s, r.path), MONO, r.path == now, r.path) }
-    if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", REGULAR, true, now) }
+    choice(mut v, c, "automatic", "Automatic", "The best one on this computer", REGULAR, now.is_empty(), .UseRunner { path: "" })
+    for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, short(s, r.path), MONO, r.path == now, .UseRunner { path: r.path.clone() }) }
+    if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", REGULAR, true, .UseRunner { path: now.clone() }) }
+    idle_protons(s, mut v, c)
+}
+
+priv fn idle_protons(s: S, mut v: ui.View<Msg>, c: Ink) {
+    for r in s.doctor.idle {
+        plain_row(mut v, "idle-${r.path}", r.name, short(s, r.path), MONO, c) { mut v => label(mut v, "why", "Needs umu-launcher", words(13.0, REGULAR, c.soft)) }
+    }
 }
 
 priv fn up_state(p: PrefState) -> str {
@@ -347,12 +574,13 @@ priv fn up_state(p: PrefState) -> str {
     match p.step {
         .Apply => return "Installing ${r.latest}",
         .Stage => return "Downloading ${r.latest}",
-        .Check | .Auto => return "Checking for updates",
+        .Auto => return if p.fetch.now.stage == "fetch" { "Downloading ${p.fetch.now.name}" } else { "Checking for updates" },
+        .Check => return "Checking for updates",
         _ => {},
     }
     if !p.known { return "" }
     if r.latest.is_empty() { return if r.checked == 0 { "Not checked for updates yet" } else { "Up to date when last checked" } }
-    if r.ready { "Version ${r.latest} is ready" } else { "Version ${r.latest} is available" }
+    if r.ready { "Version ${r.latest} is ready" } else if r.partial > 0 { "Version ${r.latest} is partly downloaded" } else { "Version ${r.latest} is available" }
 }
 
 priv fn up_word(p: PrefState) -> str {
@@ -363,7 +591,7 @@ priv fn up_word(p: PrefState) -> str {
         .Check | .Auto => return "Checking",
         _ => {},
     }
-    if r.latest.is_empty() { "Check for updates" } else if r.managed { "Open release page" } else if r.ready { "Restart to update" } else { "Download update" }
+    if r.latest.is_empty() { "Check for updates" } else if r.managed { "Open release page" } else if r.ready { "Restart to update" } else if r.partial > 0 { "Continue download" } else { "Download update" }
 }
 
 priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
@@ -372,17 +600,20 @@ priv fn updates(s: S, mut v: ui.View<Msg>, c: Ink) {
     let busy = p.step == .Check || p.step == .Auto || p.step == .Stage || p.step == .Apply
     let wait = if r.ready && !r.managed { held(s) } else { "" }
     plain_row(mut v, "state", if p.known { "Nazorashi ${r.current}" } else { "Nazorashi" }, up_state(p), REGULAR, c) { mut v =>
-        if p.known && wait.is_empty() {
-            press(mut v, "go", up_word(p), 152.0, 32.0, ringed(c, if r.latest.is_empty() || busy { line_style(c) } else { go_style(c) }), .Settings { msg: .Renew })
+        if p.fetch.stopping { label(mut v, "stopping", "Stopping", words(13.0, REGULAR, c.soft)) }
+        else if p.fetch.on && p.fetch.now.stage == "fetch" { set_button(mut v, c, "halt", "Stop", line_style(c), .Halt { kind: "update" }) }
+        else if p.known && wait.is_empty() {
+            set_button(mut v, c, "go", up_word(p), if r.latest.is_empty() || busy { line_style(c) } else { main_style(c) }, .Renew)
         }
     }
+    if p.fetch.on { fetch_meter(s, mut v, c, p.fetch.now) }
     let said = if !p.wrong.is_empty() && p.step == .Idle { p.wrong.clone() } else if !wait.is_empty() { wait } else if r.managed && !r.latest.is_empty() { "Update with your package manager, or get this version from the release page." } else { "" }
     if !said.is_empty() {
         let look = v.style(words(13.0, REGULAR, if p.wrong.is_empty() { c.soft } else { c.bad }))
         v.col("said", ui.Box { pad: ui.Insets.xy(SIDE, 6.0) }) { mut v => v.text_box("text", said, .Fill, .Hug, look) }
     }
     if !p.known { return }
-    toggle(mut v, c, "automatic", if r.managed { "Check for updates automatically" } else { "Download updates automatically" }, if r.managed { "" } else { "They install when you restart Nazorashi from here" }, r.automatic, .Settings { msg: .Automatic })
+    if !p.fetch.on { toggle(mut v, c, "automatic", if r.managed { "Check for updates automatically" } else { "Download updates automatically" }, if r.managed { "" } else { "They install when you restart Nazorashi from here" }, r.automatic, .Settings { msg: .Automatic }) }
     let notes = if r.latest.is_empty() { r.current_notes } else { r.notes }
     if notes.trim().is_empty() { return }
     group_line(mut v, "line", c)
@@ -425,7 +656,10 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
                 segments(mut v, "sizes", s.dark(), c, [size_part(s, "small", "Small"), size_part(s, "medium", "Medium"), size_part(s, "large", "Large")])
             }
         },
-        .Library => toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, .Flag { name: "online_art" }),
+        .Library => {
+            toggle(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, .Flag { name: "online_art" })
+            toggle(mut v, c, "proton_ratings", "Ratings from ProtonDB", "The Steam app IDs of Windows games are sent to ProtonDB", s.settings.proton_ratings, .Flag { name: "proton_ratings" })
+        },
         .Playing => {
             helper(s, mut v, c, "gamemode", "gamemoderun", "GameMode", "Asks the system for full performance", s.settings.gamemode)
             helper(s, mut v, c, "mangohud", "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", s.settings.mangohud)
@@ -437,7 +671,9 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
             group_line(mut v, "line", c)
             plain_row(mut v, "runner", "Default runner", "Used unless a game has its own", REGULAR, c) { mut _v => {} }
             runners(s, mut v, c)
+            if s.doctor_known { proton_row(s, mut v, c) }
         },
+        .Downloads => limit_rows(s, mut v, c),
         .Updates => updates(s, mut v, c),
         .About => about_rows(s, mut v, c),
     }

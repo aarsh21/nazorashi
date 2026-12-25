@@ -3,4 +3,5 @@ Package {
     version: "0.3.0"
     entry: "engine.main"
     toolchain: "0.0.22"
+    ffi: Ffi {}
 }

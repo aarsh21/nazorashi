@@ -8,6 +8,22 @@ struct MovePlan {
 }
 
 @derive(std.Json)
+struct MoveReview {
+    from: str
+    to: str
+    token: str
+    across: bool
+    bytes: u64
+    free: u64
+}
+
+@derive(std.Json)
+struct MoveNote {
+    id: str
+    plan: MovePlan
+}
+
+@derive(std.Json)
 struct CleanupPlan {
     path: str
     token: str
@@ -32,11 +48,13 @@ priv fn identity_at(path: str) -> str needs { std.sys.Fs } fails { EngineError }
 
 priv fn move_plan(storage: Storage, games: Vec<Game>, g: Game, dest: str) -> MovePlan needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
     if dest.is_empty() { fail EngineError { text: "Choose a destination folder." } }
-    let parent = working_folder(dest)?
+    let parent = working_folder(dest) catch {
+        EngineError { .. } => fail EngineError { text: "Choose a destination folder that already exists." }
+    }
     let single = ascii_ends_with(g.path, ".appimage") || (emulator_media(g.path) && !ascii_ends_with(g.path, ".cue"))
     let root = if single { g.path.clone() } else { game_root(g) }
     if !single && (reserved_directory(root, storage, g) || !matches_install(root, g)) {
-        fail EngineError { text: "Only a dedicated game folder, standalone ROM or AppImage can be moved here." }
+        fail EngineError { text: "Only a game in a folder of its own, named after it inside a folder called Games, can be moved from here. Move this one in your file manager, then change its program under Edit." }
     }
     let to = std.path.join(parent, base_name(root))
     if within(to, root) || within(storage.root, to) || protected_path(to) { fail EngineError { text: "Choose a different destination." } }
@@ -53,6 +71,36 @@ priv fn move_plan(storage: Storage, games: Vec<Game>, g: Game, dest: str) -> Mov
     if taken { fail EngineError { text: "The destination already contains an item with the same name." } }
     let spec = "${std.json.encode(g)}|$file|$from_info|${dest_info.dev}:${dest_info.inode}|$to"
     MovePlan { from: root, to, token: std.enc.hex_32(std.hash.blake3(spec)) }
+}
+
+priv fn tree_bytes(root: str) -> u64 needs { std.sys.Fs } fails { EngineError } {
+    let total = 0u64
+    let pending: Vec<str> = [root.clone()]
+    let next = 0u64
+    while next < pending.len() {
+        let path = pending[next].clone()
+        next += 1u64
+        let st = std.sys.Fs.lstat(path) catch {
+            std.sys.IoError { .. } => fail EngineError { text: "Could not check the game folder." },
+        }
+        if st.kind is .File { total = saturating_add(total, st.len) }
+        if !(st.kind is .Dir) { continue }
+        let entries = std.sys.Fs.list(path) catch {
+            std.sys.IoError { .. } => fail EngineError { text: "Could not read the game folder." },
+        }
+        for entry in entries { pending.push(std.path.join(path, entry.name)) }
+    }
+    total
+}
+
+priv fn review_move(plan: MovePlan) -> MoveReview needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { EngineError } {
+    let parent = parent_dir(plan.to)
+    let source = std.sys.Fs.stat(plan.from) catch { std.sys.IoError { .. } => fail EngineError { text: "Could not check the selected location." } }
+    let target = std.sys.Fs.stat(parent) catch { std.sys.IoError { .. } => fail EngineError { text: "Check the destination directory." } }
+    MoveReview {
+        from: plan.from.clone(), to: plan.to.clone(), token: plan.token.clone(), across: source.dev != target.dev,
+        bytes: tree_bytes(plan.from)?, free: available_space(parent)?.bytes
+    }
 }
 
 @derive(Copy)
@@ -208,13 +256,14 @@ priv fn source_matches(source: str, snapshot: Vec<str>) -> bool needs { std.sys.
     current == snapshot
 }
 
-priv fn make_move_stage(parent: str) -> str needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
+priv fn make_move_stage(storage: Storage, parent: str, snapshot: Vec<str>) -> str needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
     loop (attempt: u64 = 0u64) {
         let raw = std.sys.Random.bytes(16u64) catch {
             std.os.Errno { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." },
         }
         let token = std.enc.hex_str(raw)
-        let path = std.path.join(parent, ".nazorashi-move-$token")
+        let path = std.path.join(parent, "$COPY_PREFIX$token")
+        if !note_copy(storage, path, token, snapshot) { fail EngineError { text: "Could not prepare a temporary folder for the move." } }
         let created = try {
             std.sys.Fs.create_dir_mode(path, 448u32)?
             true
@@ -222,7 +271,12 @@ priv fn make_move_stage(parent: str) -> str needs { std.sys.Fs, std.sys.Random }
             std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => false,
             std.sys.IoError { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." },
         }
-        if created { break path }
+        if created {
+            std.sys.Fs.write(std.path.join(path, COPY_PROOF), std.bytes.of_str(token)) catch {
+                std.sys.IoError { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." },
+            }
+            break path
+        }
         if attempt >= 7u64 { fail EngineError { text: "Could not prepare a temporary folder for the move." } }
         continue(attempt + 1u64)
     }
@@ -256,18 +310,18 @@ priv fn remove_moved_source(source: str, snapshot: Vec<str>) -> bool needs { std
     result.is_ok()
 }
 
-priv fn stage_move(source: str, dest: str) -> StagedMove
+priv fn stage_move(storage: Storage, source: str, dest: str) -> StagedMove
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { EngineError } {
     let snapshot = source_snapshot(source)?
     let parent = parent_dir(dest)
-    let stage = make_move_stage(parent)?
+    let stage = make_move_stage(storage, parent, snapshot)?
     let stage_stat = std.sys.Fs.stat(stage) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Could not prepare a temporary folder for the move." }
     }
     if !(stage_stat.kind is std.sys.FileKind.Dir) {
         fail EngineError { text: "Could not prepare a temporary folder for the move." }
     }
-    let item = std.path.join(stage, "item")
+    let item = std.path.join(stage, COPY_ITEM)
     let cp = move_tool("cp")
     let cp_args: Vec<str> = ["-a", "--", source.clone(), item.clone()]
     if !run_move_tool(cp, cp_args) {
@@ -348,7 +402,12 @@ priv fn publish_direct(id: str, mapping: MovePlan, state: LibraryState, entries:
 
 priv fn cross_fs_move(id: str, mapping: MovePlan, state: LibraryState, entries: Vec<LibraryMeta>, moved: Vec<LibraryMeta>)
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process } fails { EngineError } {
-    let staged = stage_move(mapping.from, mapping.to)?
+    let storage = storage_paths()?
+    let turn = acquire(storage, "moves", .Exclusive)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let _ = tidy_copies(storage)
+    defer { let _ = tidy_copies(storage) }
+    let staged = stage_move(storage, mapping.from, mapping.to)?
     publish_move(id, mapping, state, entries, moved) catch {
         EngineError { text } => {
             let restored = rollback_published(mapping.to, staged.item, staged.item_dev, staged.item_inode)
@@ -370,20 +429,7 @@ priv fn cross_fs_move(id: str, mapping: MovePlan, state: LibraryState, entries: 
     let _ = cleanup_stage(staged.stage, staged.stage_dev, staged.stage_inode)
 }
 
-priv fn move_game(id: str, dest: str, token: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { EngineError } {
-    let storage = storage_paths()?
-    let gate = acquire(storage, "maintenance", .ExclusiveNonBlocking)?
-    defer std.sys.Fs.close_quiet(move gate)
-    let games = load_games(storage)?
-    let g = games[require_game(games, id)?].clone()
-    let lock = game_lock(storage, g.path)?
-    defer std.sys.Fs.close_quiet(move lock)
-    let mapping = move_plan(storage, games, g, dest)?
-    if mapping.token != token { fail EngineError { text: "The move has changed. Review the locations again." } }
-    let state = library_state_paths()?
-    let meta_lock = library_lock_meta(state)?
-    defer std.sys.Fs.close_quiet(move meta_lock)
-    let entries = library_load_meta(state)?
+priv fn moved_meta(entries: Vec<LibraryMeta>, id: str, mapping: MovePlan) -> Vec<LibraryMeta> fails { EngineError } {
     let moved = entries.clone()
     for i in 0..entries.len() {
         let meta = entries[i].clone()
@@ -394,6 +440,46 @@ priv fn move_game(id: str, dest: str, token: str) needs { std.sys.Fs, std.sys.Pr
         moved[i].saves = saves
         moved[i].remote = remote
     }
+    moved
+}
+
+priv fn move_note(storage: Storage) -> str { std.path.join(storage.root, "move.json") }
+
+fn finish_move(storage: Storage) needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { EngineError } {
+    let path = move_note(storage)
+    if !(std.sys.Fs.exists(path) ?? false) { return }
+    let state = library_state_paths()?
+    let meta_lock = library_lock_meta(state)?
+    defer std.sys.Fs.close_quiet(move meta_lock)
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    if (try std.json.decode<MoveNote>(text)).ok() is .Some(note) {
+        let source_left = std.sys.Fs.exists(note.plan.from) ?? true
+        let arrived = std.sys.Fs.exists(note.plan.to) ?? false
+        if !source_left && !arrived { return }
+        if !source_left && arrived && contains_id(load_games(storage)?, note.id) {
+            let entries = library_load_meta(state)?
+            publish_move(note.id, note.plan, state, entries, moved_meta(entries, note.id, note.plan)?)?
+        }
+    }
+    let _ = try std.sys.Fs.remove(path)
+}
+
+priv fn move_game(id: str, dest: str, token: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random } fails { EngineError } {
+    let storage = storage_paths()?
+    let gate = acquire(storage, "maintenance", .ExclusiveNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    finish_move(storage)?
+    let games = load_games(storage)?
+    let g = games[require_game(games, id)?].clone()
+    let lock = game_lock(storage, g.path)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let mapping = move_plan(storage, games, g, dest)?
+    if mapping.token != token { fail EngineError { text: "The move has changed. Review the locations again." } }
+    let state = library_state_paths()?
+    let meta_lock = library_lock_meta(state)?
+    defer std.sys.Fs.close_quiet(move meta_lock)
+    let entries = library_load_meta(state)?
+    let moved = moved_meta(entries, id, mapping)?
     let source_stat = std.sys.Fs.stat(mapping.from) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Could not check the selected location." }
     }
@@ -401,6 +487,11 @@ priv fn move_game(id: str, dest: str, token: str) needs { std.sys.Fs, std.sys.Pr
         std.sys.IoError { .. } => fail EngineError { text: "Check the destination directory." }
     }
     if source_stat.dev == parent_stat.dev {
+        let note = move_note(storage)
+        std.sys.Fs.write_atomic(note, std.bytes.of_str(std.json.encode(MoveNote { id: id.clone(), plan: mapping.clone() }))) catch {
+            std.sys.IoError { .. } => fail EngineError { text: "Could not prepare the move. Nothing was moved." }
+        }
+        defer { let _ = try std.sys.Fs.remove(note) }
         match fast_move(mapping.from, mapping.to, source_stat.dev, source_stat.inode) {
             .Moved => publish_direct(id, mapping, state, entries, moved, source_stat.dev, source_stat.inode)?,
             .CrossDevice => cross_fs_move(id, mapping, state, entries, moved)?,
@@ -481,9 +572,11 @@ priv fn location_cli(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process
         let storage = storage_paths()?
         let games = load_games(storage)?
         let idx = require_game(games, args[1])?
-        write_json(move_plan(storage, games, games[idx], args[2])?)?
+        write_json(review_move(move_plan(storage, games, games[idx], args[2])?)?)?
     } else if args[0] == "move-game" && args.len() == 4 {
         move_game(args[1], args[2], args[3])?
+    } else if args[0] == "tidy" && args.len() == 1 {
+        tidy()?
     } else if args[0] == "cleanup-plan" && args.len() == 2 {
         write_json(cleanup_plan(args[1])?)?
     } else if args[0] == "cleanup" && args.len() == 3 {

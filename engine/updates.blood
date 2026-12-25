@@ -26,6 +26,7 @@ struct UpdateReport {
     checked: u64
     bytes: u64
     fresh: bool
+    partial: u64
 }
 
 priv fn update_install_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -83,20 +84,28 @@ priv fn update_verify(archive: str, release: UpdateRelease) needs { std.sys.Env,
     if !update_size_ok(archive, release) {
         fail EngineError { text: "The update is incomplete. Download it again." }
     }
-    let expected = RunnerExpected { algorithm: "sha256", hex: release.digest.clone() }
-    ri_verify_hash(archive, "Nazorashi", expected, ri_tool("sha256sum")?)?
+    let cmd = std.sys.command(ri_tool("sha256sum")?)
+    std.sys.arg(mut cmd, archive)
+    std.sys.timeout(mut cmd, 60000000000)
+    let out = ri_run_checked(cmd, "Checking the update")?
+    if !ri_hex_eq(ri_first_word(out.stdout.trim()), release.digest) {
+        fail EngineError { text: "The downloaded Nazorashi archive failed checksum verification." }
+    }
 }
 
-priv fn update_download(archive: str, release: UpdateRelease) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { EngineError } {
-    let stage = ri_make_staging(parent_dir(archive))?
-    defer { let _ = ri_cleanup_quiet(stage) }
-    let partial = std.path.join(stage, UPDATE_FILE)
+priv fn update_download(storage: Storage, archive: str, release: UpdateRelease) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let job = download_begin(storage, "update")?
+    defer download_end(job)
+    let part = download_part(storage, "update", release.digest)?
     let url = "https://github.com/aarsh21/nazorashi/releases/download/v${release.version}/$UPDATE_FILE"
-    let limits = RunnerLimits { max_seconds: "240", max_bytes: "${release.bytes}", timeout_ns: 245000000000 }
-    let cmd = ri_download_command(ri_tool("curl")?, url, partial, limits)
-    let _ = ri_run_checked(cmd, "Downloading Nazorashi")?
-    update_verify(partial, release)?
-    std.sys.Fs.rename(partial, archive) catch {
+    download_fetch(job, DownloadFile { url, name: release.version.clone(), path: part.clone(), bytes: release.bytes })?
+    update_verify(part, release) catch {
+        EngineError { text } => {
+            let _ = session_remove_file(part)
+            fail EngineError { text }
+        }
+    }
+    std.sys.Fs.rename(part, archive) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Could not store the verified update. Check available space." }
     }
 }
@@ -267,13 +276,14 @@ priv fn update_cli(args: Vec<str>) -> bool
     if fresh || op == "update-auto" || fetched { update_save(file, state)? }
     let release = state.release.clone()
     let ready = !managed && !release.version.is_empty() && (try update_verify(archive, release)).is_ok()
-    if !ready && !managed && !release.version.is_empty() && (op == "update-stage" || (auto && fetched)) {
-        update_download(archive, release)?
+    let kept = download_kept(storage, "update") > 0 && state.automatic && std.sys.Env.var("NAZORASHI_OFFLINE").is_none()
+    if !ready && !managed && !release.version.is_empty() && (op == "update-stage" || (auto && (fetched || kept))) {
+        update_download(storage, archive, release)?
         ready = true
     }
     write_json(UpdateReport {
         current: UPDATE_VERSION.clone(), current_notes: UPDATE_NOTES.clone(), latest: release.version.clone(), notes: release.notes.clone(),
-        checked: state.checked, automatic: state.automatic, managed, ready, bytes: release.bytes, fresh
+        checked: state.checked, automatic: state.automatic, managed, ready, bytes: release.bytes, fresh, partial: if ready { 0 } else { download_kept(storage, "update") }
     })?
     true
 }

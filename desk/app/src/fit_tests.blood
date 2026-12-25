@@ -258,6 +258,32 @@ test "FitGirl segment opens once and Ctrl+G/O stay available through install_key
     assert browse == 1
 }
 
+test "a finished download is inspected before a single install with its catalog title" {
+    let s = S { tab: .Install }
+    s.install.place = .FitGirl
+    s.fit.screen = .Done
+    s.fit.job = .Complete
+    s.fit.title = "Summit"
+    s.fit.setup = "/games/repack/setup.exe"
+    fit_update(mut s, .Install)
+    fit_update(mut s, .Install)
+    install_update(mut s, .Run)
+    assert s.install.place == .Setup && s.install.running.is_empty() && s.out.len() == 1
+    assert s.out[0] is .Tool { args, .. } && args[1] == "inspect" && args[2] == s.fit.setup
+    install_answer(mut s, .Read { path: s.fit.setup.clone(), folder: "" }, true, "{\"title\":\"repack\"}", "")
+    assert s.install.setup.known && s.install.setup.title == "Summit" && s.out.len() == 1
+    install_update(mut s, .Run)
+    install_update(mut s, .RowHere)
+    let starts: u64 = 0
+    for req in s.out {
+        if req is .Tool { args, .. } && args[1] == "install" {
+            assert args[2] == s.fit.setup && args[4].contains("Summit")
+            starts += 1
+        }
+    }
+    assert starts == 1
+}
+
 test "re-resolving a different magnet discards cached files" {
     let url = "https://fitgirl-repacks.site/summit/"
     let old = fit_test_magnet("1111111111111111111111111111111111111111")

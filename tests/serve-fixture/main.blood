@@ -1,0 +1,52 @@
+namespace serve
+
+priv fn range_start(request: str) -> u64 {
+    for line in request.lines() {
+        let low = std.text.lower(line.trim())
+        if low.starts_with("range: bytes=") && low.ends_with("-") { return std.num.parse_u64(low[13..low.len() - 1]) ?? 0 }
+    }
+    0
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+priv fn reply(peer: std.os.Fd, dir: str) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let asked = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(peer, mut asked, 4096)? == 0 { return }
+        if asked.to_str()?.contains("\r\n\r\n") { break }
+    }
+    let request = asked.to_str()?
+    let path = "$dir${request.split(" ")[1]}"
+    let size = std.sys.Fs.stat(path)?.len
+    let start = if there("$dir/whole") { 0u64 } else { std.num.min(range_start(request), size) }
+    let end = if there("$dir/cut") { std.num.min(start + 1000000, size) } else { size }
+    let head = if start == 0 { "200 OK" } else { "206 Partial Content\r\nContent-Range: bytes $start-${size - 1}/$size" }
+    std.sys.Net.send(peer, std.bytes.of_str("HTTP/1.1 $head\r\nContent-Length: ${size - start}\r\nConnection: close\r\n\r\n"))?
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let at = start
+    while at < end {
+        let part = std.bytes.Bytes.new()
+        at += std.sys.Fs.read_at(file, at, std.num.min(65536, end - at), mut part)?
+        std.sys.Net.send(peer, part.view_of())?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        try {
+            let door = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+            defer { let _ = try std.sys.Net.close(move door) }
+            std.sys.Fs.write_atomic(args[1], std.bytes.of_str("${std.sys.Net.local_port(door)?}"))?
+            while true {
+                let peer = std.sys.Net.accept(door)?
+                let _ = try { reply(peer, args[0])? } catch { std.sys.IoError { .. } => (), std.Malformed { .. } => () }
+                let _ = try std.sys.Net.close(move peer)
+            }
+            0
+        } catch { std.sys.IoError { .. } => 1 }
+    }
+}

@@ -1,5 +1,7 @@
 namespace desk
 
+pub const ART_LANES: u64 = 3
+
 pub fn data_dir() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
     if !base.is_empty() { return "$base/nazorashi" }
@@ -14,15 +16,19 @@ pub fn cache_dir() -> str needs { std.sys.Env } {
 
 pub fn read_note(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
 
-pub fn system_is_dark() -> bool needs { std.sys.Process } {
+priv fn desktop_says(key: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("gsettings")
-    for a in ["get", "org.gnome.desktop.interface", "color-scheme"] { std.sys.arg(mut cmd, a) }
+    for a in ["get", "org.gnome.desktop.interface", key.clone()] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Null
     std.sys.timeout(mut cmd, 200000000)
     let out = (try std.sys.Process.run_status(cmd)).ok()
-    let .Some(said) = move out else { return true }
-    !said.stdout.contains("default") && !said.stdout.contains("light")
+    if move out is .Some(said) { said.stdout.trim().clone() } else { "" }
+}
+
+pub fn system_is_dark() -> bool needs { std.sys.Process } {
+    let said = desktop_says("color-scheme")
+    !said.contains("default") && !said.contains("light")
 }
 
 priv fn cut(source: image.Image, w: u32, h: u32) -> image.Image {
@@ -52,6 +58,10 @@ priv fn picture(key: str, path: str, w: u32, h: u32) -> Rep needs { std.sys.Fs }
     .Picture { key: key.clone(), w: small.w, h: small.h, pixels: small.pixels.clone() }
 }
 
+const STOPPED_CODE: u8 = 3
+
+priv fn went_well(args: Vec<str>, code: u8) -> bool { code == 0 || (code == STOPPED_CODE && args[1] == "play") }
+
 priv fn tool(dir: str, move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Process } {
     let cmd = std.sys.command("$dir/nazorashi-${args[0]}")
     for i in 1..args.len() { std.sys.arg(mut cmd, args[i]) }
@@ -61,7 +71,7 @@ priv fn tool(dir: str, move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Pro
     let .Some(said) = move out else {
         return .Said { tag: move tag, ok: false, out: "", wrong: "nazorashi-${args[0]} couldn't be started. It belongs in the same folder as this app." }
     }
-    let ok = said.status is std.sys.Exit.Code { code } && code == 0
+    let ok = said.status is std.sys.Exit.Code { code } && went_well(args, code)
     .Said { tag: move tag, ok, out: said.stdout.clone(), wrong: said.stderr.clone() }
 }
 
@@ -108,7 +118,12 @@ priv fn details(cache: str, appid: str, online: bool) -> Rep needs { std.sys.Pro
     .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: info.is_some(), out: kept, wrong: "" }
 }
 
-priv fn shot(cache: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs } {
+pub fn art_pace(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let limit = speed_limit(parse_settings(read_note("$home/settings.json")).download_limit)
+    if limit == 0 { ["--max-time", "30"] } else { ["--max-time", "120", "--limit-rate", "${limit / ART_LANES}"] }
+}
+
+priv fn shot(home: str, cache: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs } {
     let key = dc_shot_file(name, large)
     let path = "$cache/$key"
     let w: u32 = if large { 1280 } else { 320 }
@@ -118,7 +133,9 @@ priv fn shot(cache: str, name: str, large: bool, online: bool) -> Rep needs { st
     let _ = try std.sys.Fs.make_dir_all(cache)
     let part = "$path.part"
     let cmd = std.sys.command("curl")
-    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--connect-timeout", "8", "--max-time", "30", "--max-filesize", "4194304", "--remove-on-error", "--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
+    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--connect-timeout", "8", "--max-filesize", "4194304", "--remove-on-error"] { std.sys.arg(mut cmd, a) }
+    for a in art_pace(home) { std.sys.arg(mut cmd, a) }
+    for a in ["--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Null
     cmd.stderr = std.sys.Stream.Null
     let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return had }
@@ -127,27 +144,69 @@ priv fn shot(cache: str, name: str, large: bool, online: bool) -> Rep needs { st
     picture(key, path, w, h)
 }
 
-pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    loop {
-        let req = inbox.recv() catch { std.sync.ChannelClosed {} => return }
-        let rep = match move req {
-            .Picture { key, path, w, h } => picture(key, path, w, h),
-            .Tool { tag, args } => tool(dir, move tag, args),
-            .Open { tag, args } => open(move tag, args),
-            .Add { tag, args, cover, hero } => {
-                args[5] = shelter(home, cover)
-                args[10] = shelter(home, hero)
-                tool(dir, move tag, args)
-            },
-            .Details { appid, online } => details(cache, appid, online),
-            .Shot { name, large, online } => shot(cache, name, large, online),
-            .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
-            .Save { settings } => Rep.Saved { ok: (try std.sys.write_text("$home/settings.json", std.json.encode(settings))).is_ok() },
-            .FitFiles { tag, source, stop } => fit_files_work(dir, home, move tag, source, stop),
-            .FitJob { token, source, folder, progress, stop, options, expect, resume } => fit_job_work(dir, home, token, move source, move folder, move progress, move stop, move options, move expect, resume, outbox),
-            .FitStop { path, token } => fit_stop_work(home, path, token),
-            .FitSave { text } => fit_save_work(home, text),
-        }
-        let _ = outbox.try_send(move rep)
+pub fn open_bell() -> i32 needs { std.os.EpollSys } {
+    std.os.EpollSys.eventfd(0u32, std.os.EFD_NONBLOCK_CLOEXEC) catch { std.os.Errno { .. } => -1 }
+}
+
+pub fn hush_bell(bell: i32) needs { std.os.EpollSys } {
+    let count = std.os.EventFdBuf { value: 0 }
+    let _ = try std.os.EpollSys.eventfd_read(bell, mut count, 8)
+}
+
+pub fn report(move rep: Rep, outbox: std.sync.Channel<Rep>, bell: i32) needs { std.os.EpollSys } {
+    let _ = outbox.try_send(move rep)
+    let _ = try std.os.EpollSys.eventfd_write(bell, std.os.EventFdBuf { value: 1 }, 8)
+}
+
+priv fn perform(dir: str, home: str, cache: str, move req: Req, outbox: std.sync.Channel<Rep>, bell: i32) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
+    match move req {
+        .FitFiles { tag, source, stop } => fit_files_work(dir, home, move tag, source, stop),
+        .FitJob { token, source, folder, progress, stop, options, expect, resume } => fit_job_work(dir, home, token, move source, move folder, move progress, move stop, move options, move expect, resume, outbox, bell),
+        .FitStop { path, token } => fit_stop_work(home, path, token),
+        .FitSave { text } => fit_save_work(home, text),
+        .Picture { key, path, w, h } => picture(key, path, w, h),
+        .Tool { tag, args } => tool(dir, move tag, args),
+        .Read { tag, path } => Rep.Said { tag: move tag, ok: true, out: read_note(path), wrong: "" },
+        .Open { tag, args } => open(move tag, args),
+        .Add { tag, args, cover, hero } => {
+            args[5] = shelter(home, cover)
+            args[10] = shelter(home, hero)
+            tool(dir, move tag, args)
+        },
+        .Details { appid, online } => details(cache, appid, online),
+        .Shot { name, large, online } => shot(home, cache, name, large, online),
+        .Ratings { appids, online } => ratings(cache, appids, online),
+        .Calm => Rep.Calm { on: desktop_says("enable-animations") == "false" },
+        .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
+        .Save { settings } => Rep.Saved { ok: (try std.sys.Fs.write_atomic("$home/settings.json", std.bytes.of_str(std.json.encode(settings)))).is_ok() },
     }
+}
+
+priv fn work_once(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
+    let req = inbox.recv() catch { std.sync.ChannelClosed {} => return false }
+    report(perform(dir, home, cache, move req, outbox, bell), outbox, bell)
+    true
+}
+
+pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
+    while work_once(dir, home, cache, inbox, outbox, bell) {}
+}
+
+pub fn work_apart(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys, std.tasks.Tasks } {
+    let claimed = std.sync.Channel.new<Req>(0)
+    scope {
+        let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        loop {
+            let req = inbox.recv() catch { std.sync.ChannelClosed {} => break }
+            let _ = claimed.try_send(move req)
+            crew.push_linear(fork { let _ = work_once(dir, home, cache, claimed, outbox, bell) })
+        }
+        Vec.drain_with(move crew) { move one => one.join_ok() }
+    }
+    std.sync.Channel.release(move claimed)
+}
+
+test "a game the player stopped is not a failure" {
+    assert went_well(["engine", "play", "g1"], 0) && went_well(["engine", "play", "g1"], STOPPED_CODE)
+    assert !went_well(["engine", "play", "g1"], 1) && !went_well(["engine", "install", "setup.exe"], STOPPED_CODE)
 }

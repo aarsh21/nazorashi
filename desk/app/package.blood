@@ -1,6 +1,7 @@
 Package {
     name: "naz.desk"
     entry: "desk.main"
+    ffi: Ffi {}
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }

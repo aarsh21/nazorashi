@@ -35,9 +35,21 @@ The search also looks beyond game folders. It checks nearby installs, visible fo
 
 ## Install a game from a setup file
 
-1. Open **Add games** and choose **From a setup file**. Nazorashi lists the setup programs in your Downloads folder. You can also enter the path to another one. Keep the setup program beside its BIN files.
-2. Choose **Install** only if you trust the file, then follow the setup window. **Stop** closes a setup that is stuck.
-3. When setup closes, the game joins your library. If several programs could start it, Nazorashi asks which one.
+This is for installers you got from the shop or publisher, such as GOG’s offline installers and ordinary Windows setup programs. Install a file only if you trust it.
+
+1. Open **Add games** and choose **From a setup file**. Nazorashi lists the setup files in your Downloads folder. You can also enter the path to another one. Keep a setup program beside its BIN files.
+2. Check the game’s title, the setup size, the folder and the free space there, then choose **Install**. Nazorashi names a part that is missing or cut short, and says when Wine isn’t installed or the game won’t fit.
+3. When setup finishes, the game joins your library with **Play** ready. If several programs could start it, Nazorashi asks which one.
+
+| Setup file | What happens |
+| --- | --- |
+| GOG for Linux, `.sh` | Installs without questions into a folder you can change. The default is `~/Games/TITLE`. Choosing **Install** accepts the installer’s license terms. **Use its own window** shows the installer instead, so you can read them or change its options. |
+| GOG for Windows, `setup_*.exe` with its `.bin` parts | Checks every part first, then opens the setup window in Wine. The game starts with the program, options and folder GOG set for it. |
+| Other Windows setup programs | Opens the setup window in Wine. |
+
+While a setup runs, you see its current stage, how much it has written and how long it has taken. A percentage appears only for Linux installers that list their full size. **Stop** closes the setup and says what it left behind and where. After a failure, Nazorashi names the step and offers the log and another try. If the installed game can’t be added to your library, you see why and can choose its program again.
+
+If Nazorashi closes while a setup runs, the setup carries on. The next time you open Nazorashi, it waits for the setup and adds the game. If the setup was cut off too, for example by a crash, Nazorashi shows the programs it finds and asks which one starts the game, or says what was left behind and offers another try.
 
 By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes`. A prefix is a folder that holds a Windows environment. It is not a security sandbox. Setup output goes to `$XDG_DATA_HOME/nazorashi/logs/installer.log`.
 
@@ -46,7 +58,7 @@ By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nazorashi/pr
 1. Open **Add games → FitGirl**. Browse the latest games or type a title and press Enter. Open a cover to see the game’s details. Browsing sends requests to the catalog and artwork hosts.
 2. Choose **Review download**. BitTorrent peers can see your IP address when Nazorashi asks for the file list, even if you never start the download. During a download you may also upload pieces to others. If you have permission to download and share the game, tick the box and choose **Contact peers**.
 3. Review the required files, select any optional files you want, and check the total size. Set the destination folder and download limit, then choose **Download**. Use **Pause** and **Resume** to interrupt a transfer, or **Retry** if it fails.
-4. The download does not start setup. Choose **Install** only if you trust the files. A complete download does not prove the installer is safe. Wine lets it access your files.
+4. Choose **Review setup** to check the game title, folder and available space. This does not start Wine. Choose **Install** only if you trust the files. A complete download does not prove the installer is safe. Wine lets it access your files.
 
 After restarting Nazorashi, open **FitGirl** again to continue an interrupted download. Confirm permission and choose **Contact peers and resume** to reconnect.
 
@@ -60,31 +72,53 @@ Open a game to see its description, screenshots, playtime, size on disk and fact
 
 Windows games use the runner chosen in Settings, unless the game has its own. With **Automatic**, Nazorashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
 
-Sort the library by **Recent**, **Title** or **Most played**.
+Sort the library by **Recent**, **Title**, **Most played** or **Rating**.
 
-Covers and wide artwork arrive by themselves. Nazorashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this.
+Windows games with a Steam ID show their [ProtonDB](https://www.protondb.com) rating under the cover: Platinum, Gold, Silver, Bronze or Borked. **Pending** means ProtonDB has too few reports. Linux games show **Native**. Open a game to see how many reports there are, how confident ProtonDB is and where the rating is heading. **Open ProtonDB** shows the reports in your browser.
+
+Ratings arrive in the background, at most two at a time, so a library of several hundred games can take a few minutes the first time. They are kept for a week, and missing or pending ones for three days. Older ones still show when you’re offline.
+
+Covers and wide artwork arrive by themselves. Nazorashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this. Ratings send only the Steam IDs of your Windows games to ProtonDB. Turn off **Ratings from ProtonDB** to stop that and hide them. If you had already turned Steam artwork off, ratings start off too.
 
 ## Manage a game
 
-Open a game to find these actions. The last three are hidden while it runs.
+Open a game to find these actions. Save backups, moving, uninstalling and removing are hidden while it runs.
 
-- **Edit** changes the title and the program that starts it.
+- **Edit** changes the title, the program that starts it and its launch options. Write launch options as `NAME=value %command% -argument`: variables first, then `%command%` for the game, then its arguments. A wrapper program can go before `%command%`. You can leave `%command%` out when there is no wrapper. Use quotes around spaces. Nothing passes through a shell, so `$HOME` and `*` stay as written. Games that Steam starts keep their launch options in Steam.
 - **Game settings** has GameMode, MangoHud and Gamescope if they are installed, the graphics card, and processor cores if `taskset` is installed. Windows games also have a runner, DXVK, VKD3D, Esync and Fsync. Proton includes DXVK and VKD3D. Wine needs them installed.
 - **Save backups** copies a save folder you choose to another folder or an rclone remote. You start each backup yourself. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
-- **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nazorashi. If the files can’t be removed safely, Nazorashi says why and leaves them.
-- **Remove from library** deletes no files. It forgets the game’s playtime and settings.
+- **Manage** holds the less common tools:
+  - **Open folder** opens the game’s folder.
+  - **Log** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder. After a failed start, the game’s page says why and offers **Open log**.
+  - **Add to app menu** adds an entry that starts the game without opening Nazorashi.
+  - **Move to another folder** shows both locations, the size and the free space before it moves anything. On another drive it copies the game first and deletes the original once the copy is complete. If the move is interrupted, the game still starts. Nazorashi removes the partial copy the next time it starts or moves a game to another drive. It leaves the copy alone, and tells you where it is, if the folder holds anything Nazorashi didn’t copy. The game must be an AppImage, a single ROM, or in a folder named after it inside a folder called `Games`.
+  - **Windows components** installs Visual C++, DirectX 9, .NET 4.8, fonts, DXVK or VKD3D with winetricks. It appears for Windows games when winetricks is installed.
+  - **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nazorashi. If the files can’t be removed safely, Nazorashi says why and leaves them.
+  - **Remove from library** deletes no files. It forgets the game’s playtime and settings.
 
 ## Settings
 
-Press **Ctrl+,** to choose the theme, cover size, Steam artwork, GameMode, MangoHud, Gamescope, separate Windows folders and the default runner. Changes save as you make them, in `settings.json` beside the library.
+Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
+
+### Get GE-Proton
+
+If you have no Wine or Proton, open **Windows games** in Settings and choose **Install** beside GE-Proton. Nazorashi downloads the latest build from GitHub, checks it against the published checksum and unpacks it into `~/.local/share/Steam/compatibilitytools.d`. This needs curl and bsdtar. You can stop the download, or close Nazorashi, and choose **Continue** later.
+
+Proton games also need `umu-run` from [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher). Without it, Settings lists the build as **Needs umu-launcher** and games can’t use it. Install it with your package manager.
+
+### Limit the download speed
+
+Open **Downloads** in Settings and choose 1, 5 or 20 MB/s, or type your own limit from 0.01 to 10000 MB/s. The default is **Unlimited**. A new limit applies within a second, also to a download that is already running, and keeps what has arrived.
+
+A launcher update and a GE-Proton download share the limit when they run together. Covers and screenshots share a separate allowance of the same size, so they can briefly add to a running download. The limit is an average. Curl sends data in bursts of about one second. The small requests for release information and game details aren’t limited.
 
 ## Updates
 
 Nazorashi checks GitHub for new versions when it starts, at most once every 12 hours. Automatic checks are on by default. Turn them off under **Updates** in Settings, where you can also check now and read what changed. Set `NAZORASHI_OFFLINE=1` to skip automatic checks.
 
-Personal installs in `~/.local` download updates by themselves. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
+Personal installs in `~/.local` download updates by themselves. **Updates** shows the progress and lets you stop. An interrupted download continues from where it stopped, by itself the next time Nazorashi starts if automatic updates are on. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
 
 ## Keyboard shortcuts
 
@@ -97,7 +131,8 @@ Personal installs in `~/.local` download updates by themselves. Choose **Restart
 | Open the selected game | Ctrl+I |
 | Toggle favorite | Ctrl+D |
 | Step through screenshots | Left and Right on a game page |
-| Games on this computer, setup file, FitGirl | Ctrl+G, Ctrl+O, Ctrl+3 in Add games |
+| Open FitGirl | Ctrl+3 |
+| Games on this computer, setup file | Ctrl+G, Ctrl+O in Add games |
 | Search FitGirl | Ctrl+F, then Enter |
 | Move through FitGirl results and open a game | Alt+Left or Alt+Right, Up or Down, then Enter |
 | Previous or next FitGirl page | Ctrl+Left or Ctrl+Right |
@@ -173,8 +208,10 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 
 ```sh
 ./build/nazorashi-engine doctor
+./build/nazorashi-engine runner-install ge-proton
 ./build/nazorashi-engine scan "$HOME/Downloads"
 ./build/nazorashi-engine inspect "$HOME/Downloads/My Game/setup.exe"
+./build/nazorashi-engine install "$HOME/Downloads/my_game.sh" "" '{"folder":"'"$HOME"'/Games/My Game"}'
 ./build/nazorashi-catalog search "game title"
 ```
 
@@ -185,7 +222,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `make check` | Blood checks, lint and desktop file validation |
 | `make test` | Blood unit tests |
 | `make smoke` | Offline engine and catalog tests |
-| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver |
+| `make window-test` | Opens the installed app in a headless compositor with a software Vulkan driver, runs six games at once and checks that the window stays idle, then checks on X11 that a finished setup’s game is added at once |
 | `make wine-test` | Wine setup, custom prefix, launch options and uninstall under Xvfb |
 | `make transfer-test` | Isolated metadata, file selection, rate limits, pause, resume and shutdown |
 | `make package` | Linux archive, installer and SHA-256 checksums under `dist/` |
@@ -194,6 +231,6 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 | `sh tests/package.sh` | Extract, verify, install and remove the archive |
 | `sh tests/debian.sh` | Install, open and purge the Debian package in a clean Docker container |
 
-Tests use jq and bsdtar. The window test needs cage, grim and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled.
+Tests use jq and bsdtar. The window test needs cage, grim, wtype, Xwayland and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
 The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).

@@ -47,6 +47,7 @@ pub enum Tag {
 pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
+    Read { tag: Tag, path: str }
     Open { tag: Tag, args: Vec<str> }
     Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
     Save { settings: Settings }
@@ -57,6 +58,8 @@ pub enum Req {
     FitJob { token: u64, source: str, folder: str, progress: str, stop: str, options: str, expect: str, resume: bool }
     FitStop { path: str, token: u64 }
     FitSave { text: str }
+    Ratings { appids: Vec<str>, online: bool }
+    Calm
 }
 
 pub enum Rep {
@@ -66,7 +69,11 @@ pub enum Rep {
     Art { id: str, cover: str, hero: str, appid: str }
     FitProgress { token: u64, progress: FitProgress }
     FitDone { token: u64, code: u8, out: str, wrong: str }
+    Ratings { online: bool, all: Vec<RatingNote> }
+    Calm { on: bool }
 }
+
+pub struct Backdrop { id: str, turn: u64, image: ui.ImageId }
 
 pub struct S {
     pub tab: Tab = .Library
@@ -86,12 +93,21 @@ pub struct S {
     pub pictures: Map<str, ui.ImageId> = Map.new()
     pub asked: Set<str> = Set.new()
     pub hunted: Set<str> = Set.new()
+    pub scenes: Vec<Backdrop> = []
+    pub scene_turn: u64 = 0
     pub running: Vec<str> = []
+    pub stuck: Map<str, str> = Map.new()
+    pub copy: str = ""
     pub toast: str = ""
     pub toast_bad: bool = false
     pub toast_turn: u64 = 0
     pub toast_new: bool = false
     pub by_key: bool = false
+    pub calm: bool = false
+    pub held: ui.Id = ui.NO_KEY
+    pub focused: ui.Id = ui.NO_KEY
+    pub zone: i64 = 0
+    pub day: i64 = 0
     pub columns: u64 = 6
     pub wide: f32 = 1022.0
     pub tall: f32 = 842.0
@@ -100,8 +116,8 @@ pub struct S {
     pub scroll_to: Option<f32> = .None
     pub place: f32 = 0.0
     pub list_place: f32 = 0.0
-    pub busy: u64 = 0
     pub out: Vec<Req> = []
+    pub proton: ProtonState = ProtonState {}
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
     pub fit: FitState = FitState {}
@@ -120,10 +136,7 @@ pub fn S.is_running(s: S, id: str) -> bool { s.running.contains(id) }
 
 pub fn S.picture(s: S, key: str) -> ui.ImageId { s.pictures.lookup(key) ?? ui.ImageId.none() }
 
-pub fn S.ask(mut s: S, move req: Req) {
-    s.busy += 1
-    s.out.push(move req)
-}
+pub fn S.ask(mut s: S, move req: Req) { s.out.push(move req) }
 
 pub fn S.tool(mut s: S, move tag: Tag, move args: Vec<str>) { s.ask(.Tool { tag: move tag, args: move args }) }
 
@@ -142,6 +155,7 @@ pub fn S.say(mut s: S, text: str, bad: bool) {
 
 pub fn S.sort(mut s: S) {
     s.order = shelf(s.games, s.query, s.only_favorites, s.settings.sort)
+    if s.settings.sort == "rating" && s.settings.proton_ratings { s.order = s.best_first() }
     let kept = false
     for i in s.order { if s.games[i].id == s.selected { kept = true } }
     if !kept && !s.order.is_empty() { s.selected = s.games[s.order[0]].id.clone() }
@@ -151,6 +165,25 @@ pub fn S.sort(mut s: S) {
 pub fn S.want_hero(mut s: S) {
     let .Some(g) = s.game() else { return }
     s.want("hero-${g.id}", g.hero, 1600, 516)
+    s.show_scene(g)
+}
+
+const SCENES: u64 = 3
+
+priv fn S.show_scene(mut s: S, g: Game) {
+    if g.hero.is_empty() {
+        s.scenes = []
+        return
+    }
+    let .Some(image) = s.pictures.lookup("hero-${g.id}") else { return }
+    if image.is_none() {
+        s.scenes = []
+        return
+    }
+    if !s.scenes.is_empty() && s.scenes[s.scenes.len() - 1].id == g.id { return }
+    s.scene_turn += 1
+    s.scenes.push(Backdrop { id: g.id.clone(), turn: s.scene_turn, image })
+    if s.scenes.len() > SCENES { let _ = try s.scenes.remove(0) }
 }
 
 pub fn S.take_games(mut s: S, move games: Vec<Game>) {
@@ -165,6 +198,7 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
         s.want("cover-${g.id}", g.cover, if small { 150 } else { 300 }, if small { 225 } else { 450 })
     }
     s.hunt()
+    s.rate()
 }
 
 pub fn S.hunt(mut s: S) {
@@ -187,6 +221,7 @@ pub fn S.dress(mut s: S, id: str, cover: str, hero: str, appid: str) {
         if !art.is_empty() { s.games[i].cover = art.clone() }
         if !wide.is_empty() { s.games[i].hero = wide.clone() }
         s.games[i].appid = appid.clone()
+        s.rate()
         s.tool(.Quiet { why: "The artwork couldn't be saved" }, ["engine", "art", id.clone(), art.clone(), wide.clone(), appid.clone()])
         s.want("cover-$id", art, 300, 450)
     }

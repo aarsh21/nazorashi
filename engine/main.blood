@@ -24,17 +24,12 @@ pub struct Doctor {
     pub library: str
     pub runners: Vec<RunnerInfo>
     pub umu: bool
+    pub idle: Vec<RunnerInfo>
+    pub partial: u64
     pub installer_log: str
 }
 
 @derive(std.Json, Eq)
-pub struct Inspect {
-    pub title: str
-    pub bytes: u64
-    pub bins: u64
-    pub incomplete: bool
-}
-
 struct Candidate {
     path: str
     bytes: u64
@@ -222,65 +217,6 @@ priv fn inspect_title(setup: str) -> str {
         raw.clone()
     }
     if cleaned.is_empty() { "Game" } else { cleaned }
-}
-
-priv fn inspect_setup(raw: str) -> Inspect needs { std.sys.Fs } fails { EngineError } {
-    let setup = resolve_file(raw, "installer")?
-    let setup_stat = std.sys.Fs.stat(setup) catch {
-        std.sys.IoError { kind, .. } => fail EngineError { text: "That installer can't be read: ${kind.message()}" },
-    }
-    if !(setup_stat.kind is std.sys.FileKind.File) {
-        fail EngineError { text: "That installer is not a regular file." }
-    }
-    let dir = parent_dir(setup)
-    let entries = std.sys.Fs.list(dir) catch {
-        std.sys.IoError { kind, .. } => fail EngineError { text: "That installer folder can't be read: ${kind.message()}" },
-    }
-    let setup_name = base_name(setup)
-    let total = setup_stat.len
-    let bins: u64 = 0u64
-    let incomplete = false
-    let numbers: Vec<u64> = []
-    for e in entries {
-        if !(e.kind is std.sys.FileKind.File) { continue }
-        let name = e.name.clone()
-        for marker in [".bin.part", ".bin.!qb", ".bin.!ut", ".bin.aria2", ".bin.crdownload", ".bin.partial"] {
-            if ascii_ends_with(name, marker) {
-                incomplete = true
-                break
-            }
-        }
-        let maybe = fg_bin_number(name)
-        if maybe is .Some(n) {
-            if !numbers.contains(n) { numbers.push(n) }
-        }
-        if name == setup_name || !ascii_ends_with(name, ".bin") { continue }
-        let full = std.path.join(dir, name)
-        let st = std.sys.Fs.stat(full) catch {
-            std.sys.IoError { .. } => continue,
-        }
-        if st.kind is std.sys.FileKind.File {
-            if st.len == 0 && maybe.is_some() { incomplete = true }
-            total = saturating_add(total, st.len)
-            bins += 1u64
-        }
-    }
-    if !numbers.is_empty() {
-        let low = numbers[0]
-        let high = numbers[0]
-        for i in 0..numbers.len() {
-            let n = numbers[i]
-            if n < low { low = n }
-            if n > high { high = n }
-        }
-        if low != 1u64 || numbers.len() != high - low + 1u64 { incomplete = true }
-    }
-    Inspect {
-        title: inspect_title(setup)
-        bytes: total
-        bins: bins
-        incomplete: incomplete
-    }
 }
 
 priv fn is_uninstaller_name(name: str) -> bool {
@@ -726,6 +662,9 @@ priv fn apply_change(mut games: Vec<Game>, id: str, change: Change) -> bool
                     if g.path == game.path || (g.source == "Steam" && g.appid == game.appid) { return false }
                 }
             }
+            for g in games {
+                if !game.source.is_empty() && g.source == game.source && g.path == game.path && g.prefix == game.prefix && g.launch == game.launch && g.cwd == game.cwd { return false }
+            }
             game.id = new_id(games)?
             games.push(move game)
         },
@@ -879,7 +818,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let setup = resolve_file(setup_raw, "installer")?
     if !is_windows_path(setup) {
-        fail EngineError { text: "Choose a Windows .exe installer." }
+        fail EngineError { text: "Choose a Windows .exe installer or a GOG .sh installer." }
     }
     let storage = storage_paths()?
     let config = setup_settings(options)?
@@ -896,8 +835,8 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
         .Err(e) => fail EngineError { text: "The installer session couldn't be started: ${e.kind.message()}" },
     }
     defer finish_installer(storage.root, session_token)
-    install_phase(storage, "prepare")
-    defer install_phase(storage, "")
+    note_begun(storage, setup_raw, session_token)
+    if own { install_target(storage, prefix, 0, 0) }
     if installer_stop_requested(storage.root, session_token) {
         fail EngineError { text: STOPPED }
     }
@@ -916,7 +855,9 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
     cmd.env = .Some(marked)
     let before = program_files(prefix)
     let links = link_files(prefix)
+    install_target(storage, prefix, folder_bytes(std.path.join(prefix, "drive_c")), 0)
     install_phase(storage, "setup")
+    note_running(storage, setup_raw, prefix, own, before, links)
     let problem = ""
     let result: Result<RunOutcome, std.sys.IoError> = try { run_installer_session(storage.root, session_token, move cmd)? }
     match result {
@@ -928,7 +869,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
         },
         .Ok(outcome) => match outcome {
             .Stopped => {
-                end_setup_children(session_token)
+                end_setup_children(session_token, false)
                 fail EngineError { text: STOPPED }
             },
             .Finished { output: out } => problem = match out.status {
@@ -938,9 +879,9 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
             },
         },
     }
-    install_phase(storage, "finish")
-    if !wait_for_setup(storage, session_token) {
-        end_setup_children(session_token)
+    if problem.is_empty() { install_phase(storage, "finish") }
+    if !wait_for_setup(storage, session_token, false) {
+        end_setup_children(session_token, false)
         fail EngineError { text: STOPPED }
     }
     let report = install_report(prefix, own, before, links, title, problem)
@@ -953,6 +894,7 @@ priv fn play_game(id: str) -> ()
     let storage = storage_paths()?
     let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
     defer std.sys.Fs.close_quiet(move gate)
+    let _ = try finish_move(storage)
     let games = load_games(storage)?
     let .Some(idx) = find_game_index(games, id) else {
         fail EngineError { text: "There is no game with that ID." }
@@ -960,6 +902,8 @@ priv fn play_game(id: str) -> ()
     let path = games[idx].path.clone()
     let lock = game_lock(storage, path)?
     defer std.sys.Fs.close_quiet(move lock)
+    let log = (try log_target(storage, id)).ok() ?? ""
+    if !log.is_empty() { let _ = try std.sys.Fs.write(log, []) }
     let steam = steam_command(games[idx])?
     if !steam.is_empty() {
         play_through_steam(storage, games[idx], steam)?
@@ -985,9 +929,7 @@ priv fn play_game(id: str) -> ()
     let launch = game_launch(games[idx], dir, prefix)?
     let cmd = move launch.command
     if windows { ensure_private_dir(prefix)? }
-    let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() {
-        let _ = try std.sys.Fs.write(log, [])
         cmd.stdout = .File { path: log.clone(), append: true }
         cmd.stderr = .MergeStdout
     }
@@ -1061,7 +1003,7 @@ priv fn scan_directory(raw: str) -> Vec<str> needs { std.sys.Fs } fails { Engine
                     queue.push(ScanDir { path: full, depth: current_depth + 1u64 })
                 }
             } else if e.kind is std.sys.FileKind.File {
-                if is_setup_name(e.name) {
+                if is_setup_name(e.name) || (ascii_ends_with(e.name, ".sh") && is_shell_setup(full)) {
                     if !results.contains(full) { results.push(full) }
                 }
             }
@@ -1096,6 +1038,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if runtime_cli(args)? { return }
     if library_cli(args)? { return }
     if recipe_cli(args)? { return }
+    if setup_note_cli(args)? { return }
     if args[0] == "runner-install" {
         if args.len() != 2 { fail EngineError { text: "Usage: runner-install ge-proton|wine-ge" } }
         let guard = acquire(storage_paths()?, "runner-install", .ExclusiveNonBlocking) catch {
@@ -1127,7 +1070,8 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         let storage = storage_paths()?
         write_json(Doctor {
             wine: run_wine_version(), prefix: storage.prefix, library: storage.library,
-            runners: setup_runners(), umu: find_tool("umu-run").is_some(), installer_log: installer_log(storage)
+            runners: setup_runners(), umu: find_tool("umu-run").is_some(), installer_log: installer_log(storage),
+            idle: idle_runners(), partial: download_kept(storage, "ge-proton")
         })?
         return
     }
@@ -1138,8 +1082,8 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         return
     }
     if args[0] == "inspect" {
-        if args.len() != 2u64 { fail EngineError { text: "Usage: inspect SETUP_PATH" } }
-        let info = inspect_setup(args[1])?
+        if args.len() != 2u64 && args.len() != 3u64 { fail EngineError { text: "Usage: inspect SETUP_PATH [FOLDER]" } }
+        let info = if args.len() == 3 { plan_setup(args[1], args[2])? } else { inspect_setup(args[1])? }
         write_json(info)?
         return
     }
@@ -1167,6 +1111,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         defer std.sys.Fs.close_quiet(move gate)
         if args.len() != 5 && args.len() != 7 && args.len() != 10 { fail EngineError { text: "Usage: add PATH TITLE PREFIX COVER [LAUNCH CWD [SOURCE APPID HERO]]" } }
         update_library("", .Add { input: fields(args, 1) })?
+        note_added(storage_paths()?, args[1])
         return
     }
     if args[0] == "edit" {
@@ -1204,19 +1149,14 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         play_game(args[1])?
         return
     }
-    if args[0] == "install" {
-        let gate = acquire(storage_paths()?, "maintenance", .SharedNonBlocking)?
-        defer std.sys.Fs.close_quiet(move gate)
-        if args.len() != 3 && args.len() != 4 { fail EngineError { text: "Usage: install SETUP_PATH PREFIX" } }
-        write_json(install_setup(args[1], args[2], args.get_cloned(3) ?? "")?)?
+    if args[0] == "install-progress" {
+        write_json(install_progress()?)?
         return
     }
     fail EngineError { text: "Unknown command. Use list, add, edit, favorite, remove, uninstall-plan, uninstall, play, install, scan, inspect, candidates or doctor." }
 }
 
-pub fn run_cli(args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
-    let result: Result<(), EngineError> = try { dispatch(args)? }
+priv fn exit_code(result: Result<(), EngineError>) -> u8 needs { std.sys.Stdio } {
     match result {
         .Ok => 0u8,
         .Err(EngineError { text }) => {
@@ -1227,8 +1167,12 @@ pub fn run_cli(args: Vec<str>) -> u8
     }
 }
 
+pub fn run_cli(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random } { exit_code(try { dispatch(args)? }) }
+
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        run_cli(std.os.args())
+    provide { std.sys.Host, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if !args.is_empty() && args[0] == "install" { run_install(args) } else { run_cli(args) }
     }
 }

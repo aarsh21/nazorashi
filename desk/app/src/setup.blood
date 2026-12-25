@@ -1,0 +1,240 @@
+namespace desk
+
+const NAMES_WIDE: f32 = 128.0
+const FREE_UNKNOWN: u64 = std.u64.MAX
+
+@derive(std.Json)
+pub struct SetupFacts {
+    pub title: str = ""
+    pub bytes: u64 = 0
+    pub bins: u64 = 0
+    pub incomplete: bool = false
+    pub kind: str = "windows"
+    pub store: str = ""
+    pub missing: str = ""
+    pub short: bool = false
+    pub need: u64 = 0
+    pub exact: bool = false
+    pub quiet: bool = false
+    pub folder: str = ""
+    pub free: u64 = FREE_UNKNOWN
+    pub trouble: str = ""
+    pub occupied: bool = false
+    pub blocked: str = ""
+}
+
+@derive(std.Json)
+pub struct SetupResult {
+    pub prefix: str
+    pub programs: Vec<str>
+    pub best: str
+    pub problem: str = ""
+    pub title: str = ""
+    pub launch: str = ""
+    pub cwd: str = ""
+}
+
+@derive(std.Json)
+pub struct SetupProgress {
+    pub step: str = ""
+    pub seconds: u64 = 0
+    pub written: u64 = 0
+    pub total: u64 = 0
+}
+
+@derive(std.Json)
+pub struct SetupEnd {
+    pub step: str = ""
+    pub folder: str = ""
+    pub left: u64 = 0
+    pub log: str = ""
+}
+
+@derive(std.Json)
+struct SetupChoice {
+    title: str
+    folder: str
+    window: bool
+    store: str
+    keep: bool
+}
+
+pub struct SetupRun {
+    pub path: str = ""
+    pub title: str = ""
+    pub known: bool = false
+    pub facts: SetupFacts = SetupFacts {}
+    pub folder: str = ""
+    pub typed: bool = false
+    pub refused: str = ""
+    pub window: bool = false
+    pub progress: SetupProgress = SetupProgress {}
+    pub ended: bool = false
+    pub stopped: bool = false
+    pub end: SetupEnd = SetupEnd {}
+    pub wrong: str = ""
+}
+
+pub fn setup_wall(f: SetupFacts) -> str {
+    if !f.missing.is_empty() {
+        return if f.short { "${f.missing} isn't complete. Download it again." } else { "${f.missing} is missing. Put it in the same folder as the setup file." }
+    }
+    if !f.blocked.is_empty() { return f.blocked.clone() }
+    if !f.trouble.is_empty() { return f.trouble.clone() }
+    if f.occupied { "This folder already has files in it. Choose an empty or new one." } else { "" }
+}
+
+pub fn setup_doubt(f: SetupFacts) -> str {
+    if f.free != FREE_UNKNOWN && f.need > f.free { return "This won't fit. The game needs ${if f.exact { "" } else { "at least " }}${size_words(f.need)}, and ${size_words(f.free)} is free." }
+    if f.incomplete { "Some of the files next to this setup are still downloading, so it may fail." } else { "" }
+}
+
+pub fn setup_options(r: SetupRun, window: bool) -> str { std.json.encode(SetupChoice { title: r.title.clone(), folder: if r.facts.kind == "linux" { r.facts.folder.clone() } else { "" }, window, store: r.facts.store.clone(), keep: true }) }
+
+priv fn lasted(secs: u64) -> str {
+    if secs < 60 { return "$secs s" }
+    let m = secs / 60
+    if m < 60 { "$m min ${secs % 60} s" } else { "${m / 60} h ${m % 60} min" }
+}
+
+priv fn done_part(p: SetupProgress) -> u64 { if p.total == 0 { 0 } else { std.num.min(p.written.to_f64() / p.total.to_f64() * 100.0, 100.0).to_u64() } }
+
+priv fn figures(p: SetupProgress) -> str {
+    let parts: Vec<str> = []
+    if p.total > 0 && p.step == "setup" { parts.push("${done_part(p)}%") }
+    if p.written > 0 { parts.push("${size_words(p.written)}${if p.total > p.written { " of ${size_words(p.total)}" } else { "" }} written") }
+    parts.push(lasted(p.seconds))
+    std.text.join(parts, "  ·  ")
+}
+
+priv fn stage(r: SetupRun) -> str {
+    let linux = r.facts.kind == "linux"
+    match r.progress.step {
+        "setup" => if linux && !r.window { "Copying the game's files" } else { "Follow the setup window. The game joins your library when setup finishes." },
+        "finish" => "Finishing",
+        _ => if linux { "Starting the installer" } else { "Preparing the game's Windows folder" },
+    }
+}
+
+priv fn failed_step(r: SetupRun) -> str {
+    match r.end.step {
+        "setup" => "The installer failed.",
+        "finish" => "Finding the installed game failed.",
+        _ => if r.facts.kind == "linux" { "Starting the installer failed." } else { "Preparing Windows for the game failed." },
+    }
+}
+
+priv fn stopped_step(r: SetupRun) -> str {
+    match r.end.step {
+        "setup" => if r.facts.kind == "linux" && !r.window { "You stopped it while it copied files." } else { "You stopped it while its window was open." },
+        "finish" => "You stopped it while it was finishing.",
+        _ => "You stopped it before it began.",
+    }
+}
+
+priv fn fact(mut v: ui.View<Msg>, c: Ink, key: str, name: str, value: str, face: u8) {
+    v.row(key, ui.Box { gap: 16.0, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
+        let left = v.style(words(13.5, REGULAR, c.soft))
+        v.text_box("name", name, .Fixed(NAMES_WIDE), .Hug, left)
+        let right = v.style(words(if face == MONO { 12.5 } else { 13.5 }, face, c.ink))
+        v.text_box("value", value, .Fill, .Hug, right)
+    }
+}
+
+priv fn kind_words(f: SetupFacts) -> str {
+    let system = if f.kind == "linux" { "Linux" } else { "Windows" }
+    if f.store.is_empty() { "$system installer" } else { "${f.store} installer for $system" }
+}
+
+priv fn folder_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let r = s.install.setup
+    if r.facts.kind != "linux" {
+        fact(mut v, c, "to", "Install to", short(s, r.facts.folder), MONO)
+        return
+    }
+    v.row("to", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
+        let left = v.style(words(13.5, REGULAR, c.soft))
+        v.text_box("name", "Install to", .Fixed(NAMES_WIDE), .Hug, left)
+        let field = v.style(field_style(c, r.folder.is_empty(), MONO))
+        v.field("folder", short(s, r.facts.folder), r.folder, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Folder { text: move text } } }
+    }
+}
+
+pub fn setup_review(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let r = s.install.setup
+    if !r.known { return }
+    let f = r.facts
+    fact(mut v, c, "kind", "From", kind_words(f), REGULAR)
+    fact(mut v, c, "file", "Setup file", short(s, r.path), MONO)
+    fact(mut v, c, "bytes", "Setup size", "${size_words(f.bytes)}${if f.bins > 0 { " in ${f.bins + 1} files" } else { "" }}", MONO)
+    if f.exact || f.need > f.bytes { fact(mut v, c, "need", "Installed size", "${if f.exact { "" } else { "At least " }}${size_words(f.need)}", MONO) }
+    folder_row(s, mut v, c)
+    fact(mut v, c, "free", "Free space", if f.free == FREE_UNKNOWN { "Unknown" } else { size_words(f.free) }, MONO)
+    let wall = setup_wall(f)
+    let doubt = setup_doubt(f)
+    if !wall.is_empty() || !doubt.is_empty() {
+        v.spacer("air", .Fill, .Fixed(6.0))
+        setup_note(mut v, "wall", if wall.is_empty() { doubt } else { wall }, REGULAR, c.bad)
+    }
+    let silent = f.kind == "linux" && f.quiet && wall.is_empty()
+    if silent {
+        v.spacer("gap", .Fill, .Fixed(6.0))
+        setup_note(mut v, "terms", "Install accepts the license terms in this setup file.", REGULAR, c.soft)
+    }
+    v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
+        if wall.is_empty() { act(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { main_style(c) } else { line_style(c) }, .Run) }
+        else if !f.occupied && f.trouble.is_empty() { act(mut v, c, "check", "Check again", line_style(c), .Again) }
+        if silent { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
+        act(mut v, c, "forget", "Cancel", soft_style(c), .Forget)
+    }
+}
+
+pub fn setup_going(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let r = s.install.setup
+    let p = r.progress
+    setup_note(mut v, "stage", if s.install.stopping { "Waiting for the installer to close" } else { stage(r) }, REGULAR, c.soft)
+    if p.total > 0 && p.step == "setup" {
+        v.row("bar", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => meter(mut v, c, std.num.min(add_width(s), FORM_W), done_part(p).to_f32() / 100.0) }
+    }
+    if !p.step.is_empty() { setup_note(mut v, "figures", figures(p), MONO, c.soft) }
+    if s.install.stopping || !s.install.landing.is_empty() { return }
+    v.row("stop", ui.Box { pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v => act(mut v, c, "halt", "Stop", line_style(c), .Halt) }
+}
+
+pub fn setup_ending(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let r = s.install.setup
+    setup_note(mut v, "why", if r.stopped { stopped_step(r) } else { "${failed_step(r)} ${if r.wrong.starts_with("The installer ") { "It ${r.wrong[14..r.wrong.len()]}" } else { r.wrong.clone() }}" }, REGULAR, if r.stopped { c.soft } else { c.bad })
+    if r.end.left > 0 { setup_note(mut v, "left", "${size_words(r.end.left)} was left in ${short(s, r.end.folder)}", REGULAR, c.soft) }
+    else if !r.end.folder.is_empty() || r.stopped { setup_note(mut v, "left", "It left no new files behind.", REGULAR, c.soft) }
+    setup_note(mut v, "path", short(s, r.path), MONO, c.soft)
+    v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
+        act(mut v, c, "again", "Try again", main_style(c), .Again)
+        if !r.end.log.is_empty() && !r.stopped { act(mut v, c, "log", "Open log", line_style(c), .Show { path: r.end.log.clone() }) }
+        if r.end.left > 0 { act(mut v, c, "folder", "Open folder", line_style(c), .Show { path: r.end.folder.clone() }) }
+        if r.facts.kind == "linux" && !r.window && !r.stopped { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
+        act(mut v, c, "forget", "Choose another", soft_style(c), .Forget)
+    }
+}
+
+test "a setup is held back for the first thing that stops it" {
+    let f = SetupFacts { missing: "setup_tide-2.bin", blocked: "Wine is not installed.", need: 900, free: 100 }
+    assert setup_wall(f).starts_with("setup_tide-2.bin is missing")
+    f.short = true
+    assert setup_wall(f).starts_with("setup_tide-2.bin isn't complete")
+    f.missing = ""
+    assert setup_wall(f) == "Wine is not installed."
+    f.blocked = ""
+    assert setup_wall(f) == "" && setup_doubt(f).starts_with("This won't fit")
+    f.free = 900
+    assert setup_doubt(f) == ""
+    f.need = 5
+    f.free = FREE_UNKNOWN
+    assert setup_doubt(f) == ""
+}
+
+test "progress has a percentage only when the full size is known" {
+    assert figures(SetupProgress { step: "setup", seconds: 75, written: 43_000_000 }) == "43 MB written  ·  1 min 15 s"
+    assert figures(SetupProgress { step: "setup", seconds: 5, written: 43_000_000, total: 100_000_000 }) == "43%  ·  43 MB of 100 MB written  ·  5 s"
+    assert figures(SetupProgress { step: "setup", seconds: 5, written: 101_000_000, total: 100_000_000 }) == "100%  ·  101 MB written  ·  5 s"
+    assert figures(SetupProgress { step: "prepare" }) == "0 s"
+}

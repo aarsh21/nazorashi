@@ -1,0 +1,190 @@
+namespace engine
+
+const INTERRUPTED: str = "The installer was interrupted."
+const NOTE_BYTES_MAX: u64 = 33554432
+
+@derive(std.Json)
+struct SetupNote {
+    setup: str
+    title: str
+    store: str
+    kind: str
+    window: bool
+    started: u64
+    token: str = ""
+    prefix: str = ""
+    own: bool = false
+    before: Vec<Candidate> = []
+    links: Vec<Candidate> = []
+    watch: InstallWatch = InstallWatch {}
+    report: Option<InstallReport> = .None
+    end: Option<InstallEnd> = .None
+    wrong: str = ""
+}
+
+@derive(std.Json)
+struct PendingSetup {
+    setup: str
+    title: str
+    store: str
+    kind: str
+    window: bool
+}
+
+priv fn note_dir(storage: Storage) -> str { std.path.join(storage.root, "setups") }
+
+priv fn note_name(raw: str) -> str { "setups/${std.enc.hex_32(std.hash.blake3(raw))}" }
+
+priv fn note_path(storage: Storage, raw: str) -> str { std.path.join(storage.root, "${note_name(raw)}.json") }
+
+priv fn note_read(path: str) -> Option<SetupNote> needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .None }
+    if !(st.kind is .File) || st.len > NOTE_BYTES_MAX { return .None }
+    (try std.json.decode<SetupNote>(session_read_text(path) ?? "")).ok()
+}
+
+priv fn note_write(storage: Storage, note: SetupNote) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.write_atomic(note_path(storage, note.setup), std.bytes.of_str(std.json.encode(note)))).is_ok()
+}
+
+priv fn note_lock(storage: Storage, raw: str, mode: std.os.FlockMode) -> std.os.Fd needs { std.sys.Fs } fails { EngineError } {
+    ensure_private_dir(note_dir(storage))?
+    acquire(storage, note_name(raw), mode) catch { EngineError { .. } => fail EngineError { text: "This setup is already running." } }
+}
+
+priv fn note_open(storage: Storage, raw: str, config: SetupOptions) needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    let kind = if ascii_ends_with(raw, ".sh") { "linux" } else { "windows" }
+    let note = SetupNote { setup: raw.clone(), title: setup_title(raw, config.title), store: config.store.clone(), kind, window: config.window, started: wall_seconds() }
+    if !note_write(storage, note) { fail EngineError { text: "The setup couldn't be written down, so it wasn't started. Check the free space in your home folder." } }
+}
+
+priv fn note_change(storage: Storage, raw: str, change: |mut SetupNote| -> ()) needs { std.sys.Fs } {
+    let .Some(note) = note_read(note_path(storage, raw)) else { return }
+    change(mut note)
+    let _ = note_write(storage, note)
+}
+
+priv fn note_begun(storage: Storage, raw: str, token: str) needs { std.sys.Fs } {
+    note_change(storage, raw) { mut note => note.token = token.clone() }
+}
+
+priv fn note_running(storage: Storage, raw: str, prefix: str, own: bool, before: Vec<Candidate>, links: Vec<Candidate>) needs { std.sys.Fs } {
+    let watch = watch_load(storage) ?? InstallWatch {}
+    note_change(storage, raw) { mut note =>
+        note.prefix = prefix.clone()
+        note.own = own
+        note.before = before.clone()
+        note.links = links.clone()
+        note.watch = watch.clone()
+    }
+}
+
+priv fn note_all(storage: Storage) -> Vec<SetupNote> needs { std.sys.Fs } {
+    let out: Vec<SetupNote> = []
+    let entries = std.sys.Fs.list(note_dir(storage)) catch { std.sys.IoError { .. } => return out }
+    for e in entries {
+        if !e.name.ends_with(".json") { continue }
+        if note_read(std.path.join(note_dir(storage), e.name)) is .Some(note) { if note_path(storage, note.setup).ends_with(e.name) { out.push(note) } }
+    }
+    out.sort_by { a, b => b.started.cmp(a.started) }
+    out
+}
+
+priv fn note_drop(storage: Storage, raw: str) needs { std.sys.Fs } { let _ = session_remove_file(note_path(storage, raw)) }
+
+priv fn note_stopped(root: str, token: str) needs { std.sys.Env, std.sys.Fs } {
+    let storage = storage_paths() catch { EngineError { .. } => return }
+    if storage.root != root { return }
+    for note in note_all(storage) { if note.token == token { note_drop(storage, note.setup) } }
+}
+
+priv fn note_added(storage: Storage, path: str) needs { std.sys.Fs } {
+    for note in note_all(storage) {
+        if note.report is .Some(report) && (report.best == path || report.programs.contains(path)) { note_drop(storage, note.setup) }
+    }
+}
+
+priv fn note_forget(storage: Storage, raw: str) needs { std.sys.Fs } {
+    let lock = note_lock(storage, raw, .ExclusiveNonBlocking) catch { EngineError { .. } => return }
+    defer std.sys.Fs.close_quiet(move lock)
+    note_drop(storage, raw)
+    let _ = session_remove_file(std.path.join(storage.root, "${note_name(raw)}.lock"))
+}
+
+priv fn setup_end(storage: Storage) -> InstallEnd needs { std.sys.Fs } {
+    let watch = watch_load(storage) ?? InstallWatch {}
+    let log = installer_log(storage)
+    let fresh = if (try std.sys.Fs.stat(log)).ok() is .Some(st) { st.changed.ns >= watch.began } else { false }
+    InstallEnd { step: watch.step.clone(), folder: watch.folder.clone(), left: written_so_far(watch), log: if fresh { log } else { "" } }
+}
+
+priv fn tell_setup(storage: Storage, raw: str, done: Result<InstallReport, EngineError>) needs { std.sys.Fs, std.sys.Stdio } fails { EngineError } {
+    match done {
+        .Ok(report) => {
+            note_change(storage, raw) { mut note => note.report = .Some(report.clone()) }
+            write_json(report)?
+        },
+        .Err(EngineError { text }) => {
+            let end = setup_end(storage)
+            note_change(storage, raw) { mut note =>
+                note.end = .Some(end.clone())
+                note.wrong = if text == STOPPED { INTERRUPTED } else { text.clone() }
+            }
+            write_json(end)?
+            fail EngineError { text: text.clone() }
+        },
+    }
+}
+
+priv fn resume_setup(storage: Storage, note: SetupNote) -> InstallReport
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    if note.token.is_empty() || note.watch.step != "setup" { fail EngineError { text: INTERRUPTED } }
+    let native = note.kind == "linux"
+    session_record(storage.root, "installer", "installer", note.token) catch {
+        std.sys.IoError { kind, .. } => fail EngineError { text: "The installer session couldn't be started: ${kind.message()}" },
+    }
+    defer finish_installer(storage.root, note.token)
+    if !wait_for_setup(storage, note.token, native) {
+        end_setup_children(note.token, native)
+        fail EngineError { text: STOPPED }
+    }
+    let report = if native {
+        let (programs, _) = native_programs(note.watch.folder, note.title)
+        InstallReport { prefix: "", programs, best: "", problem: INTERRUPTED, title: native_title(note.watch.folder, note.title) }
+    } else { install_report(note.prefix, note.own, note.before, note.links, note.title, INTERRUPTED) }
+    if report.programs.is_empty() { fail EngineError { text: INTERRUPTED } }
+    report
+}
+
+priv fn wait_setup(raw: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { EngineError } {
+    let storage = storage_paths()?
+    let lock = note_lock(storage, raw, .Exclusive)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let .Some(note) = note_read(note_path(storage, raw)) else { fail EngineError { text: STOPPED } }
+    if note.report is .Some(report) {
+        write_json(report)?
+        return
+    }
+    if note.end is .Some(end) {
+        write_json(end)?
+        fail EngineError { text: note.wrong.clone() }
+    }
+    let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
+    defer std.sys.Fs.close_quiet(move gate)
+    watch_save(storage, note.watch)
+    defer { let _ = session_remove_file(watch_path(storage)) }
+    tell_setup(storage, raw, try { resume_setup(storage, note)? })?
+}
+
+priv fn setup_note_cli(args: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { EngineError } {
+    if args[0] == "install-pending" && args.len() == 1 {
+        let out: Vec<PendingSetup> = []
+        for note in note_all(storage_paths()?) { out.push(PendingSetup { setup: note.setup.clone(), title: note.title.clone(), store: note.store.clone(), kind: note.kind.clone(), window: note.window }) }
+        write_json(out)?
+    } else if args[0] == "install-wait" && args.len() == 2 {
+        wait_setup(args[1])?
+    } else if args[0] == "install-forget" && args.len() == 2 {
+        note_forget(storage_paths()?, args[1])
+    } else { return false }
+    true
+}

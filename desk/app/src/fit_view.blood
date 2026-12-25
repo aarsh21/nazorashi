@@ -1,9 +1,7 @@
 namespace desk
 
 priv fn fit_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: f32, style: ui.Style, move msg: FitMsg) {
-    press(mut v, key, text, w, 34.0, ringed(c, style), .Fit { msg: msg.clone() })
-    v.on_key(.Enter, ui.Mods {}, .Fit { msg: msg.clone() })
-    v.on_key(.Space, ui.Mods {}, .Fit { msg: move msg })
+    button_in(mut v, c, key, text, .Fixed(w), 34.0, style, .Fit { msg: move msg })
 }
 
 priv fn fit_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
@@ -29,17 +27,6 @@ priv fn fit_tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
     })
     v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v =>
         if on { label(mut v, "on", "✓", words(12.0, BOLD, c.on_trace)) }
-    }
-}
-
-priv fn fit_meter(mut v: ui.View<Msg>, c: Ink, width: f32, ppm: u64) {
-    let track = v.style(ui.Style { bg: .Some(c.rule), radius: 3.0 })
-    v.row("meter", ui.Box { h: .Fixed(6.0), style: track }) { mut v =>
-        if ppm > 0 {
-            let fill = v.style(ui.Style { bg: .Some(c.trace), radius: 3.0 })
-            let w = width * std.num.min(ppm, 1_000_000).to_f32() / 1_000_000.0
-            v.rect("done", ui.Box { w: .Fixed(w), h: .Fill, style: fill })
-        }
     }
 }
 
@@ -144,7 +131,7 @@ priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
                 fit_button(mut v, c, "cancel", "Cancel", 84.0, line_style(c), .Cancel)
             }
             else if !f.fail.is_empty() && f.detail.is_none() { fit_button(mut v, c, "retry", "Retry", 84.0, line_style(c), .Retry) }
-            else { fit_button(mut v, c, "peer", "Review download", 158.0, go_style(c), .Peer) }
+            else { fit_button(mut v, c, "peer", "Review download", 158.0, main_style(c), .Peer) }
         }
     }
     if f.detail is .Some(d) {
@@ -176,7 +163,7 @@ priv fn fit_peers(f: FitState, mut v: ui.View<Msg>, c: Ink) {
     }
     if f.agree {
         let action = if resume { "Contact peers and resume" } else if !f.files.is_empty() { "Review files" } else { "Contact peers" }
-        fit_button(mut v, c, "contact", action, if resume { 224.0 } else { 142.0 }, go_style(c), .Contact)
+        fit_button(mut v, c, "contact", action, if resume { 224.0 } else { 142.0 }, main_style(c), .Contact)
     }
 }
 
@@ -209,7 +196,7 @@ priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.text_box("name", "Speed limit", .Fixed(84.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
         let choices: Vec<Part> = []
         for kib in [0u64, 1024, 5120, 10240, 25600] {
-            choices.push(Part { key: "$kib", text: fit_cap_label(kib), w: 88.0, on: f.cap == kib, msg: .Fit { msg: .Cap { kib } } })
+            choices.push(Part { key: "$kib", text: fit_cap_label(kib), on: f.cap == kib, msg: .Fit { msg: .Cap { kib } } })
         }
         segments(mut v, "cap", s.dark(), c, choices)
     }
@@ -218,7 +205,7 @@ priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
         label(mut v, "name", "Download size", words(14.0, SEMIBOLD, c.ink))
         label(mut v, "size", size_words(f.chosen_bytes), words(12.5, MONO_MEDIUM, c.soft))
         v.space()
-        if !f.destination.trim().is_empty() && f.chosen_bytes > 0 { fit_button(mut v, c, "start", "Download", 112.0, go_style(c), .Start) }
+        if !f.destination.trim().is_empty() && f.chosen_bytes > 0 { fit_button(mut v, c, "start", "Download", 112.0, main_style(c), .Start) }
     }
     v.col("files", ui.Box {}) { mut v =>
         let (first, end) = seen(s.place - 248.0, s.tall, 38.0, f.files.len(), 10)
@@ -237,12 +224,12 @@ priv fn fit_transfer(s: S, mut v: ui.View<Msg>, c: Ink) {
         if p.total > 0 { label(mut v, "percent", "${p.ppm / 10000}%", words(13.0, MONO_MEDIUM, c.ink)) }
         v.space()
         if !f.pausing {
-            if f.job == .Paused { fit_button(mut v, c, "resume", "Resume", 94.0, go_style(c), .Resume) }
-            else if f.job == .Failed { fit_button(mut v, c, "retry", "Retry", 84.0, go_style(c), .Retry) }
+            if f.job == .Paused { fit_button(mut v, c, "resume", "Resume", 94.0, main_style(c), .Resume) }
+            else if f.job == .Failed { fit_button(mut v, c, "retry", "Retry", 84.0, main_style(c), .Retry) }
             else if f.job == .Downloading || f.job == .Starting { fit_button(mut v, c, "pause", "Pause", 84.0, line_style(c), .Pause) }
         }
     }
-    if p.total > 0 { fit_meter(mut v, c, s.wide - GUTTER * 2.0, p.ppm.to_u64()) }
+    if p.total > 0 { meter(mut v, c, s.wide - GUTTER * 2.0, p.ppm.to_f32() / 1_000_000.0) }
     v.row("stats", ui.Box { gap: 20.0, align: .Center }) { mut v =>
         if p.total > 0 { label(mut v, "bytes", "${size_words(p.done)} of ${size_words(p.total)}", words(12.5, MONO, c.ink)) }
         if f.job == .Downloading && !f.pausing {
@@ -261,7 +248,7 @@ priv fn fit_finished(f: FitState, mut v: ui.View<Msg>, c: Ink) {
     fit_text(mut v, "path", if f.installable() { f.setup } else { f.folder }, words(12.5, MONO, c.soft))
     if f.installable() {
         fit_text(mut v, "trust", "Only install files you trust. This setup can access your files through Wine. A complete download doesn’t mean the program is safe.", words(14.0, REGULAR, c.ink))
-        fit_button(mut v, c, "install", "Install", 96.0, go_style(c), .Install)
+        fit_button(mut v, c, "install", "Review setup", 132.0, main_style(c), .Install)
     } else { fit_text(mut v, "missing", "No setup program found. Check the download folder and choose From a setup file.", words(14.0, REGULAR, c.soft)) }
 }
 

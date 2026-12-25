@@ -38,6 +38,16 @@ if [ -f "$root/fail-copy" ]; then
     printf 'partial' > "\$last/partial.part"
     exit 1
 fi
+if [ -f "$root/kill-copy" ]; then
+    rm "$root/kill-copy"
+    last=
+    for arg in "\$@"; do last=\$arg; done
+    "$real_cp" "\$@"
+    rm "\$last/saves/slot"
+    printf '#!' > "\$last/bin/game"
+    kill -9 "\$PPID"
+    exit 1
+fi
 if [ -f "$root/change-nested" ]; then
     source_dir=\$(cat "$root/change-nested")
     printf ' changed' >> "\$source_dir/saves/slot"
@@ -62,6 +72,12 @@ if [ -f "$root/collide-publish" ]; then
 fi
 if [ -f "$root/lock-library" ]; then
     chmod a-w "$XDG_DATA_HOME/nazorashi"
+fi
+if [ -f "$root/kill-publish" ]; then
+    rm "$root/kill-publish"
+    "$real_mv" "\$@"
+    kill -9 "\$PPID"
+    exit 0
 fi
 exec "$real_mv" "\$@"
 EOF
@@ -96,6 +112,8 @@ assert_no_staging() {
     test "$(cat "$target/.nazorashi-move-keep/sentinel")" = keep
 }
 
+partial_copy() { find "$cross_target" -maxdepth 1 -name '.nazorashi-move-*' ! -name '.nazorashi-move-keep' -print; }
+
 make_game() {
     title=$1
     dir="$root/Games/$title"
@@ -114,6 +132,20 @@ make_appimage() {
     printf '%s\n' '#!/bin/sh' 'echo appimage' > "$file"
     chmod +x "$file"
     "$engine" add "$file" "$title" "" ""
+}
+
+interrupt() {
+    touch "$root/$1"
+    if "$engine" move-game "$2" "$3" "$4" 2>/dev/null; then
+        echo "The move finished although it was interrupted by $1" >&2
+        exit 1
+    fi
+    test ! -e "$root/$1"
+}
+
+plays() {
+    "$engine" play "$1"
+    test "$("$engine" runtime-log "$1")" = 'running game'
 }
 
 game_id() {
@@ -150,7 +182,7 @@ make_game "$title"
 id=$(game_id "$dir/bin/game")
 "$engine" library-save "$id" "$(jq -cn --arg src "$dir/saves" --arg dst "$root/backups" '{collections:["Local"],saves:$src,remote:$dst}')"
 : > "$log"
-token=$("$engine" move-plan "$id" "$target" | jq -er .token)
+token=$("$engine" move-plan "$id" "$target" | jq -er --arg from "$dir" --arg to "$target/$title" --argjson bytes "$(find "$dir" -type f -printf '%s\n' | jq -s add)" 'select(.from == $from and .to == $to and .across == false and .bytes == $bytes and .free > 0) | .token')
 "$engine" move-game "$id" "$target" "$token"
 test ! -e "$dir"
 test -x "$target/$title/bin/game"
@@ -202,6 +234,21 @@ rm "$root/fail-publish"
 test ! -e "$dir"
 test -x "$target/$title/bin/game"
 assert_no_staging "$target"
+
+title='Killed Direct'
+dir="$root/Games/$title"
+target="$root/Killed drive/Games"
+make_target "$target"
+make_game "$title"
+id=$(game_id "$dir/bin/game")
+"$engine" library-save "$id" "$(jq -cn --arg src "$dir/saves" --arg dst "$root/backups-killed" '{saves:$src,remote:$dst}')"
+token=$("$engine" move-plan "$id" "$target" | jq -er .token)
+interrupt kill-publish "$id" "$target" "$token"
+test ! -e "$dir"
+plays "$id"
+"$engine" list | jq -e --arg dest "$target/$title" --arg id "$id" '.[] | select(.id == $id) | .path == ($dest+"/bin/game") and .cwd == $dest and .cover == ($dest+"/cover.jpg")' >/dev/null
+"$engine" library-meta | jq -e --arg path "$target/$title/saves" 'any(.saves == $path)' >/dev/null
+test ! -e "$XDG_DATA_HOME/nazorashi/move.json"
 
 title='Collision'
 dir="$root/Games/$title"
@@ -259,7 +306,7 @@ if [ -n "$cross_root" ]; then
     id=$(game_id "$dir/bin/game")
     "$engine" library-save "$id" "$(jq -cn --arg src "$dir/saves" --arg dst "$root/backups-cross" '{collections:["Local"],saves:$src,remote:$dst}')"
     : > "$log"
-    token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
+    token=$("$engine" move-plan "$id" "$cross_target" | jq -er 'select(.across) | .token')
     "$engine" move-game "$id" "$cross_target" "$token"
     test ! -e "$dir"
     test -x "$cross_target/$title/bin/game"
@@ -298,6 +345,61 @@ if [ -n "$cross_root" ]; then
     test ! -e "$dir"
     test -x "$cross_target/$title/bin/game"
     assert_no_staging "$cross_target"
+
+    for step in kill-copy kill-publish; do
+        title="Across $step"
+        dir="$root/Games/$title"
+        make_game "$title"
+        id=$(game_id "$dir/bin/game")
+        token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
+        interrupt "$step" "$id" "$cross_target" "$token"
+        test "$(cat "$dir/saves/slot")" = "saved $title"
+        plays "$id"
+        "$engine" list | jq -e --arg path "$dir/bin/game" --arg id "$id" '.[] | select(.id == $id) | .path == $path' >/dev/null
+        test -n "$(partial_copy)"
+        "$engine" tidy
+        assert_no_staging "$cross_target"
+        "$engine" tidy
+    done
+    test ! -e "$cross_target/Across kill-copy"
+
+    title='Left Alone'
+    dir="$root/Games/$title"
+    make_game "$title"
+    id=$(game_id "$dir/bin/game")
+    token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
+    interrupt kill-copy "$id" "$cross_target" "$token"
+    "$real_mv" "$cross_target" "$cross_target away"
+    "$engine" tidy
+    mkdir "$cross_target"
+    "$engine" tidy
+    rmdir "$cross_target"
+    "$real_mv" "$cross_target away" "$cross_target"
+    left=$(partial_copy)
+    printf mine > "$left/item/saves/mine"
+    refuse tidy
+    test "$(cat "$left/item/saves/mine")" = mine
+    "$engine" tidy
+    test "$(cat "$left/item/saves/mine")" = mine
+    rm -rf "$left"
+    token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
+    if [ "$uid" -ne 0 ]; then
+        interrupt kill-copy "$id" "$cross_target" "$token"
+        left=$(partial_copy)
+        chmod a-w "$left/item/bin"
+        "$engine" tidy
+        test -e "$left/item/bin/game"
+        chmod u+w "$left/item/bin"
+        "$engine" tidy
+        assert_no_staging "$cross_target"
+    fi
+    interrupt kill-copy "$id" "$cross_target" "$token"
+    test -n "$(partial_copy)"
+    "$engine" move-game "$id" "$cross_target" "$token"
+    test ! -e "$dir"
+    plays "$id"
+    assert_no_staging "$cross_target"
+    test -z "$(ls "$XDG_DATA_HOME/nazorashi/moves")"
 
     title='Nested Saves'
     dir="$root/Games/$title"
@@ -400,4 +502,4 @@ if [ -x /usr/bin/cp ] && [ -x /usr/bin/mv ]; then
     fi
 fi
 
-echo 'Same-filesystem, cross-filesystem move, retry, collision and cleanup tests passed.'
+echo 'Same-filesystem, cross-filesystem move, retry, interruption, collision and cleanup tests passed.'

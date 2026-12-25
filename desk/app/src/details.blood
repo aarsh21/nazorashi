@@ -234,6 +234,23 @@ pub fn day_of(secs: u64) -> str {
     "$day ${names[month]} $year"
 }
 
+pub fn local_day(secs: u64, zone: i64) -> i64 { (secs.to_i64() + zone) / 86_400 }
+
+pub fn last_day(secs: u64, zone: i64, today: i64) -> str {
+    if secs == 0 { return "Never" }
+    let day = local_day(secs, zone)
+    if day == today { return "Today" }
+    if day + 1 == today { "Yesterday" } else { day_of((day * 86_400).to_u64()) }
+}
+
+test "the last day played follows the local calendar" {
+    let late: u64 = 951_782_400 - 1800
+    assert last_day(0, 0, 0) == "Never"
+    assert last_day(late, 0, local_day(late + 3600, 0)) == "Yesterday"
+    assert last_day(late, 19_800, local_day(late + 3600, 19_800)) == "Today"
+    assert last_day(late, 0, local_day(late, 0) + 2) == "28 February 2000" && last_day(late, 3600, 0) == "29 February 2000"
+}
+
 pub fn install_root(path: str) -> str {
     let mark = "/steamapps/common/"
     let at = path.find(mark) ?? 0

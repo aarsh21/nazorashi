@@ -22,7 +22,7 @@ priv fn load_fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHo
 }
 
 priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
-    let c = ink_of(s.dark())
+    let c = Ink { held: if s.calm { ui.NO_KEY } else { s.held }, focused: s.focused, still: s.by_key || !s.focused.is_none(), ..ink_of(s.dark()) }
     let root = v.style(ui.Style { bg: .Some(c.canvas) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
         frame(s, mut v, c)
@@ -64,7 +64,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     if s.command.open { return }
     let ctrl = ui.Mods { cmd: true }
     v.key(.Char { ch: 'k' }, ctrl, .Command { msg: .Toggle })
-    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Escape, ui.Mods {}, if s.tab == .Install && setup_shown(s) { .Install { msg: .Forget } } else { .Back })
     v.key(.PageDown, ui.Mods {}, .Scroll { pages: 0.8 })
     v.key(.PageUp, ui.Mods {}, .Scroll { pages: 0.0 - 0.8 })
     v.key(.Char { ch: '1' }, ctrl, .Go { tab: .Library })
@@ -95,47 +95,58 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn shell(s: S, mut sh: ui.app.Shell<Win, Msg>) {
+priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, "Nazorashi", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }) }
         theme: if s.dark() { .Dark } else { .Light }
+        motion: if s.calm { .Reduced } else { .Full }
         capacity: 4096
     })
-    if s.busy > 0 { sh.every("pump", std.time.millis(16), .Pump) }
+    sh.fd(bell, .Pump)
+    if s.page.manage.focus.is_some() || s.toast_new { sh.every("pump", std.time.millis(16), .Pump) }
+    if s.prefs.build.on || s.prefs.fetch.on { sh.every("downloads", std.time.millis(400), .Settings { msg: .Watch }) }
 }
 
 priv fn slow(req: Req) -> bool {
-    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install") }
+    if req is .Tool { args, .. } { return args.len() > 1 && args[0] == "engine" && (args[1] == "play" || args[1] == "install" || args[1] == "install-wait" || args[1] == "runner-install" || args[1] == "move-game" || args[1] == "runtime-setup" || args[1].starts_with("update-")) }
     false
 }
 
 priv fn open_state() -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let s = S {}
+    s.zone = (try std.sys.Clock.zone_offset(std.sys.Clock.wall())).ok() ?? 0
     s.install.home = std.sys.Env.var("HOME") ?? ""
     fit_init(mut s)
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
     if s.settings.theme == "system" { s.system_dark = system_is_dark() }
     if parse_games(read_note("${data_dir()}/library.json")) is .Some(games) { s.take_games(move games) }
+    s.ask(.Calm)
     s.tool(.List, ["engine", "list"])
     s.tool(.Doctor, ["engine", "doctor"])
+    look_for_unfinished(mut s)
+    s.tool(.Quiet { why: "An unfinished copy wasn't removed" }, ["engine", "tidy"])
     settings_start(mut s)
     s
 }
 
 priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui.WindowHost } {
-    if !(rep is .FitProgress { .. }) && s.busy > 0 { s.busy -= 1 }
     match move rep {
         .Picture { key, w, h, pixels } => {
             if w == 0 {
                 if key.starts_with("shot-") { let _ = s.asked.remove(key) }
+                if key.starts_with("hero-") { s.pictures.insert(key.clone(), ui.ImageId.none()) }
+                s.want_hero()
                 return
             }
             let id = ui.ImageId.none()
             let _ = r.with_window(.Main, { mut sh => id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()) })
             if !id.is_none() { s.pictures.insert(key.clone(), id) }
+            if key.starts_with("hero-") { s.want_hero() }
         },
         .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
         .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
+        .Ratings { online, all } => s.take_ratings(online, move all),
+        .Calm { on } => s.calm = on,
         .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
         .FitProgress { token, progress } => fit_progress(mut s, token, progress),
         .FitDone { token, code, out, wrong } => fit_done(mut s, token, code, out, wrong),
@@ -167,6 +178,16 @@ priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, id: ui.Id) -> f32 {
     place
 }
 
+priv fn touched(mut r: ui.app.Runner<Win, Msg>) -> (ui.Id, ui.Id) {
+    let .Some(at) = r.find_slot(.Main) else { return (ui.NO_KEY, ui.NO_KEY) }
+    let out = (ui.NO_KEY, ui.NO_KEY)
+    if r.take_slot(at) is .Some(w) {
+        out = (w.session.scene.pressed(), if w.session.scene.focus_visible() { w.session.scene.focused() } else { ui.NO_KEY })
+        r.restore_slot(at, move w)
+    }
+    out
+}
+
 const FAR: f32 = 1000000.0
 
 priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
@@ -178,42 +199,20 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     }
 }
 
-priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
-    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+    needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
     let s = open_state()
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
     let shown: (i64, i64) = (0, 0)
-    while r.next(mut s, shell, draw, update) {
+    while r.next(mut s, { s, mut sh => shell(s, bell, mut sh) }, draw, update) {
         if r.has_open_error(.Main) {
             fit_quit(mut s)
             return 2
         }
-        for req in std.mem.take(mut s.out) {
-            match move req {
-                .FitSave { text } => {
-                    let rep = fit_save_work(data_dir(), text)
-                    take(mut s, mut r, move rep)
-                },
-                .FitStop { path, token } => {
-                    let rep = fit_stop_work(data_dir(), path, token)
-                    take(mut s, mut r, move rep)
-                },
-                other => {
-                    if other is .FitJob { .. } || other is .FitFiles { .. } {
-                        let _ = fit.try_send(other.clone())
-                    } else if other is .Hunt { .. } {
-                        let _ = far.try_send(other.clone())
-                    } else if slow(other) {
-                        let _ = long.try_send(other.clone())
-                    } else {
-                        let _ = quick.try_send(other.clone())
-                    }
-                },
-            }
-        }
         let fresh = false
+        hush_bell(bell)
         loop {
             let got = done.try_recv()
             let .Ok(rep) = move got else { break }
@@ -233,9 +232,20 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
                 fresh = true
             }
         }
+        if !s.copy.is_empty() {
+            let text = std.mem.replace(mut s.copy, "")
+            let _ = r.with_window(.Main, { mut sh => let _ = sh.clipboard_write(text) })
+        }
         if s.scroll_to is .Some(to) {
             s.scroll_to = .None
             scroll(mut r, screen_id(s), to)
+            fresh = true
+        }
+        s.day = local_day((std.sys.Clock.wall().ns / 1000000000).to_u64(), s.zone)
+        let (held, focused) = touched(mut r)
+        if held != s.held || focused != s.focused {
+            s.held = held
+            s.focused = focused
             fresh = true
         }
         s.place = scroll_place(mut r, screen_id(s))
@@ -245,9 +255,23 @@ priv fn window(dir: str, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req
             shown = near
             fresh = true
         }
+        for req in std.mem.take(mut s.out) {
+            if req is .FitSave { text } {
+                take(mut s, mut r, fit_save_work(data_dir(), text))
+                fresh = true
+            } else if req is .FitStop { path, token } {
+                take(mut s, mut r, fit_stop_work(data_dir(), path, token))
+                fresh = true
+            } else if req is .FitJob { .. } || req is .FitFiles { .. } {
+                let _ = fit.try_send(req.clone())
+            } else if req is .Hunt { .. } || (req is .Shot { .. } && speed_limit(s.settings.download_limit) > 0) {
+                let _ = far.try_send(req.clone())
+            } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
+        }
         if fresh { r.invalidate_all() }
     }
     fit_quit(mut s)
+    for req in settings_end(s) { let _ = quick.try_send(req.clone()) }
     0
 }
 
@@ -259,7 +283,7 @@ priv fn home_dir() -> str needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, std.os.EpollSys, std.os.Libc, std.tasks.Tasks = std.tasks.PoolTasks } {
         let dir = home_dir()
         let home = data_dir()
         let cache = cache_dir()
@@ -268,13 +292,14 @@ pub fn main() -> u8 {
         let far = std.sync.Channel.new<Req>(0)
         let fit = std.sync.Channel.new<Req>(0)
         let done = std.sync.Channel.new<Rep>(0)
+        let bell = open_bell()
         let code = scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done) }) }
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, long, done) }) }
-            for _ in 0..3 { crew.push_linear(fork { work(dir, home, cache, far, done) }) }
-            crew.push_linear(fork { work(dir, home, cache, fit, done) })
-            let code = window(dir, quick, far, long, fit, done)
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done, bell) }) }
+            crew.push_linear(fork { work_apart(dir, home, cache, long, done, bell) })
+            for _ in 0..ART_LANES { crew.push_linear(fork { work(dir, home, cache, far, done, bell) }) }
+            crew.push_linear(fork { work(dir, home, cache, fit, done, bell) })
+            let code = window(dir, bell, quick, far, long, fit, done)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)
             std.sync.Channel.close(fit)
@@ -288,6 +313,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move far)
         std.sync.Channel.release(move fit)
         std.sync.Channel.release(move done)
+        if bell >= 0 { std.os.close_quiet(std.os.from_raw(bell)) }
         code
     }
 }

@@ -21,7 +21,7 @@ priv fn rit_checksum(text: str, name: str, length: u64) -> str {
 }
 
 priv fn rit_call(kind: str) -> str
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } {
     let result: Result<str, EngineError> = try { runner_install(kind)? }
     match result {
         .Ok(path) => path,

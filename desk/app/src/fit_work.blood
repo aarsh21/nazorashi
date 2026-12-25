@@ -152,14 +152,14 @@ priv fn fit_check_done(folder: str, expected: Vec<FitFile>) -> (str, str) needs 
     (best, "")
 }
 
-priv fn fit_emit_progress(token: u64, path: str, outbox: std.sync.Channel<Rep>) needs { std.sys.Fs } {
+priv fn fit_emit_progress(token: u64, path: str, outbox: std.sync.Channel<Rep>, bell: i32) needs { std.sys.Fs, std.os.EpollSys } {
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { .. } => return,
         std.Malformed { .. } => return,
     }
     if text.is_empty() { return }
     let got = (try std.json.decode<FitProgress>(text)).ok()
-    if got is .Some(progress) { let _ = outbox.try_send(Rep.FitProgress { token, progress }) }
+    if got is .Some(progress) { report(.FitProgress { token, progress }, outbox, bell) }
 }
 
 priv fn fit_watch(
@@ -168,7 +168,8 @@ priv fn fit_watch(
     progress_path: str,
     token: u64,
     outbox: std.sync.Channel<Rep>,
-) -> (u8, str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    bell: i32,
+) -> (u8, str, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
     let running = child
     let last = ""
     let stopping: Option<u64> = .None
@@ -206,7 +207,7 @@ priv fn fit_watch(
                     if !text.is_empty() && text != last {
                         last = text.clone()
                         let got = (try std.json.decode<FitProgress>(text)).ok()
-                        if got is .Some(progress) { let _ = outbox.try_send(Rep.FitProgress { token, progress }) }
+                        if got is .Some(progress) { report(.FitProgress { token, progress }, outbox, bell) }
                     }
                     if stopping is .Some(at) {
                         let now = std.sys.Clock.now()
@@ -296,7 +297,8 @@ pub fn fit_job_work(
     move expect: str,
     resume: bool,
     outbox: std.sync.Channel<Rep>,
-) -> Rep needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    bell: i32,
+) -> Rep needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
     let expected = (try std.json.decode<Vec<FitFile>>(expect)).ok() ?? []
     if expected.is_empty() || !fit_abs_path(folder) {
         return .FitDone { token, code: 1, out: "", wrong: "The download settings are incomplete. Go back and check the files and destination." }
@@ -328,8 +330,8 @@ pub fn fit_job_work(
     let child = std.sys.spawn_io(cmd, settings) catch {
         std.sys.IoError { .. } => return .FitDone { token, code: 1, out: "", wrong: "nazorashi-transfer couldn't be started. It belongs in the same folder as this app." }
     }
-    let (code, out, wrong) = fit_watch(child, stop, progress, token, outbox)
-    fit_emit_progress(token, progress, outbox)
+    let (code, out, wrong) = fit_watch(child, stop, progress, token, outbox, bell)
+    fit_emit_progress(token, progress, outbox, bell)
     fit_remove_quiet(progress)
     fit_remove_quiet(stop)
     if code == 3 {
