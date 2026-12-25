@@ -28,7 +28,7 @@ The command palette opens with Ctrl+K as a floating sheet near the top of the wi
 | Soft ink | `A0A0A0` | `666666` |
 | Hairline | white at 9% | black at 10% |
 
-Use vermilion only for Play, selection, switches that are on, and running state. Every other main action, such as Install, Save or Try again, is ink on the panel, and so is every progress bar.
+Use vermilion only for Play, selection, a favorite’s star, switches that are on, and running state. The sun in the mark and in placeholder artwork is vermilion too. Every other main action, such as Install, Save or Try again, is ink on the panel, and so is every progress bar.
 
 ProtonDB tiers have their own colors, used only in a small round mark. Always put the tier’s name beside the mark, so color never carries the rating alone.
 
@@ -51,7 +51,7 @@ ProtonDB tiers have their own colors, used only in a small round mark. Always pu
 
 ## Controls
 
-Controls are 32 to 36 pt tall with a radius of 8. Play is the exception at 44 pt. Do not put cards or boxes around sections inside the panel. A hairline between groups is enough. Reserve shadows for things that float, such as the command palette, dialogs and messages. Make the full target interactive and keep keyboard focus unmistakable.
+Controls are 32 to 36 pt tall with a radius of 8. Play is 44 pt, the top row’s buttons in a narrow window are 30 pt, and the choices inside segments are 28 pt with a radius of 6. Do not put cards or boxes around sections inside the panel. A hairline between groups is enough. Reserve shadows for things that float, such as the command palette, dialogs and messages. Make the full target interactive and keep keyboard focus unmistakable.
 
 There is one button, in `chrome.blood`, with four weights from `palette.blood`: Play, main, secondary with a quiet fill, and plain text. Its width follows its label. Keyboard focus draws a ring with the button set 3 pt inside it, so it shows on any fill. Focused rows get the same ring, because a fill alone looks like selection. Use the shared field, switch row, choice row, segments and `meter` instead of drawing new ones. Line text up on the 32 pt gutter and let a control’s hover fill hang outside it.
 
@@ -87,7 +87,7 @@ Show only real library and process state. Keep unknown playtime, missing artwork
 
 ## Motion
 
-Anything the keyboard triggers is instant. Pointer actions may move for 180 to 260 ms with a strong ease-out, such as `cubic-bezier(.23,1,.32,1)`. Animate only transform and opacity, and let every movement be interrupted. Never scale from zero or ease in.
+Anything the keyboard triggers is instant. Pointer actions may move for 150 to 300 ms on `ui.motion`’s springs without bounce: `LEAD`, `SWIFT`, `GLIDE` and `SETTLE`. Animate only transform and opacity, and let every movement be interrupted. Never scale from zero or ease in.
 
 A held button darkens at once and its face sinks 1.5 pt at the sides and 1 pt at the top and bottom, while its label stays still. `ui` can’t scale a control, so don’t imitate it by resizing text. `ui` also skips an entrance when the parent appears in the same frame, so keep the parent mounted.
 
