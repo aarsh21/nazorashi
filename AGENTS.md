@@ -1,6 +1,6 @@
 # Nazorashi
 
-The whole app is written in Blood. When Blood or its `ui` package can’t do something, leave it out and say so. Don’t work around it with another language, toolkit or program.
+The whole app is written in Blood. When Blood or its `ui` package seems unable to do something, look for a way in the app’s own Blood code first. If there is none, leave it out and say so. Don’t work around it with another language, toolkit or program.
 
 Blood is new, so look it up instead of guessing: `blood guide`, `blood guide std` and `blood guide list`.
 
