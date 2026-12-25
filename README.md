@@ -31,6 +31,8 @@ Nazorashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game sho
 
 Steam games come in with their app ID and the cover and wide artwork Steam already keeps on disk. **Play** starts them through the installed Steam client (native, Flatpak or Snap), so Proton and your saves are the ones Steam uses. Playtime and **Stop** follow the game and leave Steam running. If Steam isn’t installed, the game starts directly. A Windows game started that way uses a separate Wine prefix under `$XDG_DATA_HOME/nazorashi/prefixes/steam-APPID`, which doesn’t contain the saves in Steam’s own prefix. Steam runtime tools are excluded from discovery.
 
+Epic games you installed with [Heroic](https://heroicgameslauncher.com) start through Heroic, which signs in to your Epic account and uses its own Windows folder for the game. Playtime and **Stop** follow the game and leave Heroic running. To start such a game directly instead, choose a runner in **Game settings** or add a launch option. Without Heroic, the game starts directly, and one that needs an Epic sign-in may not run. If you already played the game directly in another Windows folder, its saves stay in that folder. GOG games always start directly. Nazorashi has no sign-in of its own for Epic or GOG.
+
 The search also looks beyond game folders. It checks nearby installs, visible folders under your home directory and local drives for signs of games such as matching Unity data folders, Godot packs and Unreal shipping binaries. The list shows why a game matched and leaves **Possible game** entries unticked. The wider search skips hidden folders, symbolic links, source repositories and common system folders. It limits its work to 6,144 folders, 98,304 entries and ten levels per scan. A game with an unusual location or executable name can be missed.
 
 ## Install a game from a setup file
@@ -74,6 +76,8 @@ Windows games use the runner chosen in Settings, unless the game has its own. Wi
 
 Sort the library by **Recent**, **Title**, **Most played** or **Rating**.
 
+To group games, open one and choose **Collections**. A game can be in several. Your collections appear above the library, where choosing one shows only its games. A collection disappears when its last game leaves it.
+
 Windows games with a Steam ID show their [ProtonDB](https://www.protondb.com) rating under the cover: Platinum, Gold, Silver, Bronze or Borked. **Pending** means ProtonDB has too few reports. Linux games show **Native**. Open a game to see how many reports there are, how confident ProtonDB is and where the rating is heading. **Open ProtonDB** shows the reports in your browser.
 
 Ratings arrive in the background, at most two at a time, so a library of several hundred games can take a few minutes the first time. They are kept for a week, and missing or pending ones for three days. Older ones still show when you’re offline.
@@ -86,7 +90,8 @@ Open a game to find these actions. Save backups, moving, uninstalling and removi
 
 - **Edit** changes the title, the program that starts it and its launch options. Write launch options as `NAME=value %command% -argument`: variables first, then `%command%` for the game, then its arguments. A wrapper program can go before `%command%`. You can leave `%command%` out when there is no wrapper. Use quotes around spaces. Nothing passes through a shell, so `$HOME` and `*` stay as written. Games that Steam starts keep their launch options in Steam.
 - **Game settings** has GameMode, MangoHud and Gamescope if they are installed, the graphics card, and processor cores if `taskset` is installed. Windows games also have a runner, DXVK, VKD3D, Esync and Fsync. Proton includes DXVK and VKD3D. Wine needs them installed.
-- **Save backups** copies a save folder you choose to another folder or an rclone remote. You start each backup yourself. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
+- **Save backups** copies a save folder you choose to another folder or an rclone remote. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nazorashi/save-backups`, by default `~/.local/state/nazorashi/save-backups`.
+  - **Keep saves in sync** does this by itself. It gets newer saves before the game starts and backs up after it ends, so the same remote can serve several computers. If the saves here and the backup both changed, or the backup can’t be reached, Nazorashi copies nothing and the game’s page says so.
 - **Manage** holds the less common tools:
   - **Open folder** opens the game’s folder.
   - **Log** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder. After a failed start, the game’s page says why and offers **Open log**.
@@ -98,7 +103,7 @@ Open a game to find these actions. Save backups, moving, uninstalling and removi
 
 ## Settings
 
-Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
+Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. **Close Nazorashi when a game starts** closes the window and still counts playtime. Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
 
@@ -118,7 +123,31 @@ A launcher update and a GE-Proton download share the limit when they run togethe
 
 Nazorashi checks GitHub for new versions when it starts, at most once every 12 hours. Automatic checks are on by default. Turn them off under **Updates** in Settings, where you can also check now and read what changed. Set `NAZORASHI_OFFLINE=1` to skip automatic checks.
 
-Personal installs in `~/.local` download updates by themselves. **Updates** shows the progress and lets you stop. An interrupted download continues from where it stopped, by itself the next time Nazorashi starts if automatic updates are on. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
+Personal installs in `~/.local` download updates by themselves. **Updates** shows the progress and lets you stop. An interrupted download continues from where it stopped, by itself the next time Nazorashi starts if automatic updates are on. Choose **Restart to update** when you’re ready. Nazorashi checks the download against GitHub’s SHA-256 digest and the maker’s signature before it switches versions, and keeps the previous one in `~/.local/lib/.nazorashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
+
+## Controller and big screen
+
+A connected controller works while the Nazorashi window has focus. **Big screen** makes everything larger for a television. Turn it on in **Settings → Appearance**, with Ctrl+Shift+B or with Select on the controller.
+
+| Action | Xbox-style button |
+| --- | --- |
+| Move | D-pad or left stick |
+| Choose | A |
+| Back | B |
+| Toggle favorite | X |
+| Open the selected game | Y |
+| Previous or next tab | LB or RB |
+| Scroll a page | LT or RT |
+| Search games and actions | Start |
+| Big screen | Select |
+
+Text still needs a keyboard.
+
+## Screen readers and other languages
+
+Screen readers that use AT-SPI, such as Orca, can read and operate the window. Nazorashi connects to them only while one is running.
+
+On Wayland you can type Chinese, Japanese and Korean through an input method such as Fcitx 5. The characters need an installed font: Noto CJK, Source Han, WenQuanYi or Droid Sans Fallback. Nazorashi’s own text is in English.
 
 ## Keyboard shortcuts
 
@@ -127,6 +156,7 @@ Personal installs in `~/.local` download updates by themselves. **Updates** show
 | Library, Add games, Settings | Ctrl+1, Ctrl+2, Ctrl+, |
 | Search games and actions | Ctrl+K |
 | Show or hide the sidebar | Ctrl+B |
+| Turn big screen on or off | Ctrl+Shift+B |
 | Select and play | Arrow keys, then Enter |
 | Open the selected game | Ctrl+I |
 | Toggle favorite | Ctrl+D |
@@ -201,6 +231,10 @@ make install
 ```
 
 The archive includes the four compiled programs, `libwgpu_native.so`, fonts, pictures, licenses, icon and desktop entry. Everything else comes from the system. Blood and Clang are only needed to build from source.
+
+## Publishing a release
+
+Every release needs a signature, because Nazorashi refuses an update without one. Run `make package`, then `make sign` with the signing key in `NAZORASHI_SIGNING_KEY`. Upload `nazorashi-linux-x86_64.tar.gz.sig` beside the archive. Keep a private copy of the key: without it, installed copies can’t accept any later update. The install script checks only the SHA-256 checksum.
 
 ## Command-line tools
 
