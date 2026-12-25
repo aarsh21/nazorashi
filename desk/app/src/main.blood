@@ -1,7 +1,7 @@
 namespace desk
 
 @derive(Copy, Eq)
-priv enum Win { Main }
+enum Win { Main }
 
 const FALLBACK: str = "Adwaita Sans"
 
@@ -21,7 +21,7 @@ priv fn load_fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHo
     load_font(mut r, dir, SERIF, "GeistSerif-Regular", 0)
 }
 
-priv fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
+fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
     let c = Ink { held: if s.calm { ui.NO_KEY } else { s.held }, focused: s.focused, still: s.by_key || !s.focused.is_none(), ..ink_of(s.dark()) }
     let root = v.style(ui.Style { bg: .Some(c.canvas) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
@@ -214,6 +214,19 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
     }
 }
 
+fn fit_window(mut s: S, w: f32, h: f32) -> bool {
+    let beside = w >= ROOMY && !s.folded
+    let wide = w - INSET * 2.0 - 2.0 - if beside { SIDEBAR - INSET } else { 0.0 }
+    let columns = columns_for(wide, cover_width(s.settings.cover_size))
+    let tall = h - INSET - 2.0 - if beside { INSET } else { TOP }
+    if wide == s.wide && tall == s.tall && columns == s.columns && beside == s.beside { return false }
+    s.wide = wide
+    s.tall = tall
+    s.beside = beside
+    s.columns = columns
+    true
+}
+
 priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
     let s = open_state(dir)
@@ -236,17 +249,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
         }
         if s.prefs.leave { r.request_quit() }
         if r.window(.Main) is .Some(info) {
-            let beside = info.w >= ROOMY && !s.folded
-            let wide = info.w - INSET * 2.0 - 2.0 - if beside { SIDEBAR - INSET } else { 0.0 }
-            let columns = columns_for(wide, cover_width(s.settings.cover_size))
-            let tall = info.h - INSET - 2.0 - if beside { INSET } else { TOP }
-            if wide != s.wide || tall != s.tall || columns != s.columns || beside != s.beside {
-                s.wide = wide
-                s.tall = tall
-                s.beside = beside
-                s.columns = columns
-                fresh = true
-            }
+            if fit_window(mut s, info.w, info.h) { fresh = true }
         }
         if !s.copy.is_empty() {
             let text = std.mem.replace(mut s.copy, "")

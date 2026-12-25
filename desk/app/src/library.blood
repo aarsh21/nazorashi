@@ -43,10 +43,10 @@ pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32,
     let frame = v.style(ui.Style { radius, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(title), to: ground_of(title), vertical: true }) })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
         if image.is_none() {
-            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.from_rgb(0xE5452F, 0.88)) })
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
             v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: h * 0.16, right: w * 0.18, bottom: 0.0 } }) { mut v => v.rect("sun", ui.Box { w: .Fixed(w * 0.26), h: .Fixed(w * 0.26), style: sun }) }
             v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
-                label(mut v, "on", brief(title, 96), words(if title.len() > 56 { 14.0 } else if title.len() > 24 { 16.0 } else { 19.0 }, SERIF, ui.Color.from_rgb(0xFFFFFF, 0.94)))
+                label(mut v, "on", brief(title, 96), words(if title.len() > 56 { 14.0 } else if title.len() > 24 { 16.0 } else { 19.0 }, SERIF, cover_ink()))
             }
         } else {
             let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(ui.motion.SETTLE.enter) })

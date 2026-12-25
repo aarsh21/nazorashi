@@ -307,9 +307,9 @@ priv fn hill(mut p: ui.canvas.Ctx, w: f32, h: f32, left: f32, top: f32, right: f
 
 priv fn scene(mut v: ui.View<Msg>, key: str, w: f32, h: f32, dark: bool) {
     let c = ink_of(dark)
-    let sun = ui.Color.from_rgb(if dark { 0xE5452F } else { 0xD63A26 }, 1.0)
-    let near = ui.Color.from_rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }, 1.0)
-    let far = ui.Color.from_rgb(if dark { 0x57534C } else { 0xA9B4C6 }, 1.0)
+    let sun = sun_color(dark)
+    let near = hill_color(dark)
+    let far = far_hill_color(dark)
     let paper = v.style(ui.Style { bg: .Some(c.paper) })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: paper }) { mut v =>
         let d = w * 0.19

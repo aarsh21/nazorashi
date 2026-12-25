@@ -51,8 +51,8 @@ pub fn meter(mut v: ui.View<Msg>, c: Ink, w: f32, part: f32) {
 }
 
 priv fn mark(mut v: ui.View<Msg>, dark: bool) {
-    let sun = ui.Color.from_rgb(if dark { 0xE5452F } else { 0xD63A26 }, 1.0)
-    let hill = ui.Color.from_rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }, 1.0)
+    let sun = sun_color(dark)
+    let hill = hill_color(dark)
     let round = v.style(ui.Style { bg: .Some(sun), corners: .Circle, clip_children: true })
     v.stack("mark", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), style: round }) { mut v =>
         let low = v.style(ui.Style { bg: .Some(hill) })

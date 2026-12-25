@@ -164,7 +164,7 @@ priv fn command_line(s: S, one: Command, at: u64, mut v: ui.View<Msg>, c: Ink) {
 
 pub fn command_sheet(s: S, mut v: ui.View<Msg>, c: Ink) {
     if !s.command.open { return }
-    let shade = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, if s.dark() { 0.50 } else { 0.18 })), transition: .Snap })
+    let shade = v.style(ui.Style { overlay: true, bg: .Some(shade_color(s.dark())), transition: .Snap })
     v.col("shade", ui.Box { h: .Fill, style: shade }) { mut v => v.on_click(.Command { msg: .Close }) }
     let layer = v.style(over(ui.Style { transition: .Snap }))
     v.col("command", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 24.0, top: 72.0, right: 24.0, bottom: 24.0 }, style: layer }) { mut v =>

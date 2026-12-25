@@ -52,6 +52,13 @@ pub fn ink_of(dark: bool) -> Ink {
     }
 }
 
+pub fn sun_color(dark: bool) -> ui.Color { rgb(if dark { 0xE5452F } else { 0xD63A26 }) }
+pub fn hill_color(dark: bool) -> ui.Color { rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }) }
+pub fn far_hill_color(dark: bool) -> ui.Color { rgb(if dark { 0x57534C } else { 0xA9B4C6 }) }
+pub fn cover_sun() -> ui.Color { ui.Color.from_rgb(0xE5452F, 0.88) }
+pub fn cover_ink() -> ui.Color { white(0.94) }
+pub fn shade_color(dark: bool) -> ui.Color { black(if dark { 0.50 } else { 0.18 }) }
+
 pub fn tier_color(tier: Tier, dark: bool) -> ui.Color {
     match tier {
         .Platinum => rgb(if dark { 0x8FC1EA } else { 0x3F7CAE }),
