@@ -104,6 +104,8 @@ priv fn game_root(g: Game) -> str {
     dir
 }
 
+fn file_mark(st: std.sys.Stat) -> str { "${st.dev}:${st.inode}:${st.changed.ns}:${st.len}" }
+
 priv fn removal_target(g: Game, kind: str, path: str, file: std.sys.Stat) -> UninstallPlan needs { std.sys.Fs } {
     let resolved = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return unavailable("The uninstall target is missing.") }
     if path != resolved || protected_path(path) { return unavailable("This path is protected or points to a different location.") }
@@ -113,7 +115,7 @@ priv fn removal_target(g: Game, kind: str, path: str, file: std.sys.Stat) -> Uni
     } else if !(target.kind is .File) { return unavailable("The selected program isn't a regular file.") }
     if kind == "native" && (target.mode & 73u16) == 0 { return unavailable("The game's uninstaller isn't executable.") }
     let spec = "${std.json.encode(g)}${std.json.encode(kind)}${std.json.encode(path)}"
-    let identity = "$spec|${file.dev}:${file.inode}:${file.changed.ns}|${target.dev}:${target.inode}:${target.changed.ns}"
+    let identity = "$spec|${file_mark(file)}|${file_mark(target)}"
     UninstallPlan { kind: kind.clone(), path: path.clone(), reason: "", token: std.enc.hex_32(std.hash.blake3(identity)) }
 }
 
@@ -166,7 +168,7 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
             let config = load_runtime_config(g.id) catch { EngineError { text } => return unavailable(text) }
             let cmd = uninstall_windows(storage, g, uninstaller, config) catch { EngineError { text } => return unavailable(text) }
             let runner = std.sys.Fs.stat(cmd.program) catch { std.sys.IoError { .. } => return unavailable("The selected runner is missing.") }
-            let identity = "${plan.token}|${std.json.encode(config.runner)}|${cmd.program}|${runner.dev}:${runner.inode}:${runner.changed.ns}"
+            let identity = "${plan.token}|${std.json.encode(config.runner)}|${cmd.program}|${file_mark(runner)}"
             plan.token = std.enc.hex_32(std.hash.blake3(identity))
         }
         return plan

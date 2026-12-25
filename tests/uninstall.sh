@@ -38,6 +38,10 @@ refuse '' 'target changed'
 cp /usr/bin/true "$root/new"
 mv "$root/new" "$image"
 refuse "$token" 'target changed'
+touch "$image"
+proposal=$("$engine" uninstall-plan "$id")
+printf changed >>"$image"
+refuse "$(printf '%s\n' "$proposal" | jq -er .token)" 'target changed'
 plan trash "$image"
 finish
 test -x "$XDG_DATA_HOME/Trash/files/Orbit.AppImage"
