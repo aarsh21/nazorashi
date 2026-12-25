@@ -10,7 +10,7 @@ struct SetupNote {
     store: str
     kind: str
     window: bool
-    started: u64
+    started: i64
     token: str = ""
     prefix: str = ""
     own: bool = false
@@ -54,7 +54,7 @@ priv fn note_lock(storage: Storage, raw: str, mode: std.os.FlockMode) -> std.os.
 
 priv fn note_open(storage: Storage, raw: str, config: SetupOptions) needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
     let kind = if ascii_ends_with(raw, ".sh") { "linux" } else { "windows" }
-    let note = SetupNote { setup: raw.clone(), title: setup_title(raw, config.title), store: config.store.clone(), kind, window: config.window, started: wall_seconds() }
+    let note = SetupNote { setup: raw.clone(), title: setup_title(raw, config.title), store: config.store.clone(), kind, window: config.window, started: std.sys.Clock.wall().ns }
     if !note_write(storage, note) { fail EngineError { text: "The setup couldn't be written down, so it wasn't started. Check the free space in your home folder." } }
 }
 
