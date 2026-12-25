@@ -155,7 +155,7 @@ make
 
 The first build downloads [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1 and checks its SHA-256 checksum. To use your own copy, run `make WGPU_NATIVE=/absolute/path/to/wgpu-native`.
 
-Run `make install` to install under `~/.local` with a desktop entry and icon, and `make uninstall` with the same prefix to remove the app without removing games or settings. Keep the four programs, `libwgpu_native.so` and the `fonts` folder together. Packagers can set `PREFIX=/usr` and `DESTDIR` to a staging directory.
+Run `make install` to install under `~/.local` with a desktop entry and icon, and `make uninstall` with the same prefix to remove the app without removing games or settings. Keep the four programs, `libwgpu_native.so`, and the `fonts` and `pictures` folders together. Packagers can set `PREFIX=/usr` and `DESTDIR` to a staging directory.
 
 ## Installing a packaged build
 
@@ -183,7 +183,7 @@ cd nazorashi-linux-x86_64
 make install
 ```
 
-The archive includes the four compiled programs, `libwgpu_native.so`, fonts, licenses, icon and desktop entry. Everything else comes from the system. Blood and Clang are only needed to build from source.
+The archive includes the four compiled programs, `libwgpu_native.so`, fonts, pictures, licenses, icon and desktop entry. Everything else comes from the system. Blood and Clang are only needed to build from source.
 
 ## Command-line tools
 
@@ -216,4 +216,4 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 
 Tests use jq and bsdtar. The window test needs cage, grim, wtype, Xwayland and Mesa’s software Vulkan driver. The isolated transfer test needs user and network namespaces, unshare and iproute2. The Wine tests cross-compile a small Blood fixture with Clang and MinGW-w64 (Arch package `mingw-w64-gcc`). No commercial game or installer is bundled. `tests/linux-setup.sh` builds a small stand-in for a GOG Linux installer. It has the same outer layout and options, but it doesn’t contain MojoSetup, so it can’t prove that a real GOG file installs.
 
-The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills).
+The project takes inspiration from [Lutris](https://github.com/lutris/lutris) and [Emil Kowalski's design engineering skills](https://github.com/emilkowalski/skills). The two landscapes in the empty library were made with OpenAI’s image model through Codex.

@@ -67,6 +67,8 @@ Lead the library and the game page with the game’s wide artwork, and keep its 
 
 Put a game’s ProtonDB tier on its own quiet line under the title, never over the cover. The game page gives it one line above the facts, with the number of reports, the confidence, and the trending tier when it differs. Only a real tier and Native get a colored mark. Pending is a word without a mark. In the library, leave the line blank for a game without a rating. On its page, say whether ProtonDB has no reports, is still being checked or couldn’t be reached. Call a Linux build Native and never give it a Proton tier. Don’t reorder the shelf while ratings are still arriving.
 
+An empty library fills the panel with one landscape, night in the dark theme and morning in the light one. The heading, one sentence and Add games sit at the bottom left on the 32 pt gutter, straight on the picture’s quiet ground. Crop from the left and the bottom first, and take at most 12% from the sky, so the sun stays whole. Load the picture only when the library is empty, and draw the words and the button without waiting for it. If the picture can’t be read, center the same words on the plain panel. Other empty states stay plain.
+
 ## Library, adding games and settings
 
 Import nothing unasked. Leave a possible game unticked, say why it was recognized, and keep the player’s ticks when looking again.
