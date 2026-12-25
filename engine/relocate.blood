@@ -43,7 +43,7 @@ priv fn identity_at(path: str) -> str needs { std.sys.Fs } fails { EngineError }
     let target = std.sys.Fs.stat(path) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Could not check the selected location." }
     }
-    "${std.json.encode(path)}|${target.dev}:${target.inode}:${target.changed.ns}"
+    "${std.json.encode(path)}|${target.dev}:${target.inode}:${target.changed.ns}:${target.len}"
 }
 
 priv fn move_plan(storage: Storage, games: Vec<Game>, g: Game, dest: str) -> MovePlan needs { std.sys.Fs, std.sys.Env } fails { EngineError } {
