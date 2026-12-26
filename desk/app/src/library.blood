@@ -39,7 +39,26 @@ test "covers fill the row whatever the window's width" {
     assert columns_for(100.0, 156.0) == 1
 }
 
-pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32, h: f32, radius: f32) {
+pub const COVER_RIM: f32 = 5.0
+pub const COVER_RADIUS: f32 = 9.0
+const COVER_SINK: f32 = 4.0
+
+pub fn caption_style(c: Ink, on: bool) -> ui.Style { ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) } }
+
+pub fn cover(mut v: ui.View<Msg>, c: Ink, title: str, image: ui.ImageId, w: f32, on: bool) {
+    let card = v.scope_id()
+    let sink = if image.is_none() { 0.0 } else { v.spring("sink", if card == c.held { COVER_SINK } else { 0.0 }, ui.motion.LEAD) }
+    let line = if card == c.focused { c.focus } else if on { c.trace } else { ui.Color.clear() }
+    let ring = v.style(ui.Style {
+        radius: COVER_RADIUS + COVER_RIM, border_w: 2.5, border: .Some(line), hover_border: .Some(if on { line } else { c.rule }), inherit_hover: true,
+        transition: if c.still { .Snap } else { .Curve(ui.motion.LEAD.enter) },
+    })
+    v.col("ring", ui.Box { w: .Fixed(w + COVER_RIM * 2.0), h: .Fixed(w * 1.5 + COVER_RIM * 2.0), align: .Center, justify: .Center, style: ring }) { mut v =>
+        art(mut v, c, "cover", title, image, w - sink, (w - sink) * 1.5, COVER_RADIUS)
+    }
+}
+
+pub fn art(mut v: ui.View<Msg>, c: Ink, key: str, title: str, image: ui.ImageId, w: f32, h: f32, radius: f32) {
     let frame = v.style(ui.Style { radius, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(title), to: ground_of(title), vertical: true }) })
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
         if image.is_none() {
@@ -52,12 +71,42 @@ pub fn art(mut v: ui.View<Msg>, key: str, title: str, image: ui.ImageId, w: f32,
             let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(ui.motion.SETTLE.enter) })
             v.image_styled("art", ui.Size { w, h }, image, fade)
         }
+        let edge = v.style(ui.Style { radius, border_w: 1.0, border: .Some(c.rule) })
+        v.rect("edge", ui.Box { w: .Fixed(w), h: .Fixed(h), style: edge })
     }
 }
 
-pub fn title_size(title: str, wide: f32, most: f32) -> f32 {
-    let fit = (wide - GUTTER * 2.0) / (title.len().to_f32() * 0.5 + 1.0)
-    std.num.max(std.num.min(fit, most), std.num.min(44.0, most))
+const REACH_MOST: f32 = 1250.0
+
+priv fn reach(wide: f32) -> f32 { std.num.min(wide, REACH_MOST) }
+
+pub fn title_room(wide: f32) -> f32 { std.num.max(reach(wide) * 0.6 - GUTTER, 400.0) }
+
+pub fn title_size(title: str, room: f32, most: f32) -> f32 {
+    let longest: u64 = 0
+    for word in title.split(" ") { longest = std.num.max(longest, word.len()) }
+    let two_lines = room * 1.45 / (title.len().to_f32() * 0.5 + 1.0)
+    let one_word = room / (longest.to_f32() * 0.56 + 1.0)
+    std.num.max(std.num.min(std.num.min(two_lines, one_word), most), 34.0)
+}
+
+pub fn balanced(full: f32, room: f32) -> f32 {
+    if full <= room { return room }
+    std.num.min(full / std.f32.ceil(full / (room * 0.96)) * 1.15, room)
+}
+
+test "a title that wraps fills its lines evenly" {
+    assert balanced(300.0, 580.0) == 580.0
+    assert balanced(760.0, 580.0) > 380.0 && balanced(760.0, 580.0) < 450.0
+    assert balanced(1050.0, 580.0) == 580.0
+    assert balanced(1150.0, 580.0) > 384.0 && balanced(1150.0, 580.0) < 480.0
+}
+
+test "a title is as large as two lines allow and never splits a word" {
+    assert title_size("Hades", 580.0, 80.0) == 80.0
+    assert title_size("Return of the Obra Dinn", 580.0, 80.0) > 60.0
+    assert title_size("Sid Meier's Civilization VI: Gathering Storm – The Complete Anthology Edition", 580.0, 80.0) == 34.0
+    assert title_size("Bartholomewsteinberger", 580.0, 80.0) * 0.5 * 22.0 < 580.0
 }
 
 pub fn brief(text: str, most: u64) -> str {
@@ -75,8 +124,12 @@ test "a long title is cut at a whole letter" {
     assert brief("Ōkami", 5) == "Ōkami" && brief("Ōkami", 2) == "Ōk…" && brief("Dead Cells", 5) == "Dead…"
 }
 
-priv fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high: f32, ink: ui.Color) {
-    p.tri_solid(ui.canvas.Pt.new(left, h), ui.canvas.Pt.new(top, high), ui.canvas.Pt.new(right, h), ink, 0)
+pub fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high: f32, shown: f32, ink: ui.Color) {
+    let (a, b, d) = (ui.canvas.Pt.new(left, h), ui.canvas.Pt.new(top, high), ui.canvas.Pt.new(right, h))
+    let edge = ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND }
+    p.tri_solid(a, b, d, ink, 0)
+    p.line(a, b, edge)
+    p.line(b, ui.canvas.Pt.new(b.x + (d.x - b.x) * shown, b.y + (d.y - b.y) * shown), edge)
 }
 
 priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32) {
@@ -87,8 +140,8 @@ priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32) {
     let far = sky_of(g.title)
     let near = ground_of(g.title)
     v.canvas_static("hills", ui.Size { w: wide, h: tall }) { mut p =>
-        peak(mut p, tall, wide * 0.50, wide * 0.71, wide * 0.95, tall * 0.42, far)
-        peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, near)
+        peak(mut p, tall, wide * 0.36, wide * 0.71, wide * 0.95, tall * 0.42, 0.30, far)
+        peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, 1.0, near)
     }
 }
 
@@ -107,19 +160,14 @@ pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
         let w = h / aspect
         let fade = v.style(ui.Style { fade_enter: true, transition: move_in })
         for one in s.scenes { v.image_styled("hero-${one.turn}", ui.Size { w, h }, one.image, fade) }
-        veil(mut v, "side", wide * 0.70, 0.94, false, c, false)
-        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.74, 1.0, true, c, true) }
+        veil(mut v, "side", reach(wide) * if s.dark() { 1.0 } else { 0.9 }, 0.97, false, c, false, s.dark())
+        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.80, 1.0, true, c, true, s.dark()) }
     }
 }
 
 pub fn play_button(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     if s.is_running(g.id) { button_in(mut v, c, "play", "Stop", .Fixed(128.0), 44.0, main_style(c), .Stop) }
     else { button_in(mut v, c, "play", "Play", .Fixed(128.0), 44.0, go_style(c), .Play) }
-}
-
-pub fn star_button(g: Game, mut v: ui.View<Msg>, c: Ink) {
-    button_in(mut v, c, "fav", if g.favorite { "★" } else { "☆" }, .Fixed(36.0), 36.0, ui.Style { font: ui.Font.aligned(17.0, REGULAR, .Center), color: .Some(if g.favorite { c.trace } else { c.ink }), ..line_style(c) }, .Favorite)
-    v.describe(0, if g.favorite { "Remove from favorites" } else { "Add to favorites" })
 }
 
 pub fn meta_of(s: S, g: Game) -> str {
@@ -139,15 +187,17 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
         hero(s, g, mut v, c, tall)
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
-            let settle = v.style(fitting(g.title, ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..words(title_size(g.title, s.wide, if s.wide < 900.0 { 46.0 } else { 60.0 }), SERIF, c.ink) }))
-            v.text_box("title-${g.id}", g.title, .Fill, .Hug, settle)
+            let room = title_room(s.wide)
+            let look = fitting(g.title, words(title_size(g.title, room, if s.wide < 900.0 { 46.0 } else { 60.0 }), SERIF, c.ink))
+            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..look })
+            v.text_box("title-${g.id}", g.title, .Fixed(balanced(v.measure_text(g.title, look.font), room)), .Hug, settle)
             v.describe(0, SAYS_HEADING)
             label(mut v, "meta", "${meta_of(s, g)}${rating_note(s.standing(g))}", words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(6.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
                 button(mut v, c, "details", "Details", 36.0, line_style(c), .Open { id: g.id.clone() })
-                star_button(g, mut v, c)
+                star_button(mut v, c, g.favorite)
             }
         }
     }
@@ -172,17 +222,12 @@ priv fn card_words(s: S, g: Game) -> str {
 
 priv fn card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
     let on = g.id == s.selected
-    let h = w * 1.5
-    let ring = v.style(ui.Style {
-        radius: 13.0, squircle: true, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if on { c.trace } else { c.rule }),
-        pad: ui.Insets.all(5.0), transition: if c.still { .Snap } else { .Curve(ui.motion.LEAD.enter) },
-    })
-    v.col(g.id, ui.Box { w: .Fixed(w + 10.0), gap: 8.0, style: ring }) { mut v =>
+    v.col(g.id, ui.Box { w: .Fixed(w + COVER_RIM * 2.0), gap: 3.0 }) { mut v =>
         v.on_click(if on { Msg.Open { id: g.id.clone() } } else { Msg.Pick { id: g.id.clone() } })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, card_words(s, g))
-        art(mut v, "cover", g.title, s.picture("cover-${g.id}"), w, h, 9.0)
-        let name = v.style(fitting(g.title, words(13.5, MEDIUM, if on { c.ink } else { c.soft })))
-        v.col("words", ui.Box { w: .Fixed(w), gap: 2.0 }) { mut v =>
+        cover(mut v, c, g.title, s.picture("cover-${g.id}"), w, on)
+        let name = v.style(fitting(g.title, caption_style(c, on)))
+        v.col("words", ui.Box { gap: 2.0, pad: ui.Insets.xy(COVER_RIM, 0.0) }) { mut v =>
             v.text_box("name", g.title, .Fixed(w), .Fixed(20.0), name)
             if s.settings.proton_ratings { card_rating(s.standing(g), mut v, c, s.dark()) }
         }

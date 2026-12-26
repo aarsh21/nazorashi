@@ -996,6 +996,7 @@ pub fn manage(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
         }
         prose(mut v, "heading", heading_of(chore, g.title), words(48.0, SERIF, c.ink))
         if chore != .Remove && chore != .Uninstall && chore != .Restore { prose(mut v, "game", g.title, words(14.0, REGULAR, c.soft)) }
+        if chore == .Edit || chore == .Saves || chore == .Move { v.spacer("air", .Fill, .Fixed(2.0)) }
         match chore {
             .None => {},
             .Remove => removing(s, g, mut v, c),

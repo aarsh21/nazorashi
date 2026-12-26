@@ -22,7 +22,7 @@ pub fn typing(v: ui.View<Msg>, s: S, key: str, text: str, style: ui.Style) -> ui
     if v.scope_id().child(key) == s.composing { eastward(style) } else { fitting(text, style) }
 }
 
-pub fn button_in(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, h: f32, style: ui.Style, move msg: Msg) {
+priv fn pressable(mut v: ui.View<Msg>, c: Ink, key: str, w: ui.Sizing, h: f32, style: ui.Style, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
     let id = v.scope_id().child(key)
     let sink = v.spring("press-$key", if id == c.held { 1.0 } else { 0.0 }, ui.motion.LEAD)
     let ringed = id == c.focused
@@ -35,13 +35,59 @@ pub fn button_in(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing,
             radius: if ringed { style.radius - RING } else { style.radius }, ..style
         })
         let side = if w is .Hug { style.pad.left - in_x } else { 0.0 }
-        v.row("face", ui.Box { w: if w is .Hug { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0), style: face }) { mut v =>
-            let said = v.style(fitting(text, ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true }))
-            v.text_box("text", text, .Hug, .Hug, said)
-        }
+        v.row("face", ui.Box { w: if w is .Hug { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(side, 0.0), style: face }) { mut v => body(mut v) }
     }
     v.on_key(.Enter, ui.Mods {}, msg.clone())
     v.on_key(.Space, ui.Mods {}, move msg)
+}
+
+pub fn button_in(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, h: f32, style: ui.Style, move msg: Msg) {
+    pressable(mut v, c, key, w, h, style, move msg) { mut v =>
+        let said = v.style(fitting(text, ui.Style { font: style.font, color: style.color, hover_color: style.hover_color, inherit_hover: true }))
+        v.text_box("text", text, .Hug, .Hug, said)
+    }
+}
+
+const STAR: f32 = 18.0
+
+priv fn star_points(size: f32) -> Vec<ui.canvas.Pt> {
+    let out: Vec<ui.canvas.Pt> = []
+    for i in 0..10u64 {
+        let reach = size * if i % 2 == 0 { 0.44 } else { 0.20 }
+        let turn = i.to_f32() * std.f32.PI / 5.0
+        out.push(ui.canvas.Pt.new(size * 0.5 + std.f32.sin(turn) * reach, size * 0.53 - std.f32.cos(turn) * reach))
+    }
+    out
+}
+
+priv fn star(mut v: ui.View<Msg>, ink: ui.Color, full: bool) {
+    let all = star_points(STAR)
+    let middle = ui.canvas.Pt.new(STAR * 0.5, STAR * 0.53)
+    v.canvas_static("star", ui.Size { w: STAR, h: STAR }) { mut p =>
+        for i in 0..all.len() {
+            let next = all[(i + 1) % all.len()]
+            if full { p.tri_solid(middle, all[i], next, ink, 0) }
+            p.line(all[i], next, ui.canvas.StrokeStyle { width: 1.4, ink, caps: ui.CAP_ROUND })
+        }
+    }
+}
+
+pub fn star_button(mut v: ui.View<Msg>, c: Ink, on: bool) {
+    pressable(mut v, c, "fav", .Fixed(36.0), 36.0, line_style(c), .Favorite) { mut v => star(mut v, if on { c.trace } else { c.ink }, on) }
+    v.describe(0, if on { "Remove from favorites" } else { "Add to favorites" })
+}
+
+pub fn tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
+    let look = v.style(ui.Style { radius: 5.0, bg: .Some(if on { c.trace } else { ui.Color.clear() }), border_w: if on { 0.0 } else { 1.5 }, border: .Some(c.soft) })
+    v.stack("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: look }) { mut v =>
+        v.decorative()
+        if !on { return }
+        v.canvas_static("on", ui.Size { w: 18.0, h: 18.0 }) { mut p =>
+            let line = ui.canvas.StrokeStyle { width: 1.8, ink: c.on_trace, caps: ui.CAP_ROUND }
+            p.line(ui.canvas.Pt.new(5.0, 9.4), ui.canvas.Pt.new(7.8, 12.2), line)
+            p.line(ui.canvas.Pt.new(7.8, 12.2), ui.canvas.Pt.new(13.0, 6.2), line)
+        }
+    }
 }
 
 pub fn button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, h: f32, style: ui.Style, move msg: Msg) { button_in(mut v, c, key, text, .Hug, h, style, move msg) }
@@ -118,12 +164,19 @@ priv fn games(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-pub fn thumb(s: S, g: Game, mut v: ui.View<Msg>, size: f32, over: bool) {
-    let image = s.picture("cover-${g.id}")
+pub fn thumb(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, size: f32, over: bool) {
+    let image = s.picture(thumb_key(g.id))
     let look = v.style(ui.Style { radius: 4.0, clip_children: true, overlay: over, blocks_input: false, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
     v.stack("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: look }) { mut v =>
         let top = v.style(ui.Style { radius: 4.0, overlay: over, blocks_input: false })
-        if !image.is_none() { v.image_styled("art", ui.Size { w: size, h: size * 1.5 }, image, top) }
+        if image.is_none() {
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()), overlay: over, blocks_input: false })
+            v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets.all(size * 0.2), style: v.style(ui.Style { overlay: over, blocks_input: false }) }) { mut v =>
+                v.rect("sun", ui.Box { w: .Fixed(size * 0.3), h: .Fixed(size * 0.3), style: sun })
+            }
+        } else { v.image_styled("art", ui.Size { w: size, h: size * 1.5 }, image, top) }
+        let edge = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(c.rule), overlay: over, blocks_input: false })
+        v.rect("edge", ui.Box { w: .Fixed(size), h: .Fixed(size), style: edge })
     }
 }
 
@@ -135,7 +188,7 @@ priv fn game_line(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     v.row(g.id, ui.Box { h: .Fixed(LINE), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: row }) { mut v =>
         v.on_click(.Visit { id: g.id.clone() })
         v.describe(if open { ui.SELECTED } else { 0 }, if s.is_running(g.id) { "${g.title}, playing now" } else { "" })
-        thumb(s, g, mut v, 20.0, false)
+        thumb(s, g, mut v, c, 20.0, false)
         let name = v.style(fitting(g.title, ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.0, if open || near { MEDIUM } else { REGULAR }, if open || near { c.ink } else { c.soft }) }))
         v.text_box("name", g.title, .Fill, .Fixed(18.0), name)
         if s.is_running(g.id) {
@@ -182,19 +235,19 @@ const STEPS: u64 = 16
 
 priv fn shaped(t: f32) -> f32 { 1.0 - t * t * (3.0 - 2.0 * t) }
 
-pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, c: Ink, flip: bool) {
+pub fn veil(mut v: ui.View<Msg>, key: str, size: f32, most: f32, vertical: bool, c: Ink, flip: bool, dark: bool) {
     let each = std.f32.ceil(size / STEPS.to_f32() / 2.0) * 2.0
     let box = if vertical { ui.Box { h: .Fixed(each * STEPS.to_f32()) } } else { ui.Box { w: .Fixed(each * STEPS.to_f32()), h: .Fill } }
-    if vertical { v.col(key, box) { mut v => veil_steps(mut v, each, most, vertical, c, flip) } } else { v.row(key, box) { mut v => veil_steps(mut v, each, most, vertical, c, flip) } }
+    if vertical { v.col(key, box) { mut v => veil_steps(mut v, each, most, vertical, c, flip, dark) } } else { v.row(key, box) { mut v => veil_steps(mut v, each, most, vertical, c, flip, dark) } }
 }
 
-priv fn veil_steps(mut v: ui.View<Msg>, each: f32, most: f32, vertical: bool, c: Ink, flip: bool) {
+priv fn veil_steps(mut v: ui.View<Msg>, each: f32, most: f32, vertical: bool, c: Ink, flip: bool, dark: bool) {
     for i in 0..STEPS {
         let a = i.to_f32() / STEPS.to_f32()
         let b = (i + 1).to_f32() / STEPS.to_f32()
         let from = most * shaped(if flip { 1.0 - a } else { a })
         let to = most * shaped(if flip { 1.0 - b } else { b })
-        let id = v.style(wash(ui.Color.with_alpha(c.paper, from), ui.Color.with_alpha(c.paper, to), vertical))
+        let id = v.style(wash(veiled(c.paper, from, dark), veiled(c.paper, to, dark), vertical))
         let box = if vertical { ui.Box { h: .Fixed(each), style: id } } else { ui.Box { w: .Fixed(each), h: .Fill, style: id } }
         if vertical { v.col_ix(i, box) { mut _v => {} } } else { v.row_ix(i, box) { mut _v => {} } }
     }

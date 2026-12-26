@@ -87,6 +87,11 @@ pub fn wash(from: ui.Color, to: ui.Color, vertical: bool) -> ui.Style {
     ui.Style { gradient: .Some(ui.Gradient { from, to, vertical }) }
 }
 
+pub fn veiled(paper: ui.Color, part: f32, dark: bool) -> ui.Color {
+    let clear = 1.0 - part
+    ui.Color.with_alpha(paper, if dark { 1.0 - clear * clear } else { part * part })
+}
+
 pub fn words(size: f32, face: u8, color: ui.Color) -> ui.Style {
     ui.Style { font: ui.Font.sized(size, face), color: .Some(color) }
 }

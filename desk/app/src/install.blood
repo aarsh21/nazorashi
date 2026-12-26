@@ -498,14 +498,6 @@ pub fn size_words(bytes: u64) -> str {
     "${(bytes + 999) / 1000} kB"
 }
 
-priv fn tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
-    let look = v.style(ui.Style { radius: 5.0, bg: .Some(if on { c.trace } else { ui.Color.clear() }), border_w: if on { 0.0 } else { 1.5 }, border: .Some(c.soft) })
-    v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v =>
-        v.decorative()
-        if on { label(mut v, "on", "✓", words(12.0, BOLD, c.on_trace)) }
-    }
-}
-
 priv fn find_cover(s: S, f: Find, mut v: ui.View<Msg>) {
     let look = v.style(ui.Style { radius: 4.0, clip_children: true, ..wash(sky_of(f.title), ground_of(f.title), true) })
     v.stack("thumb", ui.Box { w: .Fixed(28.0), h: .Fixed(42.0), style: look }) { mut v =>
@@ -513,6 +505,9 @@ priv fn find_cover(s: S, f: Find, mut v: ui.View<Msg>) {
         if !image.is_none() {
             let round = v.style(ui.Style { radius: 4.0 })
             v.image_styled("art", ui.Size { w: 28.0, h: 42.0 }, image, round)
+        } else {
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
+            v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets.all(6.0) }) { mut v => v.rect("sun", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: sun }) }
         }
     }
 }
@@ -556,10 +551,9 @@ priv fn computer(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
     if s.install.scanning { return }
     v.col("none", ui.Box { gap: 14.0, pad: ui.Insets.xy(GUTTER, 16.0) }) { mut v =>
-        if !s.install.fail.is_empty() {
-            let look = v.style(fitting(s.install.fail, words(14.0, REGULAR, c.soft)))
-            v.text_box("why", s.install.fail, .Fill, .Hug, look)
-        }
+        let why = if s.install.fail.is_empty() { "Games already in your library are left out." } else { s.install.fail.clone() }
+        let look = v.style(fitting(why, words(14.0, REGULAR, c.soft)))
+        v.text_box("why", why, .Fixed(std.num.min(add_width(s), FORM_W)), .Hug, look)
         act(mut v, c, "again", if s.install.fail.is_empty() { "Look again" } else { "Try again" }, line_style(c), .Look)
     }
 }
@@ -606,8 +600,7 @@ priv fn setup_pick(s: S, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("setup", ui.Box { h: .Fill }) { mut v =>
-        let wide = if s.install.running.is_empty() && !s.install.setup.ended && s.install.setup.path.is_empty() { add_width(s) } else { std.num.min(add_width(s), FORM_W) }
-        v.col("body", ui.Box { w: .Fixed(wide + GUTTER * 2.0), gap: 6.0, pad: ui.Insets { left: GUTTER - 12.0, top: 8.0, right: GUTTER - 12.0, bottom: 32.0 } }) { mut v =>
+        v.col("body", ui.Box { w: .Fixed(std.num.min(add_width(s), FORM_W) + GUTTER * 2.0), gap: 6.0, pad: ui.Insets { left: GUTTER - 12.0, top: 8.0, right: GUTTER - 12.0, bottom: 32.0 } }) { mut v =>
             if !s.install.running.is_empty() { setup_going(s, mut v, c) }
             else if s.install.setup.ended { setup_ending(s, mut v, c) }
             else if !s.install.programs.is_empty() {

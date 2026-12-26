@@ -1,7 +1,12 @@
 namespace desk
 
 const THUMBS: u64 = 10
+const SHOT_LANES: u64 = 5
 const SHOT_GAP: f32 = 8.0
+const FACTS_WIDE: f32 = 290.0
+const STORY_GAP: f32 = 48.0
+const STORY_MOST: f32 = 960.0
+const PROSE_MOST: f32 = 620.0
 
 pub enum PageMsg { Refresh, Rate, Ratings, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
 pub enum PageTag { Opened, Details { appid: str }, Manage { tag: ManageTag } }
@@ -93,7 +98,6 @@ pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) 
 }
 
 const FACT_ROW: f32 = 30.0
-const FACT_ROWS: u64 = 10
 
 struct Fact {
     name: str
@@ -136,53 +140,59 @@ priv fn facts(mut v: ui.View<Msg>, c: Ink, all: Vec<Fact>, w: ui.Sizing) {
     }
 }
 
-priv fn shots_height(full: f32, lanes: u64) -> f32 {
-    let wide = if full > 1400.0 { 1400.0 } else { full }
-    let n = lanes.to_f32()
-    std.f32.floor(((wide - 12.0 - SHOT_GAP * (n - 1.0)) * 9.0 / 16.0 + n * 4.0 * SHOT_GAP / 5.0) / (1.0 + n / 5.0))
-}
+priv fn shot_small(full: f32) -> f32 { std.f32.floor((full - SHOT_GAP * (SHOT_LANES - 1).to_f32()) / SHOT_LANES.to_f32()) }
 
-priv fn shot_frame(mut v: ui.View<Msg>, c: Ink, radius: f32) -> ui.StyleId { v.style(ui.Style { bg: .Some(c.press), radius, clip_children: true }) }
+priv fn shot_wide(full: f32) -> f32 { (shot_small(full) + SHOT_GAP) * SHOT_LANES.to_f32() - SHOT_GAP }
 
-priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, full: f32) {
-    let gap = SHOT_GAP
-    let lanes: u64 = if all.len() > 5 { 2 } else { 1 }
-    let ratio: f32 = 16.0 / 9.0
-    let h = shots_height(full, lanes)
-    let small = (h - 4.0 * gap) / 5.0
-    let w = h * ratio
+priv fn shot_tall(wide: f32) -> f32 { std.f32.floor(wide * 9.0 / 16.0) }
+
+priv fn shots_height(full: f32, n: u64) -> f32 { shot_tall(shot_wide(full)) + ((n + SHOT_LANES - 1) / SHOT_LANES).to_f32() * (shot_tall(shot_small(full)) + SHOT_GAP) }
+
+priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, room: f32) {
+    let small = shot_small(room)
+    let full = shot_wide(room)
     let on = if s.page.shot < all.len() { s.page.shot } else { 0 }
     let snap: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }
-    v.row("shots", ui.Box { gap: 12.0 }) { mut v =>
-        let frame = shot_frame(mut v, c, 12.0)
-        v.stack("big", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
-            let name = all[on].clone()
+    v.col("shots", ui.Box { w: .Fixed(full), h: .Fixed(shots_height(room, all.len())), gap: SHOT_GAP }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(c.press), radius: 12.0, clip_children: true })
+        v.stack("big", ui.Box { w: .Fixed(full), h: .Fixed(shot_tall(full)), style: frame }) { mut v =>
             for large in [false, true] {
-                let key = dc_shot_file(name, large)
+                let key = dc_shot_file(all[on], large)
                 let image = s.picture(key)
-                let fade = v.style(ui.Style { fade_enter: true, radius: 12.0, transition: snap })
-                if !image.is_none() { v.image_styled(key, ui.Size { w, h }, image, fade) }
+                let fade = v.style(ui.Style { fade_enter: large, radius: 12.0, transition: snap })
+                if !image.is_none() { v.image_styled(key, ui.Size { w: full, h: shot_tall(full) }, image, fade) }
             }
+            let edge = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(c.rule) })
+            v.rect("edge", ui.Box { w: .Fixed(full), h: .Fixed(shot_tall(full)), style: edge })
         }
-        for lane in 0..lanes {
-            v.col_ix(lane, ui.Box { w: .Fixed(small * ratio), gap }) { mut v =>
-                for row in 0..5 {
-                    let at = row * lanes + lane
-                    if at >= all.len() { continue }
-                    let image = s.picture(dc_shot_file(all[at], false))
-                    let look = v.style(ui.Style {
-                        bg: .Some(c.press), radius: 7.0, clip_children: true, border_w: 2.5,
-                        border: .Some(if at == on { c.trace } else { ui.Color.clear() }), hover_border: .Some(if at == on { c.trace } else { c.soft }),
-                        transition: snap,
-                    })
-                    v.stack(all[at], ui.Box { w: .Fixed(small * ratio), h: .Fixed(small), style: look }) { mut v =>
-                        v.on_click(.Page { msg: .Shot { at } })
-                        let fade = v.style(ui.Style { fade_enter: true, radius: 7.0, transition: .Curve(ui.motion.SETTLE.enter) })
-                        if !image.is_none() { v.image_styled("art", ui.Size { w: small * ratio, h: small }, image, fade) }
-                    }
+        for row in 0..(all.len() + SHOT_LANES - 1) / SHOT_LANES {
+            v.row_ix(row, ui.Box { gap: SHOT_GAP }) { mut v =>
+                for lane in 0..SHOT_LANES {
+                    let at = row * SHOT_LANES + lane
+                    if at < all.len() { shot_choice(s, mut v, c, all[at], at, at == on, small) }
                 }
             }
         }
+    }
+}
+
+priv fn shot_choice(s: S, mut v: ui.View<Msg>, c: Ink, name: str, at: u64, on: bool, w: f32) {
+    let h = shot_tall(w)
+    let image = s.picture(dc_shot_file(name, false))
+    let ground = v.style(ui.Style { bg: .Some(c.press), radius: 7.0, clip_children: true })
+    v.stack(name, ui.Box { w: .Fixed(w), h: .Fixed(h), style: ground }) { mut v =>
+        let id = v.scope_id()
+        v.on_click(.Page { msg: .Shot { at } })
+        v.describe(if on { ui.SELECTED } else { 0 }, "Screenshot ${at + 1}")
+        let fade = v.style(ui.Style { fade_enter: true, radius: 7.0, transition: .Curve(ui.motion.SETTLE.enter) })
+        if !image.is_none() { v.image_styled("art", ui.Size { w, h }, image, fade) }
+        let clear = ui.Color.clear()
+        let (line, inside) = if id == c.focused { (c.focus, c.paper) } else if on { (c.trace, c.paper) } else { (clear, clear) }
+        let quick: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.LEAD.enter) }
+        let gap = v.style(ui.Style { radius: 7.0, border_w: 4.0, border: .Some(inside), hover_border: .Some(c.paper), inherit_hover: true, transition: quick })
+        let ring = v.style(ui.Style { radius: 7.0, border_w: 2.5, border: .Some(line), hover_border: .Some(if line == clear { c.soft } else { line }), inherit_hover: true, transition: quick })
+        v.rect("gap", ui.Box { w: .Fixed(w), h: .Fixed(h), style: gap })
+        v.rect("ring", ui.Box { w: .Fixed(w), h: .Fixed(h), style: ring })
     }
 }
 
@@ -192,14 +202,16 @@ priv fn page_lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
         v.col("words", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: GUTTER, top: 16.0, right: GUTTER, bottom: 20.0 } }) { mut v =>
             v.row("leave", ui.Box {}) { mut v => button(mut v, c, "back", "← Library", 32.0, line_style(c), .Back) }
             v.space()
-            let name = v.style(fitting(g.title, words(title_size(g.title, s.wide, if s.wide < 1000.0 { 60.0 } else { 80.0 }), SERIF, c.ink)))
-            v.text_box("title", g.title, .Fill, .Hug, name)
+            let room = title_room(s.wide)
+            let look = fitting(g.title, words(title_size(g.title, room, if s.wide < 1000.0 { 60.0 } else { 80.0 }), SERIF, c.ink))
+            let name = v.style(look)
+            v.text_box("title", g.title, .Fixed(balanced(v.measure_text(g.title, look.font), room)), .Hug, name)
             v.describe(0, SAYS_HEADING)
             label(mut v, "meta", meta_of(s, g), words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(8.0))
             v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 play_button(s, g, mut v, c)
-                star_button(g, mut v, c)
+                star_button(mut v, c, g.favorite)
             }
         }
     }
@@ -219,21 +231,30 @@ priv fn rating(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, w: ui.Sizing) {
-    v.col("about", ui.Box { w, gap: 12.0 }) { mut v =>
+priv fn unmatched(s: S, g: Game) -> bool { g.appid.is_empty() && s.settings.online_art }
+
+priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, wide: f32) {
+    v.col("about", ui.Box { w: .Fixed(wide), gap: 12.0 }) { mut v =>
         if info is .Some(d) {
             let look = v.style(fitting(d.about, words(16.0, REGULAR, c.ink)))
-            if !d.about.is_empty() { v.text_box("text", d.about, .Fill, .Hug, look) }
+            if !d.about.is_empty() { v.text_box("text", d.about, .Fixed(std.num.min(wide, PROSE_MOST)), .Hug, look) }
             return
         }
         let look = v.style(words(14.0, REGULAR, c.soft))
         if s.page.failed {
             v.text_box("failed", "Steam's details for this game couldn't be loaded.", .Fill, .Hug, look)
             button(mut v, c, "again", "Try again", 32.0, line_style(c), .Page { msg: .Refresh })
-        } else if g.appid.is_empty() && s.settings.online_art {
+        } else if unmatched(s, g) {
             v.text_box("unmatched", "This title hasn't been found on Steam, so there is no description or screenshots.", .Fill, .Hug, look)
             button(mut v, c, "rename", "Edit title", 32.0, line_style(c), .Page { msg: .Manage { msg: .Open { chore: .Edit } } })
         }
+    }
+}
+
+priv fn telling(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, all: Vec<str>, w: f32) {
+    v.col("telling", ui.Box { w: .Fixed(w), gap: 24.0 }) { mut v =>
+        about(s, g, mut v, c, info, w)
+        if !all.is_empty() { shots(s, mut v, c, all, w) } else if s.page.open == g.id && s.page.waiting { v.spacer("shots-room", .Fill, .Fixed(shots_height(w, THUMBS))) }
     }
 }
 
@@ -253,21 +274,23 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
             rating(s, g, mut v, c)
             let known = own_facts(s, g)
             if info is .Some(d) { for f in steam_facts(d) { known.push(f.clone()) } }
-            let expecting = mine && (s.page.waiting || info.is_some())
-            let room = if expecting { FACT_ROW * FACT_ROWS.to_f32() } else { 0.0 }
-            if wide < 760.0 {
-                v.col("story", ui.Box { gap: 20.0, min_h: room }) { mut v =>
-                    facts(mut v, c, known, .Fill)
-                    about(s, g, mut v, c, info, .Fill)
+            let waiting = mine && s.page.waiting
+            let told = waiting || info.is_some() || s.page.failed || unmatched(s, g)
+            let beside = wide >= 760.0
+            let main = if beside { std.num.min(wide - FACTS_WIDE - STORY_GAP, STORY_MOST) } else { wide }
+            let all = if mine { page_shots(s) } else { Vec<str>.new() }
+            if !told { facts(mut v, c, known, .Fixed(std.num.min(wide, STORY_MOST))) }
+            else if beside {
+                v.row("story", ui.Box { gap: STORY_GAP }) { mut v =>
+                    telling(s, g, mut v, c, info, all, main)
+                    facts(mut v, c, known, .Fixed(FACTS_WIDE))
                 }
             } else {
-                v.row("story", ui.Box { gap: 48.0, min_h: room }) { mut v =>
-                    facts(mut v, c, known, .Fixed(360.0))
-                    about(s, g, mut v, c, info, .Fixed(if wide - 408.0 > 620.0 { 620.0 } else { wide - 408.0 }))
+                v.col("story", ui.Box { gap: 28.0 }) { mut v =>
+                    telling(s, g, mut v, c, info, all, main)
+                    facts(mut v, c, known, .Fill)
                 }
             }
-            let all = if mine { page_shots(s) } else { Vec<str>.new() }
-            if !all.is_empty() { shots(s, mut v, c, all, wide) } else if mine && s.page.waiting { v.spacer("shots-room", .Fill, .Fixed(shots_height(wide, 2))) }
         }
     }
 }

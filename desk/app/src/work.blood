@@ -48,6 +48,26 @@ priv fn cut(source: image.Image, w: u32, h: u32) -> image.Image {
     image.Image { w: cw.to_u32(), h: ch.to_u32(), pixels: std.bytes.Bytes.into_vec(move out) }
 }
 
+const THUMB_WIDE: u32 = 44
+const THUMB_TALL: u32 = 66
+
+pub fn thumb_key(id: str) -> str { "thumb-$id" }
+
+priv fn thumb_of(rep: Rep) -> Option<Rep> {
+    let .Picture { key, w, h, pixels } = rep else { return .None }
+    if !key.starts_with("cover-") || w <= THUMB_WIDE { return .None }
+    let .Some(small) = (try image.resample(image.Image { w, h, pixels: pixels.clone() }, THUMB_WIDE, THUMB_TALL, .Lanczos)).ok() else { return .None }
+    .Some(.Picture { key: thumb_key(key["cover-".len()..key.len()]), w: small.w, h: small.h, pixels: small.pixels.clone() })
+}
+
+test "a cover also gives a small picture for lists" {
+    let pixels: Vec<u8> = []
+    for _ in 0u64..46464 { pixels.push(200) }
+    let cover = Rep.Picture { key: "cover-g1", w: 88, h: 132, pixels }
+    assert thumb_of(cover) is .Some(.Picture { key, w, h, pixels }) && key == thumb_key("g1") && w == 44 && h == 66 && pixels.len() == 44 * 66 * 4
+    assert thumb_of(.Picture { key: "hero-g1", w: 88, h: 132, pixels: [] }).is_none() && thumb_of(.Picture { key: "cover-g1", w: 0, h: 0, pixels: [] }).is_none()
+}
+
 priv fn picture(key: str, path: str, w: u32, h: u32) -> Rep needs { std.sys.Fs } {
     let none = Rep.Picture { key: key.clone(), w: 0, h: 0, pixels: [] }
     let .Some(bytes) = (try std.sys.Fs.read(path)).ok() else { return none }
@@ -164,7 +184,11 @@ priv fn perform(dir: str, home: str, cache: str, move req: Req, outbox: std.sync
         .FitJob { token, source, folder, progress, stop, options, expect, resume } => fit_job_work(dir, home, token, move source, move folder, move progress, move stop, move options, move expect, resume, outbox, bell),
         .FitStop { path, token } => fit_stop_work(home, path, token),
         .FitSave { text } => fit_save_work(home, text),
-        .Picture { key, path, w, h } => picture(key, path, w, h),
+        .Picture { key, path, w, h } => {
+            let whole = picture(key, path, w, h)
+            if thumb_of(whole) is .Some(small) { report(small.clone(), outbox, bell) }
+            whole
+        },
         .Tool { tag, args } => tool(dir, move tag, args),
         .Read { tag, path } => Rep.Said { tag: move tag, ok: true, out: read_note(path), wrong: "" },
         .Open { tag, args } => open(move tag, args),

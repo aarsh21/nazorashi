@@ -11,46 +11,23 @@ priv fn fit_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
     if style.font.face == SERIF { v.describe(0, SAYS_HEADING) }
 }
 
-priv fn fit_field(c: Ink, mono: bool) -> ui.Style {
-    ringed(c, ui.Style {
-        bg: .Some(c.press), color: .Some(c.ink), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0),
-        font: if mono { ui.Font.sized(12.5, MONO) } else { ui.Font.sized(14.0, REGULAR) },
-    })
-}
-
 priv fn fit_rule(mut v: ui.View<Msg>, c: Ink) {
     let line = v.style(ui.Style { bg: .Some(c.rule) })
     v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
 }
 
-priv fn fit_tick(mut v: ui.View<Msg>, c: Ink, on: bool) {
-    let look = v.style(ui.Style {
-        radius: 5.0, bg: .Some(if on { c.trace } else { ui.Color.clear() }),
-        border_w: if on { 0.0 } else { 1.5 }, border: .Some(c.soft),
-    })
-    v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: look }) { mut v =>
-        v.decorative()
-        if on { label(mut v, "on", "✓", words(12.0, BOLD, c.on_trace)) }
-    }
-}
-
 priv fn fit_cover(s: S, mut v: ui.View<Msg>, c: Ink, i: u64, w: f32) {
     let g = s.fit.listings[i]
     let here = i == s.fit.listing_at
-    let frame = v.style(ui.Style {
-        radius: 13.0, squircle: true, pad: ui.Insets.all(5.0), border_w: 2.0,
-        border: .Some(if here { c.trace } else { ui.Color.clear() }),
-        hover_border: .Some(if here { c.trace } else { c.rule }), pressed_border: .Some(c.focus),
-    })
-    v.col(g.url, ui.Box { w: .Fixed(w + 10.0), gap: 7.0, style: frame }) { mut v =>
+    v.col(g.url, ui.Box { w: .Fixed(w + COVER_RIM * 2.0), gap: 3.0 }) { mut v =>
         v.on_click(.Fit { msg: .Open { at: i } })
         v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Open { at: i } })
         let title = fit_game_title(g.title)
-        art(mut v, "cover", title, s.picture(fit_cover_key(g.url)), w, w * 1.5, 9.0)
-        v.row("caption", ui.Box { h: .Fixed(39.0), gap: 8.0 }) { mut v =>
+        cover(mut v, c, title, s.picture(fit_cover_key(g.url)), w, here)
+        v.row("caption", ui.Box { h: .Fixed(39.0), gap: 8.0, pad: ui.Insets.xy(COVER_RIM, 0.0) }) { mut v =>
             if g.rank > 0 { label(mut v, "rank", "#${g.rank}", words(13.0, MONO_MEDIUM, c.soft)) }
             v.col("words", ui.Box { gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                let name = v.style(fitting(title, caption_style(c, here)))
                 v.text_box("title", title, .Fill, .Fixed(if g.rank > 0 { 38.0 } else { 19.0 }), name)
                 if g.rank == 0 {
                     let size = v.style(words(12.0, MONO, c.soft))
@@ -87,7 +64,7 @@ priv fn fit_search(s: S, f: FitState, mut v: ui.View<Msg>, c: Ink) {
         }
     }
     v.row("search", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 8.0) }) { mut v =>
-        let look = v.style(typing(v, s, "query", f.query, fit_field(c, false)))
+        let look = v.style(typing(v, s, "query", f.query, field_style(c, f.query.is_empty(), REGULAR)))
         let hint = match f.period {
             "" => "Search all FitGirl games",
             "month" => "Search this month’s top 50",
@@ -137,9 +114,12 @@ priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
     let w: f32 = if s.wide < 820.0 { 136.0 } else { 176.0 }
     v.row("game", ui.Box { gap: 24.0 }) { mut v =>
-        art(mut v, "cover", f.title, s.picture(fit_cover_key(f.selected)), w, w * 1.5, 9.0)
+        art(mut v, c, "cover", f.title, s.picture(fit_cover_key(f.selected)), w, w * 1.5, COVER_RADIUS)
         v.col("details", ui.Box { gap: 12.0 }) { mut v =>
-            fit_text(mut v, "name", f.title, words(if s.wide < 820.0 { 34.0 } else { 42.0 }, SERIF, c.ink))
+            let look = fitting(f.title, words(if s.wide < 820.0 { 34.0 } else { 42.0 }, SERIF, c.ink))
+            let room = s.wide - GUTTER * 2.0 - w - 24.0
+            v.text_box("name", f.title, .Fixed(balanced(v.measure_text(f.title, look.font), room)), .Hug, v.style(look))
+            v.describe(0, SAYS_HEADING)
             if f.detail is .Some(d) {
                 if !d.genre.is_empty() { fit_text(mut v, "genre", d.genre, words(14.0, REGULAR, c.soft)) }
                 v.row("sizes", ui.Box { gap: 18.0 }) { mut v =>
@@ -157,7 +137,13 @@ priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
         }
     }
     if f.detail is .Some(d) {
-        if !d.description.is_empty() { fit_text(mut v, "description", d.description, words(14.0, REGULAR, c.ink)) }
+        v.col("description", ui.Box { w: .Fixed(std.num.min(s.wide - GUTTER * 2.0, PROSE_MOST)), gap: 12.0 }) { mut v =>
+            let n: u64 = 0
+            for part in d.description.split("\n") {
+                if !part.trim().is_empty() { fit_text(mut v, "part-$n", part.trim(), words(15.0, REGULAR, c.ink)) }
+                n += 1
+            }
+        }
         fit_shots(s, mut v, c, d.screens)
     }
 }
@@ -180,7 +166,7 @@ priv fn fit_peers(f: FitState, mut v: ui.View<Msg>, c: Ink) {
         v.on_key(.Space, ui.Mods {}, .Fit { msg: .Agree })
         v.on_key(.Enter, ui.Mods {}, .Fit { msg: .Agree })
         v.describe(if f.agree { ui.CHECKED } else { 0 }, SAYS_SWITCH)
-        fit_tick(mut v, c, f.agree)
+        tick(mut v, c, f.agree)
         label(mut v, "confirm", "I have permission to download and share these files.", words(14.0, MEDIUM, c.ink))
     }
     if f.agree {
@@ -197,7 +183,7 @@ priv fn fit_file(mut v: ui.View<Msg>, c: Ink, file: FitChoice, here: bool) {
             v.on_key(.Enter, ui.Mods {}, .Fit { msg: .File { index: file.index } })
             v.on_key(.Space, ui.Mods {}, .Fit { msg: .File { index: file.index } })
             v.describe(if file.selected { ui.CHECKED } else { 0 }, SAYS_SWITCH)
-            fit_tick(mut v, c, file.selected)
+            tick(mut v, c, file.selected)
         } else { v.spacer("indent", .Fixed(18.0), .Fixed(18.0)) }
         let path = v.style(fitting(file.path, words(12.5, MONO, if file.selected { c.ink } else { c.soft })))
         v.text_box("path", file.path, .Fill, .Fixed(18.0), path)
@@ -219,7 +205,7 @@ priv fn fit_auto_choice(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.on_key(.Enter, ui.Mods {}, .Fit { msg: .AutoInstall })
         v.on_key(.Space, ui.Mods {}, .Fit { msg: .AutoInstall })
         v.describe(if on { ui.CHECKED } else { 0 }, SAYS_SWITCH)
-        fit_tick(mut v, c, on)
+        tick(mut v, c, on)
         v.col("choice", ui.Box { gap: 4.0 }) { mut v =>
             label(mut v, "title", "Install after download and add to library", words(14.0, SEMIBOLD, c.ink))
             fit_text(mut v, "trust", "Only choose this if you trust the installer. It runs with default options in Wine and can access your files.", words(13.0, REGULAR, c.soft))
@@ -231,7 +217,7 @@ priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
     v.row("destination", ui.Box { gap: 16.0, align: .Center }) { mut v =>
         v.text_box("name", "Download to", .Fixed(84.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
-        let look = v.style(typing(v, s, "folder", f.destination, fit_field(c, true)))
+        let look = v.style(typing(v, s, "folder", f.destination, field_style(c, f.destination.is_empty(), MONO)))
         v.field("folder", "Absolute folder path", f.destination, ui.FieldSpec { h: .Fixed(36.0), style: look }) { move text => .Fit { msg: .Destination { text: move text } } }
     }
     v.row("limit", ui.Box { gap: 16.0, align: .Center }) { mut v =>
@@ -328,7 +314,7 @@ pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
                 }
                 if f.screen == .Done {
                     fit_button(mut v, c, "games", "Browse FitGirl", 132.0, line_style(c), .Reset)
-                } else if f.screen != .Browse && f.screen != .Download && !f.finding && !f.resolving { fit_button(mut v, c, "back", "Back", 68.0, line_style(c), .Back) }
+                } else if f.screen != .Browse && f.screen != .Download && !f.finding && !f.resolving { button(mut v, c, "back", "← Back", 32.0, line_style(c), .Fit { msg: .Back }) }
                 if f.screen != .Browse && f.screen != .Detail { fit_text(mut v, "title", f.title, words(if s.wide < 820.0 { 32.0 } else { 40.0 }, SERIF, c.ink)) }
                 if !f.fail.is_empty() { fit_text(mut v, "error", f.fail, words(14.0, REGULAR, c.bad)) }
                 match f.screen {
