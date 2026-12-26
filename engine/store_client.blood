@@ -25,8 +25,8 @@ struct ClientRun {
     seen: bool
 }
 
-fn store_client(game: Game) -> Option<StoreClient> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    if !game.launch.trim().is_empty() || !load_runtime_config(game.id)?.runner.is_empty() { return .None }
+fn store_client(game: Game, config: RuntimeConfig) -> Option<StoreClient> needs { std.sys.Env, std.sys.Fs } {
+    if !config.runner.is_empty() { return .None }
     if steam_client(game) is .Some(client) { return .Some(client) }
     heroic_client(game)
 }

@@ -920,9 +920,8 @@ struct GameLaunch {
     command: std.sys.Command
 }
 
-priv fn game_launch(game: Game, dir: str, prefix: str) -> GameLaunch
+priv fn launch_from_config(game: Game, dir: str, prefix: str, config: RuntimeConfig) -> GameLaunch
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    let config = load_runtime_config(game.id)?
     let windows = is_windows_path(game.path)
     let base = if windows {
         windows_base_command(game.path, config, dir, prefix)?
