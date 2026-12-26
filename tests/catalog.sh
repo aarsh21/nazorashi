@@ -187,4 +187,9 @@ before=$(wc -l < "$root/requests")
 "$app" covers "[\"$invalid_image\"]" | jq -e '. == [""]' >/dev/null
 test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
 test ! -e "$root/cache/nazorashi/covers/11111111111111111111111111111111.jpg"
+rm "$cover1"
+before=$(wc -l < "$root/requests")
+"$app" covers "[\"$cover1_url\",\"$invalid_image\",\"$cover2_url\",\"$cover1_url\",\"$invalid_image\"]" | jq -e --arg a "$cover1" --arg b "$cover2" '. == [$a,"",$b,$a,""]' >/dev/null
+test -f "$cover1"
+test "$(wc -l < "$root/requests")" -eq "$((before + 2))"
 echo 'Catalog search, filtering, pagination, browse, covers, caching, failure and desktop handoff passed.'

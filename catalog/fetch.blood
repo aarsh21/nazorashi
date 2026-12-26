@@ -107,18 +107,24 @@ fn cache_covers(urls: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env
     let dir = cache_dir()
     let slots: Vec<str> = []
     let requests: Vec<std.sys.Command> = []
-    let indices: Vec<u64> = []
+    let pending = Map.new<str, u64>()
+    let indices: Vec<Vec<u64>> = []
     let paths: Vec<str> = []
     for i in 0..urls.len() {
         slots.push("")
         let key = cover_key(urls[i])
         if dir.is_empty() || key.is_empty() { continue }
+        if pending.lookup(urls[i]) is .Some(index) {
+            indices[index].push(i)
+            continue
+        }
         let path = "$dir/$key"
         if cached_image(path) {
             slots[i] = path.clone()
         } else {
+            pending.insert(urls[i].clone(), requests.len())
             requests.push(request(urls[i], 3))
-            indices.push(i)
+            indices.push([i])
             paths.push(move path)
         }
     }
@@ -127,7 +133,7 @@ fn cache_covers(urls: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env
     for i in 0..replies.len() {
         if replies[i].status is .Code(0) && bounded_jpeg(replies[i].stdout) {
             std.sys.Fs.write_atomic(paths[i], replies[i].stdout) catch { std.sys.IoError { .. } => continue }
-            slots[indices[i]] = paths[i].clone()
+            for slot in indices[i] { slots[slot] = paths[i].clone() }
         }
     }
     slots
