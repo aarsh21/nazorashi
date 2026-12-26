@@ -260,7 +260,7 @@ priv fn look_again(mut s: S) {
 
 priv fn run_setup(mut s: S, window: bool) {
     let r = s.install.setup
-    if !r.known || !s.install.running.is_empty() || (!r.ended && !setup_wall(r.facts).is_empty()) { return }
+    if !r.known || r.checking_folder || !s.install.running.is_empty() || (!r.ended && !setup_wall(r.facts).is_empty()) { return }
     let own = window || (r.facts.kind == "linux" && !r.facts.quiet)
     let (path, options) = (r.path.clone(), setup_options(r, own))
     s.install.running = path.clone()
@@ -357,6 +357,7 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
         .Folder { text } => if s.install.setup.known && s.install.running.is_empty() {
             s.install.setup.typed = !text.trim().is_empty()
             s.install.setup.folder = move text
+            s.install.setup.checking_folder = true
             read_setup(mut s)
         },
         .Run => run_setup(mut s, false),
@@ -441,6 +442,7 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             if fill { s.install.setup.folder = short(s, f.folder) }
             s.install.setup.facts = f
             s.install.setup.known = true
+            s.install.setup.checking_folder = false
             if s.install.setup.auto_install {
                 let facts = s.install.setup.facts
                 if path == s.fit.setup && s.fit.installable() && facts.kind == "windows" && facts.bytes > 0 && s.install.total == 0 && setup_wall(facts).is_empty() && setup_doubt(facts).is_empty() {
@@ -693,6 +695,29 @@ pub fn install(s: S, mut v: ui.View<Msg>, c: Ink) {
             setup(s, mut v, c)
         }
     }
+}
+
+test "Linux install waits for inspection of the latest folder" {
+    let s = S { tab: .Install }
+    install_update(mut s, .Setup { path: "/d/setup.sh" })
+    install_answer(mut s, .Read { path: "/d/setup.sh", folder: "" }, true, "{\"kind\":\"linux\",\"folder\":\"/old\"}", "")
+    install_update(mut s, .Folder { text: "/g" })
+    install_update(mut s, .Folder { text: "/games" })
+    install_answer(mut s, .Read { path: "/d/setup.sh", folder: "/g" }, true, "{\"kind\":\"linux\",\"folder\":\"/g\"}", "")
+    install_update(mut s, .Run)
+    install_update(mut s, .Own)
+    install_update(mut s, .RowHere)
+    assert s.install.running.is_empty()
+    install_answer(mut s, .Read { path: "/d/setup.sh", folder: "/games" }, true, "{\"kind\":\"linux\",\"folder\":\"/games\"}", "")
+    install_update(mut s, .Run)
+    let starts: u64 = 0
+    for req in s.out {
+        if req is .Tool { args, .. } && args[1] == "install" {
+            assert args[4].contains("/games")
+            starts += 1
+        }
+    }
+    assert starts == 1
 }
 
 priv fn finished_setup() -> S {

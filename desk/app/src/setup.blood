@@ -68,6 +68,7 @@ pub struct SetupRun {
     pub facts: SetupFacts = SetupFacts {}
     pub folder: str = ""
     pub typed: bool = false
+    pub checking_folder: bool = false
     pub refused: str = ""
     pub window: bool = false
     pub progress: SetupProgress = SetupProgress {}
