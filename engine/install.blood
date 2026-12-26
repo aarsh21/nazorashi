@@ -447,13 +447,12 @@ test "damaged shortcuts are ignored" {
     let path = "C:\\Games\\Summit.exe"
     let size = 28 + path.len() + 1
     for n in [size, 28, 1, 0, 28, 0, 0] { for shift in 0u64..4u64 { link.push(((n >> (8 * shift)) & 255).to_u8()) } }
-    let info = link.slice(0, 76)
     let good: Vec<u8> = []
     for i in 0..76 { good.push(link[i]) }
     for i in 80..link.len() { good.push(link[i]) }
     for i in 0..path.len() { good.push(path.byte(i)) }
     good.push(0)
-    assert info.len() == 76 && link_target(good) == path
+    assert link_target(good) == path
     for cut in 0..good.len() { let _ = link_target([good[i] for i in 0..cut]) }
     for at in 76..104 {
         let bad = good.clone()

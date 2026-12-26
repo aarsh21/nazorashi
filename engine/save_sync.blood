@@ -139,11 +139,16 @@ fn sync_saves(id: str, moment: SyncMoment) needs { std.sys.Env, std.sys.Fs, std.
     let _ = try {
         let state = library_state_paths()?
         let .Some(meta) = library_find_meta(library_load_meta(state)?, id) else { return }
-        if !meta.auto || meta.saves.is_empty() || meta.remote.is_empty() { return }
-        let done: Result<(), EngineError> = try {
-            library_check_saves(state, meta)?
-            sync_now(state, meta, moment)?
-        }
-        if done is .Err(e) { sync_keep(state, id, SaveMark { note: e.text, ..sync_known(state, meta) })? }
+        sync_loaded(state, meta, moment)
     }
+}
+
+priv fn sync_loaded(state: LibraryState, meta: LibraryMeta, moment: SyncMoment)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    if !meta.auto || meta.saves.is_empty() || meta.remote.is_empty() { return }
+    let done: Result<(), EngineError> = try {
+        library_check_saves(state, meta)?
+        sync_now(state, meta, moment)?
+    }
+    if done is .Err(e) { let _ = try sync_keep(state, meta.id, SaveMark { note: e.text, ..sync_known(state, meta) }) }
 }

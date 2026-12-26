@@ -1,5 +1,10 @@
 namespace engine
 
+priv fn game_launch(game: Game, dir: str, prefix: str) -> GameLaunch
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    launch_from_config(game, dir, prefix, load_runtime_config(game.id)?)?
+}
+
 priv fn runtime_command(game: Game, dir: str, prefix: str) -> std.sys.Command
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     game_launch(game, dir, prefix)?.command

@@ -82,7 +82,7 @@ esac
 SH
 cat > "$root/xdg-open" <<'SH'
 #!/bin/sh
-test "$#" -eq 1
+test "$#" -eq 1 || exit 1
 printf '%s\n' "$1" > "$HOME/handoff"
 SH
 chmod +x "$root/curl" "$root/xdg-open"
@@ -132,8 +132,7 @@ printf '%s' "$details" | jq -e '(.description | contains("alert")) | not' >/dev/
 screen=$(printf '%s' "$details" | jq -r '.screens[0]')
 test -f "$screen"
 case "$screen" in "$root/cache/nazorashi/screens/"*) ;; *) exit 1 ;; esac
-! grep -q 'evil.example' "$root/requests"
-! grep -q 'http://i1.imageban.ru' "$root/requests"
+if grep -F -e 'evil.example' -e 'http://i1.imageban.ru' "$root/requests"; then exit 1; else test "$?" -eq 1; fi
 "$app" details 'https://fitgirl-repacks.site/sparse/' | jq -e '.description == "Just a note." and .genre == "" and .packed == 0 and .original == 0 and .screens == []' >/dev/null
 before=$(wc -l < "$root/requests")
 if "$app" details 'https://fitgirl-repacks.site.example/a/' 2>/dev/null; then exit 1; fi
@@ -187,4 +186,9 @@ before=$(wc -l < "$root/requests")
 "$app" covers "[\"$invalid_image\"]" | jq -e '. == [""]' >/dev/null
 test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
 test ! -e "$root/cache/nazorashi/covers/11111111111111111111111111111111.jpg"
+rm "$cover1"
+before=$(wc -l < "$root/requests")
+"$app" covers "[\"$cover1_url\",\"$invalid_image\",\"$cover2_url\",\"$cover1_url\",\"$invalid_image\"]" | jq -e --arg a "$cover1" --arg b "$cover2" '. == [$a,"",$b,$a,""]' >/dev/null
+test -f "$cover1"
+test "$(wc -l < "$root/requests")" -eq "$((before + 2))"
 echo 'Catalog search, filtering, pagination, browse, covers, caching, failure and desktop handoff passed.'

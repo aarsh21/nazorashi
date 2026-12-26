@@ -43,10 +43,6 @@ has_entry() {
     printf '%s' "$1" | jq -e --arg source "$2" --arg title "$3" --arg path "$4" --arg prefix "$5" \
         "$entries_jq | any(.[]; .source == \$source and .title == \$title and .path == \$path and .prefix == \$prefix)" >/dev/null
 }
-has_title_path() {
-    printf '%s' "$1" | jq -e --arg title "$2" --arg path "$3" \
-        "$entries_jq | any(.[]; .title == \$title and .path == \$path)" >/dev/null
-}
 no_under() {
     printf '%s' "$1" | jq -e --arg dir "$2" \
         "$entries_jq | all(.[]; (.path | startswith(\$dir)) | not)" >/dev/null
@@ -229,7 +225,6 @@ has_entry "$report" "Steam" "Snap Game" "$snapapps/common/Snap Game/Snap Game.ex
 has_entry "$report" "Heroic" "Heroic Legend" "$HOME/Games/Heroic/Heroic Legend/Binaries/Heroic.exe" "$HOME/Games/Heroic/Prefixes/Heroic Custom"
 has_entry "$report" "Heroic" "Heroic Shared" "$HOME/Games/Heroic/Heroic Shared/Heroic.exe" "$steam_prefix_100"
 has_entry "$report" "Heroic" "Flatpak Hero" "$HOME/Games/Heroic/Flatpak Hero/Flatpak.exe" "$HOME/Games/Heroic/Prefixes/Flatpak Prefix"
-has_title_path "$report" "Heroic Legend" "$HOME/Games/Heroic/Heroic Legend/Binaries/Heroic.exe"
 no_compat_prefix "$report"
 no_tool_title "$report"
 no_under "$report" "$steamapps/common/Proton - Experimental"

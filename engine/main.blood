@@ -905,9 +905,15 @@ priv fn play_game(id: str) -> ()
     let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() { let _ = try std.sys.Fs.write(log, []) }
     sync_saves(id, .Before)
-    if store_client(games[idx])? is .Some(client) {
-        play_through_client(storage, games[idx], client)?
-        return
+    let runtime: Option<RuntimeConfig> = if games[idx].launch.trim().is_empty() {
+        let config = load_runtime_config(id)?
+        if store_client(games[idx], config) is .Some(client) {
+            play_through_client(storage, games[idx], client)?
+            return
+        }
+        .Some(config)
+    } else {
+        .None
     }
     let windows = is_windows_path(path)
     let prefix = if windows {
@@ -926,7 +932,8 @@ priv fn play_game(id: str) -> ()
         fail EngineError { text: "The game has no Wine prefix." }
     }
     let dir = if games[idx].cwd.is_empty() { parent_dir(path) } else { working_folder(games[idx].cwd)? }
-    let launch = game_launch(games[idx], dir, prefix)?
+    let config = runtime ?? load_runtime_config(id)?
+    let launch = launch_from_config(games[idx], dir, prefix, config)?
     let cmd = move launch.command
     if windows { ensure_private_dir(prefix)? }
     if !log.is_empty() {

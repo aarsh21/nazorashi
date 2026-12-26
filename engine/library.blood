@@ -559,7 +559,7 @@ priv fn library_save_copy(id: str, mode: str)
     }
     library_check_saves(state, meta)?
     if mode == "sync" {
-        sync_saves(id, .After)
+        sync_loaded(state, meta, .After)
         return
     }
     if mode == "push" { library_save_push(meta)? } else { library_save_pull(state, meta)? }
