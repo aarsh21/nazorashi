@@ -1,7 +1,7 @@
 namespace engine
 
-const UPDATE_VERSION: str = "0.5.1"
-const UPDATE_NOTES: str = "Faster library searches\nFinding installed games takes less time in large libraries. Catalog covers and Steam artwork use fewer repeat downloads.\n\nSafer installation and cleanup\nAfter you edit an install folder, Nazorashi checks the new destination before allowing setup to start. Moving a game, uninstalling it or cleaning up an installer now protects artwork another game uses.\n\nSettings that stick\nQuick changes save in order, including when you quit. Each launch uses one set of settings. Changes made during launch apply the next time you play."
+const UPDATE_VERSION: str = "0.6.0"
+const UPDATE_NOTES: str = "Close the window and keep playing\nNazorashi now stays in the background by default. Reopen it from the tray or app menu. Press Ctrl+Shift+W to quit.\n\nDiscord Rich Presence\nTurn it on in Settings → Playing to share your game title and elapsed time. Browsing your library stays private.\n\nWindows games\nNazorashi can now install umu-launcher for Proton. Folder imports do a better job of finding the game instead of a launcher or utility. Launch logs explain more failures and trim excessive output."
 const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nazorashi/releases/latest"
 const UPDATE_FILE: str = "nazorashi-linux-x86_64.tar.gz"
 
