@@ -1,7 +1,7 @@
 namespace engine
 
-const UPDATE_VERSION: str = "0.5.0"
-const UPDATE_NOTES: str = "A clearer game page\nThe description and screenshots now come first, with playtime, folder and other details beside them. Changing screenshots no longer flashes an empty box.\n\nSharper covers and titles\nSmall covers in the sidebar and search are smooth. Long titles break into even lines and stay readable over bright artwork in the dark theme.\n\nSmoother with a pointer\nCovers respond when you press them, and the chosen option slides into place. The keyboard stays instant. Turning animations off on your desktop stops the movement.\n\nFitGirl charts\nUnder Add games, browse what is popular today, this week, this month or this year, or search the whole catalog.\n\nInstall after download\nTick Install after download and add to library if you trust the installer. Nazorashi then runs setup with its default options. Some installers still ask questions."
+const UPDATE_VERSION: str = "0.5.1"
+const UPDATE_NOTES: str = "Faster library searches\nFinding installed games takes less time in large libraries. Catalog covers and Steam artwork use fewer repeat downloads.\n\nSafer installation and cleanup\nAfter you edit an install folder, Nazorashi checks the new destination before allowing setup to start. Moving a game, uninstalling it or cleaning up an installer now protects artwork another game uses.\n\nSettings that stick\nQuick changes save in order, including when you quit. Each launch uses one set of settings. Changes made during launch apply the next time you play."
 const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nazorashi/releases/latest"
 const UPDATE_FILE: str = "nazorashi-linux-x86_64.tar.gz"
 
