@@ -2,6 +2,9 @@ namespace desk
 
 const MISS_AGE: u64 = 1_209_600
 
+@derive(Copy)
+pub struct ArtFields { pub cover: bool = false, pub hero: bool = false }
+
 pub struct Match {
     pub id: str
     pub title: str
@@ -86,7 +89,7 @@ priv fn keep(home: str, id: str, appid: str, name: str, end: str) -> str needs {
     if (try std.sys.Fs.rename(part, path)).is_ok() { path } else { "" }
 }
 
-pub fn hunt(home: str, cache: str, id: str, title: str, appid: str) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+pub fn hunt(home: str, cache: str, id: str, title: str, appid: str, want: ArtFields) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let nothing = Rep.Art { id: id.clone(), cover: "", hero: "", appid: "" }
     let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
     let missed = "$cache/miss-$id"
@@ -101,7 +104,30 @@ pub fn hunt(home: str, cache: str, id: str, title: str, appid: str) -> Rep needs
         let _ = try std.sys.write_text(missed, "$now")
         return nothing
     }
-    .Art { id: id.clone(), cover: keep(home, id, m.id, m.cover, ""), hero: keep(home, id, m.id, m.hero, "-hero"), appid: m.id.clone() }
+    let cover = if want.cover { keep(home, id, m.id, m.cover, "") } else { "" }
+    let hero = if want.hero { keep(home, id, m.id, m.hero, "-hero") } else { "" }
+    .Art { id: id.clone(), cover, hero, appid: m.id.clone() }
+}
+
+test "artwork hunts only newly missing fields and preserves later choices" {
+    let game = Game { id: "a", title: "Summit", path: "", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "mine" }
+    let s = S { games: [game], order: [0] }
+    s.settings.online_art = false
+    s.hunt()
+    assert s.out.is_empty()
+    s.settings.online_art = true
+    s.hunt()
+    s.hunt()
+    assert s.out.len() == 1 && s.out[0] is .Hunt { want, .. } && !want.cover && want.hero
+    s.games[0].cover = ""
+    s.hunt()
+    assert s.out.len() == 2 && s.out[1] is .Hunt { want, .. } && want.cover && !want.hero
+    s.games[0].hero = "new"
+    s.dress("a", "", "steam-hero", "7")
+    s.dress("a", "", "", "7")
+    assert s.games[0].hero == "new" && s.games[0].appid.is_empty() && s.out.len() == 2
+    s.dress("a", "steam-cover", "", "7")
+    assert s.games[0].cover == "steam-cover" && s.games[0].hero == "new" && s.games[0].appid == "7"
 }
 
 test "artwork needs the exact title, whatever the case and marks" {
