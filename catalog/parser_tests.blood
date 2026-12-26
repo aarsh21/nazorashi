@@ -143,8 +143,6 @@ test "game description uses the spoiler after repack features and stops at its e
     """
     let description = description_from(content_region(page), "#7429 Abyssal Lapidary – v1.0.4", "#7429 Abyssal Lapidary Continue reading &rarr;")
     assert description == "Beneath the underground city of Fathomholm, the stones are alive.\nInherit the declining Vermilion House.\nNested paragraph."
-    assert !description.contains("Decoy")
-    assert !description.contains("After the spoiler")
 }
 
 test "missing description spoiler rejects boilerplate fallback" {

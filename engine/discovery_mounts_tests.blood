@@ -43,12 +43,7 @@ test "custom scan roots accept top level game libraries and reject system trees"
 test "mountinfo decodes local mounts and skips system homes and pseudo mounts" {
     let text = "1 0 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n2 1 8:2 / /vault rw,relatime - ext4 /dev/sda2 rw\n3 1 8:3 / /data1 rw,relatime - xfs /dev/sda3 rw\n4 1 0:31 /@data /srv/media rw,relatime - btrfs /dev/sda4 rw\n5 1 8:5 / /mnt/My\\040Games rw,relatime - vfat /dev/sdb1 rw\n6 1 8:6 / /mnt/Juegos\\040ñandú rw,relatime - ext4 /dev/sdb2 rw\n7 1 8:7 / /srv/a\\134b rw,relatime - ext4 /dev/sdb3 rw\n8 1 0:40 / /home/other rw,relatime - ext4 /dev/sdc1 rw\n9 1 0:41 / /home/other/games rw,relatime - ext4 /dev/sdc2 rw\n10 1 0:42 / /usr/share rw,relatime - ext4 /dev/sda1 rw\n11 1 0:43 / /run/user/1000 rw,relatime - ext4 /dev/sda1 rw\n12 1 0:44 / /run/media/user/disk rw,relatime - ext4 /dev/sdd1 rw\n13 1 0:45 / /mnt/tmp rw,relatime - tmpfs tmpfs rw\n14 1 0:46 / /mnt/nas rw,relatime - nfs4 nas:/share rw\n15 1 0:47 / /mnt/overlay rw,relatime - overlay overlay rw\n16 1 0:48 / /mnt/auto rw,relatime - autofs systemd-1 rw\n17 1 8:9 /etc /data/etc rw,relatime - ext4 /dev/sda1 rw\n18 1 8:9 / /data/vault rw,relatime - ext4 /dev/sda1 rw\n19 1 8:9 / /data/vault rw,relatime - ext4 /dev/sda1 rw\n20 1 0:50 / /var/lib/docker/overlay2 rw,relatime - ext4 /dev/sda1 rw\n"
     assert local_mounts_from(text) == ["/vault", "/data1", "/srv/media", "/mnt/My Games", "/mnt/Juegos ñandú", "/srv/a\\b", "/run/media/user/disk", "/data/vault"]
-    let remote = remote_mounts_from(text)
-    assert remote.contains("/mnt/tmp")
-    assert remote.contains("/mnt/nas")
-    assert remote.contains("/mnt/overlay")
-    assert remote.contains("/mnt/auto")
-    assert remote == ["/mnt/tmp", "/mnt/nas", "/mnt/overlay", "/mnt/auto"]
+    assert remote_mounts_from(text) == ["/mnt/tmp", "/mnt/nas", "/mnt/overlay", "/mnt/auto"]
 }
 
 test "mountinfo remote skips root and network under allowed roots" {
