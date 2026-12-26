@@ -23,6 +23,8 @@ pub struct Settings {
     pub cover_size: str = "medium"
     pub online_art: bool = true
     pub proton_ratings: bool = true
+    pub background: bool = true
+    pub discord: bool = false
     pub after_launch: str = "keep"
     pub runner: str = ""
     pub gamemode: bool = false

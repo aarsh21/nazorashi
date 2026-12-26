@@ -621,7 +621,10 @@ priv fn prepare_fields(input: Fields) -> Game
     let windows = is_windows_path(path)
     let prefix = if windows {
         let storage = storage_paths()?
-        normalized_prefix(input.prefix, storage.prefix)?
+        if input.source == "Folder" && input.prefix.is_empty() && load_settings(storage).own_prefix {
+            let key = std.enc.hex_32(std.hash.blake3(path))
+            std.path.join(storage.root, "prefixes/folder-$key")
+        } else { normalized_prefix(input.prefix, storage.prefix)? }
     } else {
         ""
     }
@@ -889,7 +892,7 @@ priv fn install_setup(setup_raw: str, prefix_raw: str, options: str) -> InstallR
     report
 }
 
-priv fn play_game(id: str) -> ()
+priv fn play_game(id: str, playing: (bool) -> ()) -> ()
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { EngineError } {
     let storage = storage_paths()?
     let gate = acquire(storage, "maintenance", .SharedNonBlocking)?
@@ -899,16 +902,40 @@ priv fn play_game(id: str) -> ()
     let .Some(idx) = find_game_index(games, id) else {
         fail EngineError { text: "There is no game with that ID." }
     }
-    let path = games[idx].path.clone()
-    let lock = game_lock(storage, path)?
+    let game = games[idx].clone()
+    let imported = game.source == "Folder" && game.launch.is_empty() && game.cwd.is_empty() && is_windows_path(game.path)
+    if imported && (archive_utility(base_name(game.path)) || ascii_ends_with(game.path, "prelauncher.exe")) {
+        game.path = folder_program(game.path).0
+    }
+    let lock = game_lock(storage, game.path)?
     defer std.sys.Fs.close_quiet(move lock)
     let log = (try log_target(storage, id)).ok() ?? ""
     if !log.is_empty() { let _ = try std.sys.Fs.write(log, []) }
+    run_game(storage, game, log, playing) catch {
+        EngineError { text } => {
+            if text != STOPPED && !log.is_empty() && log_size(log) == 0 {
+                let _ = try std.sys.Fs.write(log, std.bytes.of_str("$text\n"))
+            }
+            fail EngineError { text }
+        },
+    }
+    if !log.is_empty() && log_size(log) == 0 {
+        let _ = try std.sys.Fs.write(log, std.bytes.of_str("${base_name(game.path)} exited without printing any messages.\n"))
+    }
+}
+
+priv fn run_game(storage: Storage, game: Game, log: str, playing: (bool) -> ())
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { EngineError } {
+    let id = game.id
+    let path = game.path
+    if game.source == "Folder" && game.launch.is_empty() && game.cwd.is_empty() && archive_utility(base_name(path)) {
+        fail EngineError { text: "This entry points to a utility. Choose Edit and select the game's .exe file." }
+    }
     sync_saves(id, .Before)
-    let runtime: Option<RuntimeConfig> = if games[idx].launch.trim().is_empty() {
+    let runtime: Option<RuntimeConfig> = if game.launch.trim().is_empty() {
         let config = load_runtime_config(id)?
-        if store_client(games[idx], config) is .Some(client) {
-            play_through_client(storage, games[idx], client)?
+        if store_client(game, config) is .Some(client) {
+            play_through_client(storage, game, client, playing)?
             return
         }
         .Some(config)
@@ -917,7 +944,7 @@ priv fn play_game(id: str) -> ()
     }
     let windows = is_windows_path(path)
     let prefix = if windows {
-        if games[idx].prefix.is_empty() { storage.prefix.clone() } else { games[idx].prefix.clone() }
+        if game.prefix.is_empty() { storage.prefix.clone() } else { game.prefix.clone() }
     } else { "" }
     let st = std.sys.Fs.stat(path) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "The game file is missing or unreadable: ${kind.message()}" },
@@ -931,9 +958,20 @@ priv fn play_game(id: str) -> ()
     if windows && prefix.is_empty() {
         fail EngineError { text: "The game has no Wine prefix." }
     }
-    let dir = if games[idx].cwd.is_empty() { parent_dir(path) } else { working_folder(games[idx].cwd)? }
+    let dir = if game.cwd.is_empty() { parent_dir(path) } else { working_folder(game.cwd)? }
     let config = runtime ?? load_runtime_config(id)?
-    let launch = launch_from_config(games[idx], dir, prefix, config)?
+    let launch = launch_from_config(game, dir, prefix, config) catch {
+        EngineError { text } => {
+            if text != NEED_UMU || std.sys.Env.var("NAZORASHI_OFFLINE").is_some() { fail EngineError { text } }
+            let _ = runner_install("umu") catch {
+                EngineError { text: reason } => {
+                    if reason == STOPPED { fail EngineError { text: STOPPED } }
+                    fail EngineError { text: "Proton needs umu-launcher. $reason" }
+                },
+            }
+            launch_from_config(game, dir, prefix, config)?
+        },
+    }
     let cmd = move launch.command
     if windows { ensure_private_dir(prefix)? }
     if !log.is_empty() {
@@ -947,7 +985,19 @@ priv fn play_game(id: str) -> ()
     if windows { prepare_prefix(storage.root, token, launch.runner, cmd.env, prefix, log)? }
     let log_start = log_size(log)
     let started = std.sys.Clock.now()
-    let result: Result<RunOutcome, std.sys.IoError> = try { session_run_existing(storage.root, token, move cmd)? }
+    let checked = started
+    let result: Result<RunOutcome, std.sys.IoError> = try {
+        session_run_watched(storage.root, token, move cmd, { => playing(true) }) {
+            let now = std.sys.Clock.now()
+            if now - checked >= 500000000 {
+                log_start = trim_game_log(log, log_start)
+                checked = now
+            }
+            false
+        }?
+    }
+    playing(false)
+    log_start = trim_game_log(log, log_start)
     match result {
         .Err(e) => {
             if e.kind is std.sys.IoKind.NotFound {
@@ -1048,13 +1098,13 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if recipe_cli(args)? { return }
     if setup_note_cli(args)? { return }
     if args[0] == "runner-install" {
-        if args.len() != 2 { fail EngineError { text: "Usage: runner-install ge-proton|wine-ge" } }
-        let guard = acquire(storage_paths()?, "runner-install", .ExclusiveNonBlocking) catch {
-            EngineError { .. } => fail EngineError { text: "Cannot start another build installation. Check permissions or wait for the current one to finish." }
-        }
-        defer std.sys.Fs.close_quiet(move guard)
+        if args.len() != 2 { fail EngineError { text: "Usage: runner-install ge-proton|wine-ge|umu" } }
         let dir = runner_install(args[1])?
-        let path = if args[1] == "wine-ge" { wine_binary_in(dir) } else { proton_program_in(dir) }
+        let path = match args[1] {
+            "wine-ge" => wine_binary_in(dir),
+            "umu" => std.path.join(dir, "umu-run"),
+            _ => proton_program_in(dir),
+        }
         if path.is_empty() { fail EngineError { text: "The downloaded build has no usable runner in $dir." } }
         std.sys.Stdio.write_out("$path\n") catch {
             std.sys.IoError { .. } => fail EngineError { text: "Could not print the runner location." }
@@ -1153,8 +1203,11 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         return
     }
     if args[0] == "play" {
-        if args.len() != 2u64 { fail EngineError { text: "Usage: play ID" } }
-        play_game(args[1])?
+        let watch = args.len() == 3 && args[2] == "--watch"
+        if args.len() != 2 && !watch { fail EngineError { text: "Usage: play ID [--watch]" } }
+        play_game(args[1]) { on =>
+            if watch { let _ = try std.sys.Stdio.write_out(if on { "1" } else { "0" }) }
+        }?
         return
     }
     if args[0] == "install-progress" {

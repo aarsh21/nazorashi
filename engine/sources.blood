@@ -115,7 +115,7 @@ priv fn source_is_rom_name(name: str) -> bool {
 }
 
 priv fn source_bad_exe_extension(name: str) -> bool {
-    for ext in [".so", ".dll", ".dylib", ".pak", ".dat", ".bin", ".json", ".txt", ".cfg", ".ini", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".icns", ".desktop", ".msi", ".py", ".pyc", ".pyo", ".js", ".jar", ".class", ".wasm", ".db", ".log", ".md", ".pdf", ".ttf", ".otf", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".url", ".lnk", ".pdb", ".reg", ".a", ".o", ".h", ".hpp", ".c", ".cpp", ".cs"] {
+    for ext in [".vdf", ".gi", ".so", ".dll", ".dylib", ".pak", ".dat", ".bin", ".json", ".txt", ".cfg", ".ini", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".icns", ".desktop", ".msi", ".py", ".pyc", ".pyo", ".js", ".jar", ".class", ".wasm", ".db", ".log", ".md", ".pdf", ".ttf", ".otf", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".url", ".lnk", ".pdb", ".reg", ".a", ".o", ".h", ".hpp", ".c", ".cpp", ".cs"] {
         if ascii_ends_with(name, ext) { return true }
     }
     let lower = source_lower_name(name)
@@ -282,8 +282,46 @@ priv fn source_skip_dir(name: str) -> bool {
     false
 }
 
+priv fn archive_utility(name: str) -> bool {
+    let lower = source_lower_name(name)
+    for tool in ["7z", "7za", "7zr", "8za", "unrar", "unzip"] {
+        if lower == "$tool.exe" || (lower.starts_with("${tool}_v") && lower.ends_with(".exe")) { return true }
+    }
+    false
+}
+
+priv fn folder_program(path: str) -> (str, str) needs { std.sys.Fs } {
+    let name = base_name(path)
+    let dir = parent_dir(path)
+    let root = dir.clone()
+    if archive_utility(name) {
+        root = discovery_install_dir("/", dir)
+        if ascii_starts_with(base_name(root), "project") { root = parent_dir(root) }
+    } else if ascii_equals(base_name(dir), "steam") && is_windows_path(path) {
+        root = parent_dir(dir)
+        if ascii_equals(base_name(root), "platform") { root = parent_dir(root) }
+        if title_match(path, base_name(root)) == 0 { return (path.clone(), "") }
+    } else if !ascii_ends_with(name, "prelauncher.exe") { return (path.clone(), "") }
+    let title = source_dir_title(root)
+    if root == "/" || discovery_title_container(base_name(root)) { return (path.clone(), "") }
+    for part in ["bin/x64", "bin", "platform/steam", "steam"] {
+        let folder = std.path.join(root, part)
+        if discovery_real_dir(folder) != folder { continue }
+        let best = ""
+        for file in std.sys.Fs.list(folder) ?? [] {
+            if !(file.kind is .File) || !is_windows_path(file.name) || source_skip_exe_name(file.name) { continue }
+            let candidate = std.path.join(folder, file.name)
+            if title_match(candidate, title) == 0 || source_canonical(candidate) != candidate { continue }
+            if !best.is_empty() { return (path.clone(), "") }
+            best = candidate
+        }
+        if !best.is_empty() { return (best, title) }
+    }
+    (path.clone(), "")
+}
+
 priv fn source_skip_exe_name(name: str) -> bool {
-    if skip_candidate_exe(name) { return true }
+    if skip_candidate_exe(name) || archive_utility(name) { return true }
     let lower = source_lower_name(name)
     let stem = source_lower_name(stem_of(name))
     if lower == "crashhandler.exe" || lower == "crashreportclient.exe" || lower == "crashsender.exe" || lower == "crashpad_handler.exe" || lower == "unins000.exe" || lower == "epicwebhelper.exe" || lower == "galaxyclient.exe" || lower == "steamwebhelper.exe" || lower == "steamservice.exe" || lower == "steam.exe" { return true }
@@ -602,9 +640,9 @@ priv fn source_scan_folder(root_raw: str, mut out: Vec<SourceEntry>, mut seen: V
             let pick_all = depth == 0u64 && subdirs.is_empty() && exes.len() > 1u64
             let limit = if pick_all { exes.len() } else { 1u64 }
             for i in 0..limit {
-                let path = source_canonical(exes[i].path)
+                let (path, matched) = folder_program(source_canonical(exes[i].path))
                 if path.is_empty() || source_protected(path) { continue }
-                let title = source_title_for_custom(root, path)
+                let title = if matched.is_empty() { source_title_for_custom(root, path) } else { matched }
                 let entry_cover = if cover.is_empty() { source_dir_cover(parent_dir(path)) } else { cover.clone() }
                 if title.is_empty() { continue }
                 source_add(mut out, mut seen, SourceEntry { source: "Folder", title, path, prefix: "", cover: entry_cover })

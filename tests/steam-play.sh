@@ -87,12 +87,14 @@ kill -KILL "$(cat "$HOME/other.pid")"
 rm -f "$HOME/game.pid" "$HOME/child.pid" "$HOME/other.pid"
 echo 300 > "$HOME/length"
 code=0
-"$engine" play "$id" 2>"$root/error" & player=$!
+"$engine" play "$id" --watch >"$root/activity" 2>"$root/error" & player=$!
 await "$HOME/child.pid"
 sleep 1.5
+test "$(cat "$root/activity")" = 1
 "$engine" stop "$id"
 wait "$player" || code=$?
 test "$code" = 3
+test "$(cat "$root/activity")" = 10
 test ! -s "$root/error"
 test "$(cat "$HOME/term")" = term
 if alive game || alive child; then fail 'The game was left running'; fi
@@ -102,8 +104,9 @@ echo 'Stop ended the game and left Steam and other games alone.'
 
 touch "$HOME/broken"
 code=0
-"$engine" play "$id" 2>"$root/error" || code=$?
+"$engine" play "$id" --watch >"$root/activity" 2>"$root/error" || code=$?
 test "$code" = 1
+test ! -s "$root/activity"
 printf '%s\n' "Steam couldn't start." 'client output' 'libGL.so.1: cannot open shared object file' | diff -u - "$root/error"
 rm "$HOME/broken"
 

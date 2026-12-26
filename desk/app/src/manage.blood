@@ -695,9 +695,17 @@ priv fn own_uninstaller(kind: str) -> bool { kind == "wine" || kind == "native" 
 
 pub fn manage_row(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     if !s.is_running(g.id) && s.stuck.lookup(g.id) is .Some(why) {
-        v.row("stuck", ui.Box { h: .Fixed(32.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(HANG, 0.0) }) { mut v =>
-            label(mut v, "why", "Didn't start. ${brief(why, 72)}", words(13.5, REGULAR, c.bad))
-            button(mut v, c, "log", "Open log", 32.0, soft_style(c), send(.Open { chore: .Log }))
+        let proton = why.starts_with("Proton needs umu-launcher")
+        let wine = why.starts_with("Wine is not installed. Install Wine or choose") && s.doctor.runners.is_empty() && s.doctor.idle.is_empty()
+        let repair = proton || wine
+        if !proton || !s.doctor.umu {
+            v.row("stuck", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(HANG, 0.0) }) { mut v =>
+                let note = if !repair { "Didn't start. $why" } else if s.prefs.build.on { "Preparing Windows support…" } else if wine { "This game needs Wine or Proton." } else { "Proton needs umu-launcher to start this game." }
+                v.text_box("why", note, .Fill, .Hug, v.style(fitting(note, words(13.5, REGULAR, if repair { c.soft } else { c.bad }))))
+                if repair { runner_action(s, mut v, c, wine) }
+                button(mut v, c, "log", "Open log", 32.0, soft_style(c), send(.Open { chore: .Log }))
+            }
+            if repair && !s.prefs.unbuilt.is_empty() { prose(mut v, "unbuilt", s.prefs.unbuilt, words(13.0, REGULAR, c.bad)) }
         }
     }
     v.row("manage", ui.Box { gap: 4.0, align: .Center }) { mut v =>
@@ -820,16 +828,27 @@ priv fn hardware(mut v: ui.View<Msg>, c: Ink, r: OptionsReport, dark: bool) {
 
 priv fn kind_word(kind: str) -> str { if kind == "wine" { "Wine" } else if kind == "proton" { "Proton" } else { "" } }
 
-priv fn windows_options(mut v: ui.View<Msg>, c: Ink, r: OptionsReport) {
+priv fn windows_options(s: S, mut v: ui.View<Msg>, c: Ink, r: OptionsReport) {
     group_name(mut v, "runner", "Runner", c)
     let now = r.config.runner
     let known = now.is_empty()
+    let missing = false
     runner_row(mut v, c, "default", "Default", "The runner chosen in Settings", now.is_empty(), "")
     for one in r.runners {
         if one.path == now { known = true }
+        if one.kind == "proton" && !r.tools.contains("umu-run") && !s.doctor.umu {
+            missing = true
+            let note = if one.path == now { "Selected · Needs umu-launcher" } else { "Needs umu-launcher" }
+            plain_row(mut v, "runner-${one.path}", one.name, note, REGULAR, c) { mut _v => {} }
+            continue
+        }
         runner_row(mut v, c, "runner-${one.path}", one.name, kind_word(one.kind), one.path == now, one.path)
     }
     if !known { runner_row(mut v, c, "own", base_name(now), now, true, now) }
+    if missing {
+        plain_row(mut v, "umu", if s.prefs.build.on { "Installing umu-launcher…" } else { "Proton support" }, "Runs Proton games outside Steam", REGULAR, c) { mut v => runner_action(s, mut v, c, false) }
+        if !s.prefs.unbuilt.is_empty() { prose(mut v, "unbuilt", s.prefs.unbuilt, words(13.0, REGULAR, c.bad)) }
+    }
     group_name(mut v, "graphics", "Graphics", c)
     switch_row(mut v, c, "dxvk", "DXVK", "DirectX 9 to 11 through Vulkan. Proton includes it, Wine needs it installed.", r.config.dxvk)
     switch_row(mut v, c, "vkd3d", "VKD3D", "DirectX 12 through Vulkan. Proton includes it, Wine needs it installed.", r.config.vkd3d)
@@ -844,7 +863,7 @@ priv fn options(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
         return
     }
     v.col("list", ui.Box { pad: ui.Insets.zero() }) { mut v =>
-        if fold(g.path).ends_with(".exe") || !g.prefix.is_empty() { windows_options(mut v, c, r) }
+        if fold(g.path).ends_with(".exe") || !g.prefix.is_empty() { windows_options(s, mut v, c, r) }
         let mode = r.tools.contains("gamemoderun") || r.config.gamemode
         let hud = r.tools.contains("mangohud") || r.config.mangohud
         let scope = r.tools.contains("gamescope") || r.config.gamescope
@@ -928,7 +947,7 @@ priv fn tools(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn logged(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     let m = s.page.manage
-    if s.stuck.lookup(g.id) is .Some(why) { prose(mut v, "why", why, words(15.0, REGULAR, c.ink)) }
+    if s.stuck.lookup(g.id) is .Some(why) && (m.log ?? "").trim() != why { prose(mut v, "why", why, words(15.0, REGULAR, c.ink)) }
     said(s, mut v, c)
     let .Some(text) = m.log.clone() else { return }
     let most = std.num.max((s.tall - LOG_HEAD) / LOG_LINE, 8.0).to_u64()

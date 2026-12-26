@@ -22,7 +22,7 @@ pub enum SetMsg {
     Custom
     Amount { text: str }
     Keep
-    Build
+    Build { proton: bool }
     Halt { kind: str }
     Watch
 }
@@ -31,6 +31,7 @@ pub enum SetTag {
     Update { step: UpStep }
     Reopened
     Paged
+    Umu { proton: bool }
     Built
     Halted { kind: str }
     Seen { kind: str }
@@ -138,7 +139,7 @@ priv fn held(s: S) -> str {
 pub fn busy(s: S) -> str {
     if !s.install.running.is_empty() { return "A setup is running. Finish it to restart." }
     if s.install.total > 0 { return "Games are being added. Wait for them to finish." }
-    if s.prefs.build.on { return "GE-Proton is being installed. Wait for it or stop it to restart." }
+    if s.prefs.build.on { return "Windows tools are being installed. Wait or stop the download to restart." }
     if s.prefs.fetch.on && s.prefs.step == .Stage { return "An update is downloading. Wait for it to finish." }
     if s.fit.job == .Starting || s.fit.job == .Downloading { return "A game is downloading. Pause it to restart." }
     ""
@@ -148,6 +149,7 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
     match move msg {
         .Show { shelf } => {
             s.prefs.shelf = shelf
+            if shelf == .Windows { s.tool(.Doctor, ["engine", "doctor"]) }
             s.scroll_to = .Some(0.0)
         },
         .Step { by } => {
@@ -176,10 +178,11 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
             s.prefs.amount = ""
             limit_to(mut s, bytes)
         },
-        .Build => if !s.prefs.build.on {
+        .Build { proton } => if !s.prefs.build.on {
             s.prefs.build = Fetch { on: true }
             s.prefs.unbuilt = ""
-            s.tool(.Settings { tag: .Built }, ["engine", "runner-install", "ge-proton"])
+            if proton && s.doctor.umu { s.tool(.Settings { tag: .Built }, ["engine", "runner-install", "ge-proton"]) }
+            else { s.tool(.Settings { tag: .Umu { proton } }, ["engine", "runner-install", "umu"]) }
         },
         .Halt { kind } => {
             let going = if kind == "runner" { s.prefs.build.on && !s.prefs.build.stopping } else { s.prefs.fetch.on && !s.prefs.fetch.stopping }
@@ -252,12 +255,26 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
     match move tag {
         .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nazorashi and open it again." },
         .Paged => if !ok { s.say("The release page couldn't be opened", true) },
+        .Umu { proton } => {
+            let stopped = s.prefs.build.stopping
+            s.prefs.build = Fetch {}
+            s.tool(.Doctor, ["engine", "doctor"])
+            if ok {
+                s.doctor.umu = true
+                if proton && !stopped { settings_update(mut s, .Build { proton: true }) }
+                else {
+                    s.say("umu-launcher is ready", false)
+                    if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
+                }
+            } else if !stopped { s.prefs.unbuilt = last_line(wrong) }
+        },
         .Built => {
             s.prefs.build = Fetch {}
             s.tool(.Doctor, ["engine", "doctor"])
             if ok { s.say("${base_name(parent_of(out.trim()))} is installed", false) }
             else if wrong.contains("already installed") { s.say("You already have the latest GE-Proton", false) }
             else { s.prefs.unbuilt = last_line(wrong) }
+            if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
         },
         .Halted { kind } => if !ok {
             if kind == "runner" { s.prefs.build.stopping = false } else { s.prefs.fetch.stopping = false }
@@ -508,21 +525,30 @@ priv fn build_state(b: Fetch) -> str {
     }
 }
 
+pub fn runner_action(s: S, mut v: ui.View<Msg>, c: Ink, proton: bool) {
+    if s.prefs.build.stopping { label(mut v, "stopping", "Stopping", words(13.0, REGULAR, c.soft)) }
+    else if s.prefs.build.on { set_button(mut v, c, "stop", "Stop", line_style(c), .Halt { kind: "runner" }) }
+    else { set_button(mut v, c, "build", if proton { "Install GE-Proton" } else { "Install umu-launcher" }, line_style(c), .Build { proton }) }
+}
+
 priv fn proton_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     let b = s.prefs.build
     let kept = s.doctor.partial
-    let note = if b.on { "" } else if kept > 0 { "${size_words(kept)} downloaded so far" } else { "The latest build from GitHub" }
+    if !s.doctor.umu && (!s.doctor.idle.is_empty() || b.on) {
+        plain_row(mut v, "umu", if b.on { "Installing umu-launcher…" } else { "Proton support" }, "Runs Proton games outside Steam", REGULAR, c) { mut v => runner_action(s, mut v, c, false) }
+        if b.on { fetch_meter(s, mut v, c, b.now); return }
+    }
+    let note = if b.on { "" } else if !s.doctor.umu { "Includes umu-launcher for playing outside Steam" } else if kept > 0 { "${size_words(kept)} downloaded so far" } else { "The latest build from GitHub" }
     plain_row(mut v, "ge-proton", if b.on { build_state(b) } else { "GE-Proton" }, note, REGULAR, c) { mut v =>
         if b.stopping { label(mut v, "stopping", "Stopping", words(13.0, REGULAR, c.soft)) }
         else if b.on { set_button(mut v, c, "act", "Stop", line_style(c), .Halt { kind: "runner" }) }
         else {
-            let word = if !s.prefs.unbuilt.is_empty() { "Try again" } else if kept > 0 { "Continue" } else if has_ge(s) { "Get latest" } else { "Install" }
-            set_button(mut v, c, "act", word, if s.doctor.runners.is_empty() && s.doctor.umu { main_style(c) } else { line_style(c) }, .Build)
+            let word = if kept > 0 { "Continue" } else if has_ge(s) { "Get latest" } else { "Install" }
+            set_button(mut v, c, "act", word, if s.doctor.runners.is_empty() && s.doctor.idle.is_empty() { main_style(c) } else { line_style(c) }, .Build { proton: true })
         }
     }
     if b.on { fetch_meter(s, mut v, c, b.now) }
-    if !b.on && !s.prefs.unbuilt.is_empty() { set_remark(mut v, "unbuilt", "GE-Proton wasn't installed. ${s.prefs.unbuilt}", c.bad) }
-    if !s.doctor.umu { set_remark(mut v, "umu", "Proton also needs umu-launcher, which isn't installed. Games can't use GE-Proton until you add it with your package manager.", c.soft) }
+    if !b.on && !s.prefs.unbuilt.is_empty() { set_remark(mut v, "unbuilt", s.prefs.unbuilt, c.bad) }
 }
 
 priv fn limit_part(s: S, bytes: u64) -> Part {
@@ -575,6 +601,7 @@ priv fn runners(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
     let known = now.is_empty()
     for r in s.doctor.runners { if r.path == now { known = true } }
+    for r in s.doctor.idle { if r.path == now { known = true } }
     choice(mut v, c, "automatic", "Automatic", "The best one on this computer", REGULAR, now.is_empty(), .UseRunner { path: "" })
     for r in s.doctor.runners { choice(mut v, c, "runner-${r.path}", r.name, short(s, r.path), MONO, r.path == now, .UseRunner { path: r.path.clone() }) }
     if !known { choice(mut v, c, "missing", base_name(now), "No longer on this computer. Choose another.", REGULAR, true, .UseRunner { path: now.clone() }) }
@@ -662,6 +689,18 @@ priv fn about_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
     plain_row(mut v, "covers", "Artwork", "${short(s, parent_of(s.doctor.library))}/covers", MONO, c) { mut _v => {} }
 }
 
+priv fn discord_note(s: S) -> str {
+    if !s.settings.discord { return "Share your game title and elapsed time while you play" }
+    match s.discord.status {
+        .Idle | .Connecting => "Connecting to Discord…",
+        .Waiting => "Open the Discord desktop app to connect",
+        .Ready => "Connected · No game shared",
+        .Sending => "Updating Discord…",
+        .Sharing => if s.playing.is_empty() { "Clearing activity…" } else { "Sharing ${s.playing[s.playing.len() - 1].title}" },
+        .Rejected => "Discord declined the request. Turn sharing off and on to retry.",
+    }
+}
+
 priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
     match s.prefs.shelf {
         .Look => {
@@ -681,7 +720,14 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
         },
         .Playing => {
             let closes = s.settings.after_launch == "close"
-            toggle(mut v, c, "after_launch", "Close Nazorashi when a game starts", "Playtime still counts", closes, .AfterLaunch { name: if closes { "keep" } else { "close" } })
+            if s.tray.owned {
+                let note = if !s.settings.background { "Closing the window quits Nazorashi" } else if s.tray.registered { "Reopen from the tray. Ctrl+Shift+W quits the app." } else { "Reopen from the app menu. Ctrl+Shift+W quits the app." }
+                toggle(mut v, c, "background", "Keep running when the window closes", note, s.settings.background, .Flag { name: "background" })
+            } else { plain_row(mut v, "background", "Run in the background", "Unavailable without a desktop session bus", REGULAR, c) { mut _v => {} } }
+            toggle(mut v, c, "after_launch", "Close the window when a game starts", "Playtime still counts", closes, .AfterLaunch { name: if closes { "keep" } else { "close" } })
+            group_line(mut v, "presence-line", c)
+            toggle(mut v, c, "discord", "Discord Rich Presence", discord_note(s), s.settings.discord, .Flag { name: "discord" })
+            group_line(mut v, "tools-line", c)
             helper(s, mut v, c, "gamemode", "gamemoderun", "GameMode", "Asks the system for full performance", s.settings.gamemode)
             helper(s, mut v, c, "mangohud", "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", s.settings.mangohud)
             helper(s, mut v, c, "gamescope", "gamescope", "Gamescope", "Runs the game in a display of its own", s.settings.gamescope)

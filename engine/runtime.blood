@@ -1,5 +1,6 @@
 namespace engine
 
+const NEED_UMU: str = "Proton needs umu-launcher. Install it in Settings → Windows games."
 const RUNTIME_MAX_CONFIG_BYTES: u64 = 65536
 const RUNTIME_MAX_RUNNER: u64 = 4096
 const RUNTIME_MAX_GPU: u64 = 256
@@ -168,7 +169,17 @@ priv fn is_directory(raw: str) -> bool needs { std.sys.Fs } {
 }
 
 priv fn find_tool(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let .Some(found) = std.sys.which(name, std.sys.WhichMode.BinaryOnly) else { return .None }
+    let .Some(found) = std.sys.which(name, std.sys.WhichMode.BinaryOnly) else {
+        if name == "umu-run" {
+            let home = home_dir()
+            let data = data_home()
+            for path in ["/usr/local/bin/umu-run", "/usr/bin/umu-run", "$home/.local/bin/umu-run", "$data/nazorashi/umu/umu-run"] {
+                if !executable_path(path).is_empty() { return .Some(path.clone()) }
+            }
+        }
+        return .None
+    }
+    if name == "umu-run" { return .Some(found) }
     let resolved = executable_path(found)
     if !resolved.is_empty() { return .Some(resolved) }
     .Some(found)
@@ -699,10 +710,11 @@ priv fn env_get(entries: Vec<str>, key: str) -> Option<str> {
 }
 
 priv fn apply_runtime_environment(move cmd: std.sys.Command, config: RuntimeConfig, windows: bool) -> std.sys.Command needs { std.sys.Env } {
-    let needs_change = !config.gpu.is_empty() || (windows && (config.dxvk || config.vkd3d || config.esync || config.fsync))
-    if !needs_change { return cmd }
+    if config.gpu.is_empty() && !windows { return cmd }
     let out = move cmd
     let entries = env_list(out.env)
+    if windows && env_get(entries, "VKD3D_DEBUG").is_none() { env_put(mut entries, "VKD3D_DEBUG", "warn") }
+    if windows && env_get(entries, "WINEDEBUG").is_none() { env_put(mut entries, "WINEDEBUG", "fixme-all") }
     let overrides = ""
     if config.dxvk {
         overrides.push("d3d9,d3d10core,d3d11,dxgi=n,b")
@@ -792,7 +804,7 @@ priv fn proton_root(runner_path: str) -> str needs { std.sys.Fs } {
 priv fn umu_command(proton_path: str, target: str, prefix: str, dir: str) -> std.sys.Command
     needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let .Some(umu) = find_tool("umu-run") else {
-        fail EngineError { text: "umu-run is required for this Proton runner. Install umu-launcher or choose another runner." }
+        fail EngineError { text: NEED_UMU }
     }
     let cmd = std.sys.command(umu)
     std.sys.arg(mut cmd, target)

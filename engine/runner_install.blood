@@ -606,7 +606,9 @@ priv fn ri_list_archive(job: DownloadJob, bsdtar: str, file: DownloadFile) -> st
 priv fn ri_extract_archive(job: DownloadJob, bsdtar: str, archive: str, dest: str)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let cmd = std.sys.command(bsdtar)
-    for arg in ["-x", "--safe-writes", "--no-same-owner", "--no-same-permissions", "-f", archive.clone(), "-C", dest.clone()] {
+    std.sys.arg(mut cmd, "-x")
+    if base_name(bsdtar) == "bsdtar" { std.sys.arg(mut cmd, "--safe-writes") }
+    for arg in ["--no-same-owner", "--no-same-permissions", "-f", archive.clone(), "-C", dest.clone()] {
         std.sys.arg(mut cmd, arg)
     }
     cmd.env = Option.Some(ri_env())
@@ -696,18 +698,31 @@ priv fn ri_validate_tree(root: str, top: str) needs { std.sys.Fs } fails { Engin
 pub fn runner_install(kind: str) -> str
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
     fails { EngineError } {
-    if kind != "ge-proton" && kind != "wine-ge" {
-        fail EngineError { text: "Unknown runner kind. Choose ge-proton or wine-ge." }
+    if kind != "ge-proton" && kind != "wine-ge" && kind != "umu" {
+        fail EngineError { text: "Unknown runner kind. Choose ge-proton, wine-ge or umu." }
     }
-    let curl = ri_tool("curl")?
-    for tool in ["sha256sum", "bsdtar"] { let _ = ri_tool(tool)? }
+    if kind == "umu" && find_tool("umu-run") is .Some(path) { return parent_dir(path) }
     let storage = storage_paths()?
+    let guard = acquire(storage, "runner-install", .ExclusiveNonBlocking) catch {
+        EngineError { .. } => fail EngineError { text: "Cannot start another build installation. Check permissions or wait for the current one to finish." }
+    }
+    defer std.sys.Fs.close_quiet(move guard)
+    let curl = ri_tool("curl")?
+    let _ = ri_tool("sha256sum")?
+    let tar = if kind == "umu" && std.sys.which("bsdtar", .BinaryOnly).is_none() { ri_tool("tar")? } else { ri_tool("bsdtar")? }
     let job = download_begin(storage, "runner")?
     defer download_end(job)
-    let release = ri_fetch_release(job, kind, curl)?
-    let choice = ri_choose(release, kind)?
-    let root = ri_target_root(kind)?
-    let archive_stem = ri_archive_stem(choice.asset_name)
+    let choice = if kind == "umu" {
+        RunnerChoice {
+            asset_name: "umu-launcher"
+            archive_url: "https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/umu-launcher-1.4.4-zipapp.tar"
+            digest: .Some("sha256:eb590691841f7fad3fc3ad8fd5db4ccb87849fe7948e62b28ece7a4ee48cc851")
+            checksum: .None
+            bytes: 430080
+        }
+    } else { ri_choose(ri_fetch_release(job, kind, curl)?, kind)? }
+    let root = if kind == "umu" { storage.root.clone() } else { ri_target_root(kind)? }
+    let archive_stem = if kind == "umu" { "umu" } else { ri_archive_stem(choice.asset_name) }
     let stem = if kind == "wine-ge" && archive_stem.starts_with("wine-lutris-") { archive_stem[5..].clone() } else { archive_stem.clone() }
     if !stem.is_empty() && stem != "." && stem != ".." {
         let expected_dir = std.path.join(root, stem)
@@ -720,19 +735,31 @@ pub fn runner_install(kind: str) -> str
     let expected = ri_prepare_expected(job, choice, staging, curl)?
     let file = DownloadFile { url: choice.archive_url.clone(), name: stem, path: download_part(storage, kind, expected.hex)?, bytes: choice.bytes }
     download_fetch(job, file)?
-    let top = ri_unpack(job, file, staging, expected) catch {
+    let top = ri_unpack(job, file, staging, expected, tar) catch {
         EngineError { text } => {
             if text != STOPPED && text != RI_NO_ROOM { let _ = session_remove_file(file.path) }
             fail EngineError { text }
         }
     }
     let _ = session_remove_file(file.path)
+    if kind == "umu" {
+        let check = std.sys.command("$staging/extract/$top/umu-run")
+        std.sys.arg(mut check, "--version")
+        std.sys.timeout(mut check, 10000000000)
+        check.stdout = .Null
+        check.stderr = .Null
+        let _ = download_run(job, move check, "Checking umu-launcher") catch {
+            EngineError { text } => {
+                if text == STOPPED { fail EngineError { text } }
+                fail EngineError { text: "The portable umu-launcher couldn't run. Install umu-launcher with your package manager instead." }
+            },
+        }
+    }
     ri_publish(root, std.path.join(staging, "extract/$top"), top)?
 }
 
-priv fn ri_unpack(job: DownloadJob, file: DownloadFile, staging: str, expected: RunnerExpected) -> str
+priv fn ri_unpack(job: DownloadJob, file: DownloadFile, staging: str, expected: RunnerExpected, bsdtar: str) -> str
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
-    let bsdtar = ri_tool("bsdtar")?
     download_note(job, DownloadProgress { stage: "check", name: file.name.clone() })
     ri_verify_hash(job, file, expected)?
     let top = ri_list_archive(job, bsdtar, file)?

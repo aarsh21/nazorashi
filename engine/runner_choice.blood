@@ -81,6 +81,7 @@ fn default_windows_runner(prefix: str) -> RunnerInfo needs { std.sys.Env, std.sy
     }
     if find_wine() is .Some(path) { return RunnerInfo { name: "System Wine", path, kind: "wine" } }
     for info in runners { if info.kind == "wine" { return info.clone() } }
+    if !prefix_made_by_wine(prefix) && newest_proton(runners).is_some() { fail EngineError { text: NEED_UMU } }
     fail EngineError { text: "Wine is not installed. Install Wine or choose a compatible runner." }
 }
 

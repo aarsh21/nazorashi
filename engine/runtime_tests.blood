@@ -433,7 +433,7 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
         } catch {
             EngineError { text } => text,
         }
-        assert no_umu.contains("umu-run is required")
+        assert no_umu.contains("Proton needs umu-launcher")
         std.sys.Env.Test.set("PATH", bin)
 
         assert runtime_cli(["runtime-save", "rt-win", rt_config_text("", false, false, false, false, false, false, false, "", 0u64)])?

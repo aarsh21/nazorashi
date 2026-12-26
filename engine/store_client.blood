@@ -81,7 +81,7 @@ priv fn client_environment() -> Vec<str> needs { std.sys.Env } {
     env
 }
 
-fn follow_client_game(root: str, token: str, client: StoreClient, log: str, limit: u64) -> ClientRun
+fn follow_client_game(root: str, token: str, client: StoreClient, log: str, limit: u64, playing: (bool) -> ()) -> ClientRun
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let marks = client.marks
     let cmd = std.sys.command(client.words[0])
@@ -110,7 +110,7 @@ fn follow_client_game(root: str, token: str, client: StoreClient, log: str, limi
             if now >= scan_at {
                 scan_at = now + CLIENT_SCAN_NS
                 if !client_game_processes(marks, skip).is_empty() {
-                    if first == 0 { first = now }
+                    if first == 0 { first = now; playing(true) }
                     last = now
                 } else if first > 0 {
                     if now - last >= CLIENT_GONE_NS { break ClientEnd.Finished }
@@ -132,23 +132,25 @@ fn follow_client_game(root: str, token: str, client: StoreClient, log: str, limi
             .Ok(_) => (),
             .Err(std.sys.IoDetachError { child, .. }) => std.sys.IoChild.abort(move child),
         }
+        if first > 0 { playing(false) }
         ClientRun { end, seconds: (last - first) / 1000000000, seen: first > 0 }
     }
 }
 
-fn play_through_client(storage: Storage, game: Game, client: StoreClient)
+fn play_through_client(storage: Storage, game: Game, client: StoreClient, playing: (bool) -> ())
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random } fails { EngineError } {
     let note = std.bytes.of_str("Started through ${client.name}: ${std.text.join(client.words, " ")}\n")
     if (try log_target(storage, game.id)).ok() is .Some(path) { let _ = try std.sys.Fs.write(path, note) }
     let log = std.path.join(storage.root, "logs/${std.text.ascii_lower_str(client.name)}.log")
     ensure_private_dir(parent_dir(log))?
     ensure_private_file(log)?
-    let _ = try std.sys.Fs.write(log, [])
+    let _ = try std.sys.Fs.write(log, note)
+    let log_start = log_size(log)
     let token = session_register(storage.root, "game", game.id) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "The game session couldn't be started: ${kind.message()}" },
     }
     defer session_unregister(storage.root, token)
-    let run = follow_client_game(storage.root, token, client, log, CLIENT_WAIT_NS) catch {
+    let run = follow_client_game(storage.root, token, client, log, CLIENT_WAIT_NS, playing) catch {
         e => fail EngineError { text: process_message(client.name, e) },
     }
     if run.seen {
@@ -160,7 +162,7 @@ fn play_through_client(storage: Storage, game: Game, client: StoreClient)
         .Finished => (),
         .Stopped => fail EngineError { text: STOPPED },
         .NeverStarted => fail EngineError { text: "${client.name} didn't start this game. Open ${client.name} to see whether it is updating or asking for something." },
-        .Refused => fail play_failure("${client.name} couldn't start.", log, 0),
+        .Refused => fail play_failure("${client.name} couldn't start.", log, log_start),
     }
 }
 
@@ -172,7 +174,7 @@ test "a game its store client never starts ends after the wait" {
         defer { td.close_quiet() }
         let token = session_register(td.path(), "game", "quiet")?
         defer session_unregister(td.path(), token)
-        let run = follow_client_game(td.path(), token, StoreClient { name: "Steam", words: ["/bin/true"], marks: ["SteamAppId=990099"] }, "", 1500000000)?
+        let run = follow_client_game(td.path(), token, StoreClient { name: "Steam", words: ["/bin/true"], marks: ["SteamAppId=990099"] }, "", 1500000000) { _on => assert false }?
         assert run.end is .NeverStarted && !run.seen && run.seconds == 0
     }
 }

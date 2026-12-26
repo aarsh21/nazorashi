@@ -95,6 +95,13 @@ pub fn balanced(full: f32, room: f32) -> f32 {
     std.num.min(full / std.f32.ceil(full / (room * 0.96)) * 1.15, room)
 }
 
+pub fn title_width(mut v: ui.View<Msg>, text: str, look: ui.Style, room: f32) -> f32 {
+    let width = balanced(v.measure_text(text, look.font), room)
+    if width >= room { return room }
+    for word in text.split(" ") { width = std.num.max(width, std.f32.ceil(v.measure_text(word, look.font)) + 1.0) }
+    std.num.min(room, width)
+}
+
 test "a title that wraps fills its lines evenly" {
     assert balanced(300.0, 580.0) == 580.0
     assert balanced(760.0, 580.0) > 380.0 && balanced(760.0, 580.0) < 450.0
@@ -190,7 +197,8 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
             let room = title_room(s.wide)
             let look = fitting(g.title, words(title_size(g.title, room, if s.wide < 900.0 { 46.0 } else { 60.0 }), SERIF, c.ink))
             let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..look })
-            v.text_box("title-${g.id}", g.title, .Fixed(balanced(v.measure_text(g.title, look.font), room)), .Hug, settle)
+            let width = title_width(mut v, g.title, look, room)
+            v.text_box("title-${g.id}", g.title, .Fixed(width), .Hug, settle)
             v.describe(0, SAYS_HEADING)
             label(mut v, "meta", "${meta_of(s, g)}${rating_note(s.standing(g))}", words(12.5, MONO, c.ink))
             v.spacer("air", .Fill, .Fixed(6.0))

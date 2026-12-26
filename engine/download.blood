@@ -162,7 +162,7 @@ fn download_fetch(job: DownloadJob, file: DownloadFile)
         let meter = SpeedMeter {}
         let noted: u64 = 0
         let wanted = rate
-        let outcome = session_run_watched(job.storage.root, job.token, download_command(curl, file, have, rate)) {
+        let outcome = session_run_watched(job.storage.root, job.token, download_command(curl, file, have, rate), { => () }) {
             let now = std.sys.Clock.now()
             if noted == 0 || now - noted >= DOWNLOAD_NOTE_NS {
                 noted = now

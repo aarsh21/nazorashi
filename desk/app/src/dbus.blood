@@ -195,6 +195,15 @@ pub fn Bus.send(mut b: Bus, m: Mail) -> u32 {
 
 pub fn Bus.hello(mut b: Bus) -> u32 { b.send(Mail { kind: MAIL_CALL, to: BUS_NAME, path: BUS_PATH, face: BUS_NAME, member: "Hello" }) }
 
+fn Bus.reply(mut bus: Bus, m: Mail, kind: str, move body: std.bytes.Bytes) {
+    if m.quiet { return }
+    let reply = Mail { kind: MAIL_REPLY, quiet: true, answers: m.serial, to: m.sender.clone(), body: move body }
+    if kind.is_empty() {
+        reply = Mail { kind: MAIL_ERROR, quiet: true, answers: m.serial, to: m.sender.clone(), error: "org.freedesktop.DBus.Error.UnknownMethod" }
+    } else if kind != "-" { reply.signature = kind.clone() }
+    let _ = bus.send(reply)
+}
+
 pub fn Bus.waiting(b: Bus) -> bool { b.raw >= 0 && !b.outbox.is_empty() }
 
 pub fn Bus.flush(mut b: Bus) needs { std.os.Libc } {

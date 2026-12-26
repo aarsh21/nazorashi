@@ -178,7 +178,14 @@ pub fn setup_review(s: S, mut v: ui.View<Msg>, c: Ink) {
     fact(mut v, c, "free", "Free space", if f.free == FREE_UNKNOWN { "Unknown" } else { size_words(f.free) }, MONO)
     let wall = setup_wall(f)
     let doubt = setup_doubt(f)
-    if !wall.is_empty() || !doubt.is_empty() {
+    let proton = wall.starts_with("Proton needs umu-launcher")
+    let wine = wall.starts_with("Wine is not installed. Install Wine or choose") && s.doctor.runners.is_empty() && s.doctor.idle.is_empty()
+    if proton || wine {
+        v.spacer("air", .Fill, .Fixed(6.0))
+        let note = if s.prefs.build.on { "Preparing Windows support…" } else if wine { "This setup needs Wine or Proton." } else { "This setup needs umu-launcher to run with Proton." }
+        setup_note(mut v, "wall", note, REGULAR, c.soft)
+        if !s.prefs.unbuilt.is_empty() { setup_note(mut v, "unbuilt", s.prefs.unbuilt, REGULAR, c.bad) }
+    } else if !wall.is_empty() || !doubt.is_empty() {
         v.spacer("air", .Fill, .Fixed(6.0))
         setup_note(mut v, "wall", if wall.is_empty() { doubt } else { wall }, REGULAR, c.bad)
     }
@@ -189,6 +196,7 @@ pub fn setup_review(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
     v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
         if wall.is_empty() { act(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { main_style(c) } else { line_style(c) }, .Run) }
+        else if proton || wine { runner_action(s, mut v, c, wine) }
         else if !f.occupied && f.trouble.is_empty() { act(mut v, c, "check", "Check again", line_style(c), .Again) }
         if silent { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
         act(mut v, c, "forget", "Cancel", soft_style(c), .Forget)

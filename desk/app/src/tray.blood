@@ -1,0 +1,153 @@
+namespace desk
+
+const DESKTOP_ID: str = "io.github.nazorashi.Nazorashi"
+const ITEM: str = "org.kde.StatusNotifierItem"
+const ITEM_PATH: str = "/StatusNotifierItem"
+const WATCHER: str = "org.kde.StatusNotifierWatcher"
+const MENU: str = "com.canonical.dbusmenu"
+const MENU_PATH: str = "/Menu"
+const SHOW: u32 = 1
+const QUIT: u32 = 2
+
+pub struct Tray {
+    pub bus: Bus = Bus {}
+    pub owned: bool = false
+    pub registered: bool = false
+    claim: u32 = 0
+    register: u32 = 0
+}
+
+priv fn Tray.announce(mut t: Tray) {
+    let body = std.bytes.Bytes.new()
+    wire_text(mut body, ITEM_PATH)
+    t.register = t.bus.send(Mail { kind: MAIL_CALL, to: WATCHER, path: "/StatusNotifierWatcher", face: WATCHER, member: "RegisterStatusNotifierItem", signature: "s", body: move body })
+}
+
+fn Tray.open(mut t: Tray, address: str) needs { std.os.Libc } {
+    if !t.bus.open(address) { return }
+    let _ = t.bus.hello()
+    let name = std.bytes.Bytes.new()
+    wire_text(mut name, DESKTOP_ID)
+    wire_u32(mut name, 4)
+    t.claim = t.bus.send(Mail { kind: MAIL_CALL, to: BUS_NAME, path: BUS_PATH, face: BUS_NAME, member: "RequestName", signature: "su", body: move name })
+    t.bus.flush()
+}
+
+priv fn item_property(mut b: std.bytes.Bytes, key: str) -> bool {
+    match key {
+        "Category" => variant_text(mut b, "ApplicationStatus"),
+        "Id" => variant_text(mut b, "nazorashi"),
+        "Title" => variant_text(mut b, APP_NAME),
+        "Status" => variant_text(mut b, "Active"),
+        "IconName" => variant_text(mut b, DESKTOP_ID),
+        "ItemIsMenu" => { wire_kind(mut b, "b"); wire_u32(mut b, 0) },
+        "Menu" => { wire_kind(mut b, "o"); wire_text(mut b, MENU_PATH) },
+        _ => return false,
+    }
+    true
+}
+
+priv fn menu_entry(mut b: std.bytes.Bytes, id: u32) {
+    wire_pad(mut b, 8)
+    wire_u32(mut b, id)
+    wire_list(mut b, 8) { mut b =>
+        if id == 0 {
+            wire_text(mut b, "children-display")
+            variant_text(mut b, "submenu")
+        } else {
+            wire_text(mut b, "label")
+            variant_text(mut b, if id == SHOW { "Show Nazorashi" } else { "Quit" })
+        }
+    }
+}
+
+priv fn tray_call(mut s: S, mut m: Mail, mut b: std.bytes.Bytes) -> str {
+    if m.path == ITEM_PATH && m.face == ITEM && m.member == "Activate" {
+        s.hidden = false
+        return "-"
+    }
+    if m.path == ITEM_PATH && m.face == PROPERTIES && m.text() == ITEM {
+        if m.member == "Get" && item_property(mut b, m.text()) { return "v" }
+        if m.member == "GetAll" {
+            wire_list(mut b, 8) { mut b =>
+                for key in ["Category", "Id", "Title", "Status", "IconName", "ItemIsMenu", "Menu"] {
+                    wire_pad(mut b, 8)
+                    wire_text(mut b, key)
+                    let _ = item_property(mut b, key)
+                }
+            }
+            return "a{sv}"
+        }
+    }
+    if m.path != MENU_PATH || m.face != MENU { return "" }
+    match m.member {
+        "GetLayout" => {
+            let id = m.u32()
+            let depth = m.i32()
+            wire_u32(mut b, 1)
+            menu_entry(mut b, id)
+            wire_list(mut b, 1) { mut b =>
+                if id == 0 && depth != 0 {
+                    for child in [SHOW, QUIT] {
+                        wire_kind(mut b, "(ia{sv}av)")
+                        menu_entry(mut b, child)
+                        wire_u32(mut b, 0)
+                    }
+                }
+            }
+            "u(ia{sv}av)"
+        },
+        "GetGroupProperties" => {
+            let count = m.u32() / 4
+            wire_list(mut b, 8) { mut b =>
+                for _ in 0..std.num.min(count, 3) { menu_entry(mut b, m.u32()) }
+            }
+            "a(ia{sv})"
+        },
+        "AboutToShow" => { wire_u32(mut b, 0); "b" },
+        "Event" => {
+            let id = m.u32()
+            if m.text() == "clicked" {
+                if id == SHOW { s.hidden = false }
+                if id == QUIT { s.prefs.leave = true }
+            }
+            "-"
+        },
+        _ => "",
+    }
+}
+
+fn tray_step(mut s: S) needs { std.os.Libc } {
+    for one in s.tray.bus.read(0) {
+        let m = one.clone()
+        if m.kind == MAIL_CALL {
+            let body = std.bytes.Bytes.new()
+            let kind = tray_call(mut s, mut m, mut body)
+            s.tray.bus.reply(m, kind, move body)
+        } else if m.kind == MAIL_REPLY && m.answers == s.tray.claim {
+            let result = m.u32()
+            let body = std.bytes.Bytes.new()
+            if result == 3 {
+                wire_u32(mut body, 0)
+                wire_u32(mut body, 0)
+                let _ = s.tray.bus.send(Mail { kind: MAIL_CALL, quiet: true, to: DESKTOP_ID, path: ITEM_PATH, face: ITEM, member: "Activate", signature: "ii", body: move body })
+                s.prefs.leave = true
+            } else if result == 1 {
+                s.tray.owned = true
+                wire_text(mut body, "type='signal',sender='$BUS_NAME',interface='$BUS_NAME',member='NameOwnerChanged',arg0='$WATCHER'")
+                let _ = s.tray.bus.send(Mail { kind: MAIL_CALL, to: BUS_NAME, path: BUS_PATH, face: BUS_NAME, member: "AddMatch", signature: "s", body: move body })
+                s.tray.announce()
+            }
+        } else if m.kind == MAIL_SIGNAL && m.sender == BUS_NAME && m.member == "NameOwnerChanged" && m.text() == WATCHER {
+            let _ = m.text()
+            s.tray.registered = false
+            if !m.text().is_empty() { s.tray.announce() }
+        } else if m.kind == MAIL_REPLY && m.answers == s.tray.register { s.tray.registered = true }
+    }
+    s.tray.bus.flush()
+    if s.tray.bus.raw < 0 {
+        s.tray.owned = false
+        s.tray.registered = false
+        s.hidden = false
+    }
+}

@@ -50,6 +50,8 @@ priv fn play(mut s: S) {
 priv fn flag(mut s: S, name: str) {
     match name {
         "online_art" => s.settings.online_art = !s.settings.online_art,
+        "background" => s.settings.background = !s.settings.background,
+        "discord" => s.settings.discord = !s.settings.discord,
         "proton_ratings" => {
             s.settings.proton_ratings = !s.settings.proton_ratings
             s.rate()
@@ -69,6 +71,8 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if moved { s.by_key = false }
     match move msg {
         .Pump => {},
+        .Close => s.hidden = true,
+        .Quit => cmds.quit(),
         .PadsChanged => s.pad.listening = false,
         .Big => {
             s.settings.big_screen = !s.settings.big_screen
@@ -138,7 +142,9 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.settings.after_launch = move name
             s.keep_settings()
         },
-        .Leave { id } => if s.settings.after_launch == "close" && s.is_running(id) && busy(s).is_empty() { s.prefs.leave = true },
+        .Leave { id } => if s.settings.after_launch == "close" && s.is_running(id) && busy(s).is_empty() {
+            if s.tray.owned && s.settings.background { s.hidden = true } else { s.prefs.leave = true }
+        },
         .UseRunner { path } => {
             s.settings.runner = move path
             s.keep_settings()
@@ -219,6 +225,7 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
             s.doctor_known = true
         },
         .Play { id, title } => {
+            s.playing.retain(|game| game.id != id)
             let left: Vec<str> = []
             for r in s.running { if r != id { left.push(r.clone()) } }
             s.running = move left

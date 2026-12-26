@@ -235,7 +235,7 @@ priv fn Voice.wire_child(v: Voice, thing: Thing, at: u64, mut b: std.bytes.Bytes
     else { wire_ref(mut b, "", "/org/a11y/atspi/null") }
 }
 
-priv fn variant_text(mut b: std.bytes.Bytes, text: str) {
+fn variant_text(mut b: std.bytes.Bytes, text: str) {
     wire_kind(mut b, "s")
     wire_text(mut b, text)
 }
@@ -507,12 +507,7 @@ priv fn Voice.answer(mut v: Voice, mut m: Mail, mut acts: Vec<(u64, u32)>) {
         }
         else if thing is .Node { at } { if face == "$AT.Action" { v.answer_action(at, mut m, mut b, mut acts) } else { v.answer_text(at, mut m, mut b) } }
         else { "" }
-    if m.quiet { return }
-    let reply = Mail { kind: MAIL_REPLY, quiet: true, answers: m.serial, to: m.sender.clone(), body: move b }
-    if kind.is_empty() {
-        reply = Mail { kind: MAIL_ERROR, quiet: true, answers: m.serial, to: m.sender.clone(), error: "org.freedesktop.DBus.Error.UnknownMethod" }
-    } else if kind != "-" { reply.signature = kind.clone() }
-    let _ = v.bus.send(reply)
+    v.bus.reply(m, kind, move b)
 }
 
 priv fn Voice.tell(mut v: Voice, path: str, group: str, member: str, detail: str, a: i32, z: i32, any: |mut std.bytes.Bytes| -> ()) {

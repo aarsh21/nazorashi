@@ -118,7 +118,8 @@ priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.col("details", ui.Box { gap: 12.0 }) { mut v =>
             let look = fitting(f.title, words(if s.wide < 820.0 { 34.0 } else { 42.0 }, SERIF, c.ink))
             let room = s.wide - GUTTER * 2.0 - w - 24.0
-            v.text_box("name", f.title, .Fixed(balanced(v.measure_text(f.title, look.font), room)), .Hug, v.style(look))
+            let width = title_width(mut v, f.title, look, room)
+            v.text_box("name", f.title, .Fixed(width), .Hug, v.style(look))
             v.describe(0, SAYS_HEADING)
             if f.detail is .Some(d) {
                 if !d.genre.is_empty() { fit_text(mut v, "genre", d.genre, words(14.0, REGULAR, c.soft)) }

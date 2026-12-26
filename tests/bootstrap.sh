@@ -7,6 +7,9 @@ mkdir -p "$HOME" "$scratch/bin"
 cat >"$scratch/bin/curl" <<'SH'
 #!/bin/sh
 set -eu
+case "$*" in
+    *umu-launcher*) touch "$HOME/proton-requested"; exit 22 ;;
+esac
 while [ "$1" != -o ]; do shift; done
 cp "$SOURCE" "$2"
 SH
@@ -19,8 +22,10 @@ touch "$HOME/.local/bin/nazorashi"
 if sh dist/install.sh >"$scratch/taken" 2>&1; then exit 1; fi
 grep -q 'Another program already uses' "$scratch/taken"
 rm "$HOME/.local/bin/nazorashi"
+unset NAZORASHI_OFFLINE
 sh dist/install.sh
 engine="$HOME/.local/bin/nazorashi-engine"
+if ! "$engine" doctor | jq -e .umu >/dev/null; then test -f "$HOME/proton-requested"; fi
 test "$("$engine" update-version)" = "$(build/nazorashi-engine update-version)"
 "$engine" update-check local | jq -e '.fresh and .automatic and (.managed|not)' >/dev/null
 "$engine" update-auto off >/dev/null

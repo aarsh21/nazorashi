@@ -88,6 +88,7 @@ priv fn actions(s: S) -> Vec<Command> {
         all.push(Command { key: "favorites", text: if s.only_favorites { "Show all games" } else { "Show favorites" }, hint: "", msg: .Favorites { only: !s.only_favorites } })
     }
     for name in s.collections { all.push(Command { key: "show-$name", text: "Show $name", hint: "Collection", msg: .Collection { name: name.clone() } }) }
+    all.push(Command { key: "quit", text: "Quit Nazorashi", hint: "Ctrl Shift W", msg: .Quit })
     all
 }
 

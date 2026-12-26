@@ -39,6 +39,12 @@ install_nazorashi() {
     done
     unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES DESTDIR
     make -s -C "$src" install-files PREFIX="$HOME/.local" DESTDIR=
+    if [ -z "${NAZORASHI_OFFLINE+x}" ]; then
+        printf 'Preparing Proton support…\n'
+        if ! "$HOME/.local/bin/nazorashi-engine" runner-install umu >"$work/proton" 2>&1; then
+            printf 'Proton support will retry when you play a Windows game. You can also install it in Settings → Windows games.\n'
+        fi
+    fi
     printf 'Installed Nazorashi %s. Open Nazorashi from your app menu or run "%s/.local/bin/nazorashi".\n' "$version" "$HOME"
 }
 

@@ -118,7 +118,16 @@ rm "$root/New/tracked_files"
 cfg=$(run runtime-list "$id" | jq -c --arg runner "$newer/proton" '.config | .runner = $runner')
 run runtime-save "$id" "$cfg"
 test "$(used)" = "$newer"
-rm "$XDG_DATA_HOME/nazorashi/runtime/$id.json" "$root/tools/umu-run" "$root/New/system.reg"
+mkdir -p "$HOME/.local/bin"
+mv "$root/tools/umu-run" "$HOME/.local/bin/umu-run"
+run doctor | jq -e '.umu' >/dev/null
+test "$(run runner-install umu)" = "$HOME/.local/bin/umu-run"
+test "$(used)" = "$newer"
+rm "$HOME/.local/bin/umu-run"
+if run play "$id" 2>"$root/error"; then exit 1; fi
+grep -q 'umu-launcher' "$root/error"
+cmp "$root/error" "$(run runtime-list "$id" | jq -er .log)"
+rm "$XDG_DATA_HOME/nazorashi/runtime/$id.json" "$root/New/system.reg"
 set_default ''
 test "$(used)" = wine
 echo 'Default runner order and prefixes made by plain Wine passed.'

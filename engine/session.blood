@@ -459,10 +459,10 @@ priv fn session_stop_requested(root: str, token: str, watcher: std.sys.SignalWat
 
 priv fn session_run_existing(root: str, token: str, move cmd: std.sys.Command) -> RunOutcome
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    session_run_watched(root, token, move cmd) { false }?
+    session_run_watched(root, token, move cmd, { => () }) { false }?
 }
 
-priv fn session_run_watched(root: str, token: str, move cmd: std.sys.Command, enough: () -> bool) -> RunOutcome
+priv fn session_run_watched(root: str, token: str, move cmd: std.sys.Command, started: () -> (), enough: () -> bool) -> RunOutcome
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let settings = std.sys.SpawnOptions {
         stdin: std.sys.StdinMode.Inherit
@@ -481,6 +481,7 @@ priv fn session_run_watched(root: str, token: str, move cmd: std.sys.Command, en
             return .Stopped
         }
         let child = std.sys.spawn_io(cmd, settings)?
+        started()
         let pgid = std.sys.IoChild.pid(child).to_u64()
         loop {
             if session_stop_requested(root, token, watcher) || enough() {

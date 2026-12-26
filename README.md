@@ -21,7 +21,7 @@ curl -fsSL https://github.com/aarsh21/nazorashi/releases/latest/download/install
 
 The [installer](packaging/install.sh.in) verifies the archive against its embedded SHA-256 checksum and installs under `~/.local`. Open **Nazorashi** from the app menu or run `~/.local/bin/nazorashi`. See [updates](#updates) for new versions. For Arch and Debian, see [packaged builds](#installing-a-packaged-build).
 
-To remove a personal installation, close Nazorashi, extract the Linux archive from the [release page](https://github.com/aarsh21/nazorashi/releases/latest) and run `make uninstall` from the extracted folder. This keeps your games, settings and library.
+To remove a personal installation, quit Nazorashi with **Ctrl+Shift+W**, extract the Linux archive from the [release page](https://github.com/aarsh21/nazorashi/releases/latest) and run `make uninstall` from the extracted folder. This keeps your games, settings and library.
 
 ## Find games already installed
 
@@ -105,15 +105,29 @@ Open a game to find these actions. Save backups, moving, uninstalling and removi
 
 ## Settings
 
-Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. **Close Nazorashi when a game starts** closes the window and still counts playtime. Changes save as you make them, in `settings.json` beside the library.
+Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nazorashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
+
+### Close the window or quit
+
+Closing the window or pressing **Ctrl+Q** keeps Nazorashi running by default. Downloads, playtime and Discord activity continue. Choose **Show Nazorashi** in the system tray or open Nazorashi again from your app menu to return to the same window. Desktops without a tray can still reopen it from the app menu. Without a D-Bus session, closing the window quits instead.
+
+To quit, press **Ctrl+Shift+W**, choose **Quit** in the tray, or search for **Quit Nazorashi** with **Ctrl+K**. In **Settings → Playing**, you can turn off **Keep running when the window closes** or have Nazorashi close the window when a game starts.
+
+### Share your game on Discord
+
+Discord Rich Presence is off by default. Open the Discord desktop app and turn on **Settings → Playing → Discord Rich Presence** in Nazorashi. The switch shows whether Discord is connected and which game you're sharing.
+
+Nazorashi sends the game title and session start time to the local Discord client. If several games are running, it shows the most recently started one. It clears activity when the last game ends, you turn sharing off or you quit. Browsing the library stays private. Discord’s activity privacy settings control who sees your game.
 
 ### Get GE-Proton
 
 If you have no Wine or Proton, open **Windows games** in Settings and choose **Install** beside GE-Proton. Nazorashi downloads the latest build from GitHub, checks it against the published checksum and unpacks it into `~/.local/share/Steam/compatibilitytools.d`. This needs curl and bsdtar. You can stop the download, or close Nazorashi, and choose **Continue** later.
 
-Proton games also need `umu-run` from [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher). Without it, Settings lists the build as **Needs umu-launcher** and games can’t use it. Install it with your package manager.
+Proton games outside Steam need [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher). The personal installer reuses `umu-run` from your PATH, standard system folders or `~/.local/bin`. If it’s missing, Nazorashi downloads a checksum-verified copy into its own data folder. This copy needs Python 3. A game that needs the helper will try to install it before launching. Set `NAZORASHI_OFFLINE=1` to skip automatic helper downloads. The first Proton launch may also download a Steam runtime.
+
+You can install the helper separately in **Windows games** or **Game settings**. If no runner is available, choose **Install GE-Proton** on the game or setup screen. This also installs the helper. New Windows folder imports use their own Windows folder by default unless they already have one. Existing games keep their original folders and saves.
 
 ### Limit the download speed
 
@@ -157,6 +171,7 @@ On Wayland you can type Chinese, Japanese and Korean through an input method suc
 | --- | --- |
 | Library, Add games, Settings | Ctrl+1, Ctrl+2, Ctrl+, |
 | Search games and actions | Ctrl+K |
+| Close the window, quit Nazorashi | Ctrl+Q, Ctrl+Shift+W |
 | Show or hide the sidebar | Ctrl+B |
 | Turn big screen on or off | Ctrl+Shift+B |
 | Select and play | Arrow keys, then Enter |
@@ -244,6 +259,7 @@ The build also makes `nazorashi-engine`, which manages the library, `nazorashi-c
 
 ```sh
 ./build/nazorashi-engine doctor
+./build/nazorashi-engine runner-install umu
 ./build/nazorashi-engine runner-install ge-proton
 ./build/nazorashi-engine scan "$HOME/Downloads"
 ./build/nazorashi-engine inspect "$HOME/Downloads/My Game/setup.exe"

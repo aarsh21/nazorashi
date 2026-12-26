@@ -100,6 +100,7 @@ priv fn frame(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn keys(s: S, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true, shift: true }, .Quit)
     if s.command.open { return }
     let ctrl = ui.Mods { cmd: true }
     v.key(.Char { ch: 'k' }, ctrl, .Command { msg: .Toggle })
@@ -137,11 +138,16 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
 
 priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     sh.window_with(.Main, "Nazorashi", ui.app.WindowSpec {
-        kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }) }
+        kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }), visible: !s.hidden }
         theme: if s.dark() { .Dark } else { .Light }
         motion: if s.calm { .Reduced } else { .Full }
         capacity: 4096
     })
+    if s.settings.background && s.tray.owned { sh.on_close(.Close) }
+    if s.tray.bus.raw >= 0 { sh.fd(s.tray.bus.raw, .Pump) }
+    if s.tray.bus.waiting() { sh.every("tray", std.time.millis(16), .Pump) }
+    if s.discord.raw >= 0 { sh.fd(s.discord.raw, .Pump) }
+    if s.discord.deadline > 0 { sh.at("discord", s.discord.deadline, .Pump) }
     sh.fd(bell, .Pump)
     pad_watch(s.pad, mut sh)
     for raw in s.ears { sh.fd(raw, .Pump) }
@@ -188,6 +194,10 @@ priv fn open_state(dir: str) -> S needs { std.sys.Fs, std.sys.Env, std.sys.Proce
 
 priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui.WindowHost } {
     match move rep {
+        .Playing { id, title, started } => {
+            s.playing.retain(|game| game.id != id)
+            if started > 0 { s.playing.push(Activity { id, title, started }) }
+        },
         .Picture { key, w, h, pixels } => {
             if w == 0 {
                 if key.starts_with("shot-") { let _ = s.asked.remove(key) }
@@ -274,11 +284,19 @@ fn fit_window(mut s: S, w: f32, h: f32) -> bool {
 
 priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, saves: std.sync.Channel<Settings>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys, std.os.Libc } {
+    let address = std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus"
+    let tray = Tray {}
+    tray.open(address)
     let s = open_state(dir)
+    s.tray = move tray
+    defer s.tray.bus.close()
+    tray_step(mut s)
+    if s.prefs.leave { return 0 }
+    defer s.discord.close()
     defer s.flush_settings(saves)
     s.pad.open()
     let voice = Voice {}
-    voice.open(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus")
+    voice.open(address)
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
     load_fonts(mut r, dir)
@@ -302,6 +320,10 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             take(mut s, mut r, move rep)
             fresh = true
         }
+        let before = (s.tray.owned, s.tray.registered, s.discord.status)
+        tray_step(mut s)
+        discord_step(mut s)
+        if before != (s.tray.owned, s.tray.registered, s.discord.status) { fresh = true }
         if s.prefs.leave { r.request_quit() }
         if r.window(.Main) is .Some(info) {
             if fit_window(mut s, info.w, info.h) { fresh = true }
@@ -348,6 +370,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
         want_bare_picture(mut s, dir)
         s.flush_settings(saves)
         for req in std.mem.take(mut s.out) {
+            if req is .Open { tag: .Settings { tag: .Reopened }, .. } { s.tray.bus.close() }
             if req is .FitSave { text } {
                 take(mut s, mut r, fit_save_work(data_dir(), text))
                 fresh = true

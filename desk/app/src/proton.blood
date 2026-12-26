@@ -131,6 +131,7 @@ pub fn runs_windows(g: Game) -> bool { fold(g.path).ends_with(".exe") || !g.pref
 pub fn runs_natively(g: Game) -> bool {
     if runs_windows(g) || g.path.is_empty() { return false }
     let name = fold(base_name(g.path))
+    if name.ends_with(".gi") || name.ends_with(".vdf") { return false }
     if g.source == "Steam" || !name.contains(".") { return true }
     for end in [".x86_64", ".x86", ".sh", ".appimage"] { if name.ends_with(end) { return true } }
     false
@@ -317,6 +318,7 @@ priv fn sample(id: str, path: str, source: str) -> Game {
 test "Linux games are native and console games get no Proton rating" {
     assert runs_natively(sample("1", "/g/Celeste/Celeste.bin.x86_64", "")) && runs_natively(sample("1", "/g/factorio", "")) && runs_natively(sample("1", "/g/run.v2", "Steam"))
     assert !runs_natively(sample("1", "/g/Hades.EXE", "Steam")) && !runs_natively(sample("1", "/g/Chrono Trigger.sfc", ""))
+    assert !runs_natively(sample("1", "/g/gameinfo.gi", "Steam")) && !runs_natively(sample("1", "/g/installscript.vdf", "Steam"))
     let s = S {}
     assert s.standing(sample("1", "/g/Chrono Trigger.sfc", "")) is .Hidden
     assert s.standing(sample("1", "/g/Hades.exe", "")) is .Waiting && s.standing(sample("1", "/g/hades", "")) is .Native

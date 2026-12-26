@@ -369,14 +369,14 @@ priv fn discovery_scan_tree(mut s: DiscoveryScan, root_raw: str, prefix_hint: st
             let pick_all = depth == 0u64 && exes.len() > 1u64
             let limit = if pick_all { exes.len() } else { 1u64 }
             for i in 0..limit {
-                let path = source_canonical(exes[i].path)
+                let (path, matched) = folder_program(source_canonical(exes[i].path))
                 if path.is_empty() || source_protected(path) { continue }
                 let name = base_name(path)
                 let standalone = source_is_rom_name(name) || ascii_ends_with(name, ".appimage")
                 let dir = discovery_install_dir(root, parent_dir(path))
                 let key = if standalone || dir == root { "" } else { dir.clone() }
                 let prefix = if !fixed_prefix.is_empty() { fixed_prefix.clone() } else { discovery_guess_prefix(root, path) }
-                let title = discovery_title_for(root, path, false)
+                let title = if matched.is_empty() { discovery_title_for(root, path, false) } else { matched }
                 let entry_cover = if cover.is_empty() { source_dir_cover(parent_dir(path)) } else { cover.clone() }
                 if title.is_empty() { continue }
                 discovery_add(mut s, SourceEntry { source: "Folder", title, path, prefix, cover: entry_cover }, key)

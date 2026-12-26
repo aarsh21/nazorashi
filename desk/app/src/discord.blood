@@ -1,0 +1,178 @@
+namespace desk
+
+const DISCORD_APP_ID: str = "1586472050959061104"
+const DISCORD_TIMEOUT: u64 = 5_000_000_000
+const DISCORD_RETRY: u64 = 10_000_000_000
+const DISCORD_MAX: u64 = 65536
+
+pub struct Activity { pub id: str, pub title: str, pub started: u64 }
+
+@derive(Copy, Eq)
+pub enum Presence { Idle, Waiting, Connecting, Ready, Sending, Sharing, Rejected }
+
+pub struct Discord {
+    pub raw: i32 = -1
+    pub deadline: u64 = 0
+    pub status: Presence = .Idle
+    game: str = ""
+    nonce: u64 = 0
+    inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv fn discord_socket() -> i32 needs { std.sys.Env, std.os.Libc } {
+    let base = "/tmp"
+    for key in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+        if std.sys.Env.var_non_empty(key) is .Some(path) { base = path.clone(); break }
+    }
+    for dir in [base.clone(), "$base/app/com.discordapp.Discord", "$base/snap.discord"] {
+        for i in 0..10 {
+            let fd = std.os.unix_connect_nonblocking("$dir/discord-ipc-$i") catch { std.os.Errno { .. } => continue }
+            if (try std.os.unix_peer(fd)).ok() is .Some(peer) && std.os.current_euid() == .Some(peer.uid()) { return std.os.into_raw(move fd) }
+            std.os.close_quiet(move fd)
+        }
+    }
+    -1
+}
+
+priv fn Discord.send(d: Discord, op: u32, body: [u8]) -> bool needs { std.os.Libc } {
+    let frame = std.bytes.Bytes.new()
+    frame.push_u32_le(op)
+    frame.push_u32_le(body.len.to_u32())
+    frame.push_bytes(body)
+    let fd = std.os.from_raw(d.raw)
+    let sent = std.os.send(fd, frame.view_of()) ?? 0
+    let _ = std.os.into_raw(move fd)
+    sent == frame.len()
+}
+
+priv fn activity_json(game: Activity) -> str {
+    let name = ui.field_single_line(game.title).trim()
+    if name.len() > 128 { name = "${name[0..name.floor_char_boundary(125)]}…" }
+    if name.len() < 2 { name = "Playing $name" }
+    "{\"details\":${std.json.encode(name)},\"status_display_type\":2,\"timestamps\":{\"start\":${game.started}}}"
+}
+
+priv fn Discord.publish(mut d: Discord, activity: str) -> bool needs { std.sys.Process, std.os.Libc } {
+    d.nonce += 1
+    d.send(1, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":${std.sys.Process.pid()},\"activity\":$activity},\"nonce\":\"${d.nonce}\"}")
+}
+
+fn Discord.close(mut d: Discord) needs { std.sys.Process, std.os.Libc } {
+    if d.raw >= 0 {
+        if !d.game.is_empty() { let _ = d.publish("null") }
+        std.os.close_quiet(std.os.from_raw(d.raw))
+    }
+    d = Discord {}
+}
+
+priv fn Discord.receive(mut d: Discord) -> bool needs { std.os.Libc } {
+    let bytes = [0u8; 16384]
+    let n = std.os.Libc.read(d.raw, mut bytes) catch { std.os.Errno { code } => return code == std.os.EAGAIN }
+    if n <= 0 { return false }
+    d.inbox.push_bytes(bytes[0..n.to_u64()])
+    while d.inbox.len() >= 8 {
+        let op = std.bytes.load_u32_le(d.inbox.view_of(), 0)
+        let size = std.bytes.load_u32_le(d.inbox.view_of(), 4).to_u64()
+        if size > DISCORD_MAX { return false }
+        if d.inbox.len() < size + 8 { break }
+        let body = d.inbox.view_range(8, size + 8)
+        if op == 3 {
+            if !d.send(4, body) { return false }
+        } else if op == 1 || op == 2 {
+            let message = std.json.Cursor.new(body)
+            let event = message.str_or("evt", "") ?? ""
+            if event == "ERROR" || (op == 2 && (message.u64_or("code", 0) ?? 0) == 4000) { d.status = .Rejected; return false }
+            if op == 2 { return false }
+            if event == "READY" && d.status == .Connecting {
+                d.status = .Ready
+                d.deadline = 0
+            } else if d.status == .Sending && (message.str_or("cmd", "") ?? "") == "SET_ACTIVITY" && (message.str_or("nonce", "") ?? "") == "${d.nonce}" {
+                d.status = if d.game.is_empty() { .Ready } else { .Sharing }
+                d.deadline = 0
+            }
+        } else if op != 4 { return false }
+        d.inbox.consume(8 + size)
+    }
+    true
+}
+
+priv fn Discord.sync(mut d: Discord, games: Vec<Activity>, now: u64) -> bool needs { std.sys.Env, std.sys.Process, std.os.Libc } {
+    if d.raw < 0 {
+        if d.deadline > now || d.status == .Rejected { return true }
+        d.raw = discord_socket()
+        if d.raw < 0 { return false }
+        d.status = .Connecting
+        d.deadline = now + DISCORD_TIMEOUT
+        return d.send(0, "{\"v\":1,\"client_id\":\"$DISCORD_APP_ID\"}")
+    }
+    if !d.receive() || (d.deadline > 0 && now >= d.deadline) { return false }
+    if d.status == .Connecting { return true }
+    if games.is_empty() {
+        if d.game.is_empty() { return true }
+        d.game = ""
+        if !d.publish("null") { return false }
+    } else {
+        let game = games[games.len() - 1]
+        if d.game == game.id { return true }
+        d.game = game.id.clone()
+        if !d.publish(activity_json(game)) { return false }
+    }
+    d.status = .Sending
+    d.deadline = now + DISCORD_TIMEOUT
+    true
+}
+
+fn discord_step(mut s: S) needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.os.Libc } {
+    let checking = !s.hidden && s.tab == .Settings && s.prefs.shelf == .Playing
+    if !s.settings.discord || (s.playing.is_empty() && !checking) {
+        if s.discord.status != .Idle { s.discord.close() }
+        return
+    }
+    let now = std.sys.Clock.now()
+    if !s.discord.sync(s.playing, now) {
+        let rejected = s.discord.status == .Rejected
+        s.discord.close()
+        s.discord.status = if rejected { .Rejected } else { .Waiting }
+        if !rejected { s.discord.deadline = now + DISCORD_RETRY }
+    }
+}
+
+test "Discord waits for READY, shares only the current session and clears it on opt-out" {
+    provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let (client, server) = std.os.unix_pair_nonblocking()?
+        defer std.os.close_quiet(move server)
+        let s = S { hidden: true }
+        s.settings = parse_settings("{\"theme\":\"dark\"}")
+        assert !s.settings.discord && s.settings.background
+        s.settings.discord = true
+        s.discord = Discord { raw: std.os.into_raw(move client), status: .Connecting }
+        defer s.discord.close()
+        s.playing = [Activity { id: "one", title: "First", started: 130 }, Activity { id: "two", title: "Two \"海\"", started: 207 }]
+        let buf = [0u8; 1024]
+        let ready = "{\"evt\":\"READY\"}"
+        let header = std.bytes.Bytes.new()
+        header.push_u32_le(1)
+        header.push_u32_le(ready.len().to_u32())
+        let _ = std.os.send(server, header.view_of())?
+        discord_step(mut s)
+        assert (try std.os.recv(server, mut buf)).is_err()
+        let _ = std.os.send(server, ready)?
+        discord_step(mut s)
+        let size = std.os.recv(server, mut buf)?
+        assert std.bytes.load_u32_le(buf, 0) == 1 && std.bytes.load_u32_le(buf, 4).to_u64() + 8 == size
+        let request = std.json.Cursor.new(buf[8..size])
+        assert request.field("cmd")?.as_str()? == "SET_ACTIVITY"
+        let game = request.field("args")?.field("activity")?
+        assert game.field("details")?.as_str()? == "Two \"海\"" && game.field("timestamps")?.field("start")?.as_u64()? == 207
+        let _ = s.playing.pop()?
+        discord_step(mut s)
+        let again = std.os.recv(server, mut buf)?
+        let previous = std.json.Cursor.new(buf[8..again]).field("args")?.field("activity")?
+        assert previous.field("details")?.as_str()? == "First" && previous.field("timestamps")?.field("start")?.as_u64()? == 130
+        s.settings.discord = false
+        discord_step(mut s)
+        let last = std.os.recv(server, mut buf)?
+        std.json.Cursor.new(buf[8..last]).field("args")?.field("activity")?.as_null()?
+        assert std.os.recv(server, mut buf)? == 0
+    }
+}

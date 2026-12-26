@@ -5,6 +5,8 @@ pub enum Tab { Library, Page, Install, Settings }
 
 pub enum Msg {
     Pump
+    Close
+    Quit
     PadsChanged
     Big
     Go { tab: Tab }
@@ -68,6 +70,7 @@ pub enum Req {
 }
 
 pub enum Rep {
+    Playing { id: str, title: str, started: u64 }
     Picture { key: str, w: u32, h: u32, pixels: Vec<u8> }
     Said { tag: Tag, ok: bool, out: str, wrong: str }
     Saved { ok: bool }
@@ -101,6 +104,10 @@ pub struct S {
     pub scale: u64 = 1000
     pub ears: Vec<i32> = []
     pub speaking: bool = false
+    pub tray: Tray = Tray {}
+    pub hidden: bool = false
+    pub discord: Discord = Discord {}
+    pub playing: Vec<Activity> = []
     pub composing: ui.Id = ui.NO_KEY
     pub settings: Settings = Settings {}
     pub settings_dirty: bool = false

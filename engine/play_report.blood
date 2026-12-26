@@ -1,6 +1,7 @@
 namespace engine
 
 const REPORT_BYTES: u64 = 65536
+const GAME_LOG_LIMIT: u64 = 8388608
 const REPORT_LINES: u64 = 4
 const REPORT_WIDTH: u64 = 300
 
@@ -68,6 +69,18 @@ priv fn log_tail(path: str, start: u64) -> str needs { std.sys.Fs } {
     if at == start { return text }
     let cut = text.find("\n") catch { NotFound => return text }
     text[cut..text.len()].clone()
+}
+
+fn trim_game_log(path: str, start: u64) -> u64 needs { std.sys.Fs } {
+    if path.is_empty() { return start }
+    let info = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return start }
+    if !(info.kind is .File) || info.len <= GAME_LOG_LIMIT { return start }
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => return start }
+    defer std.sys.Fs.close_quiet(move fd)
+    let tail = log_tail(path, start)
+    let kept = std.sys.Fs.write_at(fd, 0, "Earlier output trimmed.\n$tail") catch { std.sys.IoError { .. } => return start }
+    std.sys.Fs.truncate(fd, kept) catch { std.sys.IoError { .. } => return start }
+    0
 }
 
 fn play_failure(headline: str, log: str, start: u64) -> EngineError needs { std.sys.Fs } {

@@ -162,7 +162,7 @@ missing() {
     grep -qF 'was not found or is not executable' "$root/error" || { cat "$root/error" >&2; exit 1; }
     grep -qF -- "$2" "$root/error"
     test ! -e "$root/run-game"
-    test -z "$("$engine" runtime-log "$id")"
+    "$engine" runtime-log "$id" | diff -u "$root/error" -
 }
 echo 'from an earlier run' > "$("$engine" runtime-list "$id" | jq -er .log)"
 missing "$native" no-such-wrapper
@@ -206,3 +206,44 @@ broken() {
 broken 127 "The game couldn't start because a program or library it needs is missing."
 broken 5 'The game exited with code 5.'
 echo 'Play errors start with one plain line and keep the useful log lines.'
+
+cat > "$pack/Broken Game" <<'SH'
+#!/bin/sh
+yes '0024:fixme:module:noise' | head -c 9437184
+sleep 1
+echo 'Could not open the audio device.' >&2
+exit 2
+SH
+if "$engine" play "$id" 2>"$root/error"; then exit 1; fi
+log=$("$engine" runtime-list "$id" | jq -er .log)
+test "$(wc -c < "$log")" -lt 8388608
+grep -qxF 'Could not open the audio device.' "$log"
+grep -qxF 'Could not open the audio device.' "$root/error"
+echo 'Noisy logs stayed small and kept errors written after trimming.'
+
+folder="$root/Glass Harbor"
+mkdir -p "$folder/bin/x64"
+touch "$folder/StudioPrelauncher.exe" "$folder/bin/x64/GlassHarbor.exe"
+"$engine" add "$folder/StudioPrelauncher.exe" 'Glass Harbor' '' '' '' '' Folder '' ''
+old=$("$engine" list | jq -er '.[] | select(.source=="Folder") | .id')
+"$engine" list | jq -e --arg id "$old" 'any(.[]; .id==$id and (.prefix | contains("/prefixes/folder-")))' >/dev/null
+"$engine" play "$old"
+expect_args game "$folder/bin/x64/GlassHarbor.exe"
+expect_value game "cwd=$folder/bin/x64"
+"$engine" runtime-log "$old" | grep -q 'GlassHarbor.exe'
+"$engine" edit "$old" "$folder/StudioPrelauncher.exe" 'Glass Harbor' '' '' '--custom' ''
+"$engine" play "$old"
+expect_args game "$folder/StudioPrelauncher.exe" --custom
+
+folder="$root/Blue Night Sky"
+helper="$folder/ProjectBNS/Binaries/Win64/8za_v2.exe"
+mkdir -p "$(dirname "$helper")" "$folder/platform/steam"
+touch "$helper"
+"$engine" add "$helper" 'Old title' "$prefix" '' '' '' Folder '' ''
+old=$("$engine" list | jq -er '.[] | select(.title=="Old title") | .id')
+if "$engine" play "$old" 2>"$root/error"; then exit 1; fi
+grep -q 'utility' "$root/error"
+touch "$folder/platform/steam/BNS.exe"
+"$engine" play "$old"
+expect_args game "$folder/platform/steam/BNS.exe"
+expect_value game "prefix=$prefix"
