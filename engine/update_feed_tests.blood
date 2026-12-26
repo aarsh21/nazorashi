@@ -143,8 +143,6 @@ test "fallback notes omit code commands markup and controls" {
     let assets = "[${uf_asset(tag, 100u64, UF_HASH, "uploaded")}]"
     let release = update_feed(uf_release(tag, false, false, body, assets), "0.1.0")?
     assert release.notes == "Changes\n\n- Fixed crashes in Discover.\n- Improved handling & speed.\n\nThanks friend!"
-    assert !release.notes.contains("curl") && !release.notes.contains("rm -rf") && !release.notes.contains("alert")
-    assert !release.notes.contains("<") && !release.notes.contains("**") && !release.notes.contains("`")
 }
 
 test "encoded HTML and Markdown links do not leak tags or addresses" {

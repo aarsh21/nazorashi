@@ -82,7 +82,7 @@ esac
 SH
 cat > "$root/xdg-open" <<'SH'
 #!/bin/sh
-test "$#" -eq 1
+test "$#" -eq 1 || exit 1
 printf '%s\n' "$1" > "$HOME/handoff"
 SH
 chmod +x "$root/curl" "$root/xdg-open"
@@ -132,8 +132,7 @@ printf '%s' "$details" | jq -e '(.description | contains("alert")) | not' >/dev/
 screen=$(printf '%s' "$details" | jq -r '.screens[0]')
 test -f "$screen"
 case "$screen" in "$root/cache/nazorashi/screens/"*) ;; *) exit 1 ;; esac
-! grep -q 'evil.example' "$root/requests"
-! grep -q 'http://i1.imageban.ru' "$root/requests"
+if grep -F -e 'evil.example' -e 'http://i1.imageban.ru' "$root/requests"; then exit 1; else test "$?" -eq 1; fi
 "$app" details 'https://fitgirl-repacks.site/sparse/' | jq -e '.description == "Just a note." and .genre == "" and .packed == 0 and .original == 0 and .screens == []' >/dev/null
 before=$(wc -l < "$root/requests")
 if "$app" details 'https://fitgirl-repacks.site.example/a/' 2>/dev/null; then exit 1; fi
