@@ -202,7 +202,14 @@ priv fn perform(dir: str, home: str, cache: str, move req: Req, outbox: std.sync
         .Ratings { appids, online } => ratings(cache, appids, online),
         .Calm => Rep.Calm { on: desktop_says("enable-animations") == "false" },
         .Hunt { id, title, appid, want } => hunt(home, cache, id, title, appid, want),
-        .Save { settings } => Rep.Saved { ok: (try std.sys.Fs.write_atomic("$home/settings.json", std.bytes.of_str(std.json.encode(settings)))).is_ok() },
+    }
+}
+
+pub fn save_settings(home: str, saves: std.sync.Channel<Settings>, done: std.sync.Channel<Rep>, bell: i32) needs { std.sys.Fs, std.os.EpollSys } {
+    loop {
+        let settings = saves.recv() catch { std.sync.ChannelClosed {} => break }
+        let ok = (try std.sys.Fs.write_atomic("$home/settings.json", std.bytes.of_str(std.json.encode(settings)))).is_ok()
+        report(.Saved { ok: ok }, done, bell)
     }
 }
 
@@ -233,4 +240,28 @@ pub fn work_apart(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>,
 test "a game the player stopped is not a failure" {
     assert went_well(["engine", "play", "g1"], 0) && went_well(["engine", "play", "g1"], STOPPED_CODE)
     assert !went_well(["engine", "play", "g1"], 1) && !went_well(["engine", "install", "setup.exe"], STOPPED_CODE)
+}
+
+test "settings snapshots keep the last edit after quit" {
+    provide { std.sys.MemFs, std.os.EpollSys } {
+        std.sys.Fs.make_dir_all("/data")?
+        let saves = std.sync.Channel.new<Settings>(0)
+        let done = std.sync.Channel.new<Rep>(0)
+        let s = S {}
+        s.settings.theme = "light"
+        s.keep_settings()
+        s.flush_settings(saves)
+        s.settings.theme = "dark"
+        s.keep_settings()
+        s.flush_settings(saves)
+        s.flush_settings(saves)
+        std.sync.Channel.close(saves)
+        save_settings("/data", saves, done, -1)
+        assert done.try_recv() is .Ok(.Saved { ok: true })
+        assert done.try_recv() is .Ok(.Saved { ok: true })
+        assert !(done.try_recv() is .Ok(_))
+        std.sync.Channel.release(move saves)
+        std.sync.Channel.release(move done)
+        assert parse_settings(read_note("/data/settings.json")).theme == "dark"
+    }
 }

@@ -22,6 +22,26 @@ refuse() {
     if "$engine" "$@" >"$root/out" 2>"$root/error"; then echo "Expected rejection for $1"; exit 1; fi
     test -s "$root/error"
 }
+cp "$dir/bin/game" "$root/Other"
+"$engine" add "$root/Other" Other "" ""
+other=$("$engine" list | jq -er '.[] | select(.title == "Other") | .id')
+touch "$dir/hero.jpg"
+move_token=$("$engine" move-plan "$id" "$target" | jq -er .token)
+uninstall_token=$("$engine" uninstall-plan "$id" | jq -er 'select(.kind == "folder") | .token')
+"$engine" art "$other" "" "$dir/hero.jpg" ""
+refuse move-plan "$id" "$target"
+refuse move-game "$id" "$target" "$move_token"
+"$engine" uninstall-plan "$id" | jq -e '.kind == "none" and (.reason | contains("Other"))' >/dev/null
+refuse uninstall "$id" "$uninstall_token"
+test -f "$dir/hero.jpg"
+touch "$pack/setup.exe" "$pack/fg-01.bin"
+token=$("$engine" cleanup-plan "$pack/setup.exe" | jq -er .token)
+"$engine" art "$other" "" "$pack/fg-01.bin" ""
+refuse cleanup-plan "$pack/setup.exe"
+refuse cleanup "$pack/setup.exe" "$token"
+test -f "$pack/fg-01.bin"
+"$engine" remove "$other"
+echo "Move, uninstall and cleanup protected another game's hero even after review."
 mkdir -p "$dir/saves"
 printf saved > "$dir/saves/slot"
 "$engine" library-save "$id" "$(jq -cn --arg src "$dir/saves" --arg dst "$root/backups" '{collections:["Local"],saves:$src,remote:$dst}')"
@@ -52,7 +72,6 @@ test ! -e "$desktop"
 test ! -e "$XDG_DATA_HOME/nazorashi/runtime/$id.json"
 "$engine" library-meta | jq -e 'length == 0' >/dev/null
 echo "Move, occupied and changed destinations, launch log and retained settings passed."
-touch "$pack/setup.exe" "$pack/fg-01.bin"
 token=$("$engine" cleanup-plan "$pack/setup.exe"|jq -er .token)
 touch "$pack/fg-02.bin"
 refuse cleanup "$pack/setup.exe" "$token"

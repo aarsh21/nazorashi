@@ -60,7 +60,7 @@ priv fn move_plan(storage: Storage, games: Vec<Game>, g: Game, dest: str) -> Mov
     if within(to, root) || within(storage.root, to) || protected_path(to) { fail EngineError { text: "Choose a different destination." } }
     for other in games {
         if other.id == g.id { continue }
-        if within(other.path, root) || within(other.prefix, root) || within(other.cover, root) || within(other.cwd, root) {
+        if game_uses_location(other, root) {
             fail EngineError { text: "The source is also used by ${other.title}." }
         }
     }
@@ -544,7 +544,7 @@ priv fn cleanup_plan(setup: str) -> CleanupPlan needs { std.sys.Fs, std.sys.Env 
         if ascii_equals(name, raw) { fail EngineError { text: "This looks like a shared folder." } }
     }
     for g in load_games(storage)? {
-        if within(g.path, dir) || within(g.prefix, dir) || within(g.cwd, dir) || within(g.cover, dir) {
+        if game_uses_location(g, dir) {
             fail EngineError { text: "This folder is used by ${g.title}." }
         }
     }
