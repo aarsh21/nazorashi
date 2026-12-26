@@ -46,6 +46,10 @@ priv fn within(path: str, dir: str) -> bool {
     path == dir || path.starts_with("$dir/")
 }
 
+priv fn game_uses_location(g: Game, root: str) -> bool {
+    within(g.path, root) || within(g.prefix, root) || within(g.cwd, root) || within(g.cover, root) || within(g.hero, root)
+}
+
 priv fn protected_path(path: str) -> bool {
     if !std.path.is_abs(path) || path == "/" || path != std.path.normalize(path) || has_nul(path) { return true }
     for root in ["/bin", "/dev", "/etc", "/proc", "/root", "/sbin", "/sys", "/usr", "/lib", "/lib64", "/boot", "/var/lib"] {
@@ -145,7 +149,7 @@ priv fn uninstall_plan(storage: Storage, games: Vec<Game>, g: Game) -> Uninstall
     }
     for other in games {
         if other.id == g.id { continue }
-        if within(other.path, root) || within(other.prefix, root) || within(other.cwd, root) || within(other.cover, root) {
+        if game_uses_location(other, root) {
             return unavailable("This location is also used by ${other.title}. No files have been changed.")
         }
     }
