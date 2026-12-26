@@ -57,7 +57,7 @@ pub enum Req {
     Open { tag: Tag, args: Vec<str> }
     Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
     Save { settings: Settings }
-    Hunt { id: str, title: str, appid: str }
+    Hunt { id: str, title: str, appid: str, want: ArtFields }
     Details { appid: str, online: bool }
     Shot { name: str, large: bool, online: bool }
     FitFiles { tag: Tag, source: str, stop: str }
@@ -109,7 +109,7 @@ pub struct S {
     pub doctor_known: bool = false
     pub pictures: Map<str, ui.ImageId> = Map.new()
     pub asked: Set<str> = Set.new()
-    pub hunted: Set<str> = Set.new()
+    pub hunted: Map<str, ArtFields> = Map.new()
     pub scenes: Vec<Backdrop> = []
     pub scene_turn: u64 = 0
     pub running: Vec<str> = []
@@ -232,8 +232,12 @@ pub fn S.hunt(mut s: S) {
     if !s.settings.online_art { return }
     for i in s.order.clone() {
         let g = s.games[i].clone()
-        if (!g.cover.is_empty() && !g.hero.is_empty()) || !s.hunted.insert(g.id.clone()) { continue }
-        s.ask(.Hunt { id: g.id.clone(), title: g.title.clone(), appid: g.appid.clone() })
+        if !g.cover.is_empty() && !g.hero.is_empty() { continue }
+        let asked = s.hunted.lookup(g.id) ?? ArtFields {}
+        let want = ArtFields { cover: g.cover.is_empty() && !asked.cover, hero: g.hero.is_empty() && !asked.hero }
+        if !want.cover && !want.hero { continue }
+        s.hunted.insert(g.id.clone(), ArtFields { cover: asked.cover || want.cover, hero: asked.hero || want.hero })
+        s.ask(.Hunt { id: g.id.clone(), title: g.title.clone(), appid: g.appid.clone(), want })
     }
 }
 
