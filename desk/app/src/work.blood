@@ -201,7 +201,7 @@ priv fn perform(dir: str, home: str, cache: str, move req: Req, outbox: std.sync
         .Shot { name, large, online } => shot(home, cache, name, large, online),
         .Ratings { appids, online } => ratings(cache, appids, online),
         .Calm => Rep.Calm { on: desktop_says("enable-animations") == "false" },
-        .Hunt { id, title, appid } => hunt(home, cache, id, title, appid),
+        .Hunt { id, title, appid, want } => hunt(home, cache, id, title, appid, want),
         .Save { settings } => Rep.Saved { ok: (try std.sys.Fs.write_atomic("$home/settings.json", std.bytes.of_str(std.json.encode(settings)))).is_ok() },
     }
 }
