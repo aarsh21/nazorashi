@@ -272,9 +272,10 @@ fn fit_window(mut s: S, w: f32, h: f32) -> bool {
     true
 }
 
-priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, done: std.sync.Channel<Rep>) -> u8
+priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, saves: std.sync.Channel<Settings>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys, std.os.Libc } {
     let s = open_state(dir)
+    defer s.flush_settings(saves)
     s.pad.open()
     let voice = Voice {}
     voice.open(std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus")
@@ -345,6 +346,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             fresh = true
         }
         want_bare_picture(mut s, dir)
+        s.flush_settings(saves)
         for req in std.mem.take(mut s.out) {
             if req is .FitSave { text } {
                 take(mut s, mut r, fit_save_work(data_dir(), text))
@@ -383,6 +385,7 @@ pub fn main() -> u8 {
         let long = std.sync.Channel.new<Req>(0)
         let far = std.sync.Channel.new<Req>(0)
         let fit = std.sync.Channel.new<Req>(0)
+        let saves = std.sync.Channel.new<Settings>(0)
         let done = std.sync.Channel.new<Rep>(0)
         let bell = open_bell()
         let code = scope {
@@ -391,7 +394,9 @@ pub fn main() -> u8 {
             crew.push_linear(fork { work_apart(dir, home, cache, long, done, bell) })
             for _ in 0..ART_LANES { crew.push_linear(fork { work(dir, home, cache, far, done, bell) }) }
             crew.push_linear(fork { work(dir, home, cache, fit, done, bell) })
-            let code = window(dir, bell, quick, far, long, fit, done)
+            crew.push_linear(fork { save_settings(home, saves, done, bell) })
+            let code = window(dir, bell, quick, far, long, fit, saves, done)
+            std.sync.Channel.close(saves)
             std.sync.Channel.close(quick)
             std.sync.Channel.close(long)
             std.sync.Channel.close(fit)
@@ -404,6 +409,7 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move long)
         std.sync.Channel.release(move far)
         std.sync.Channel.release(move fit)
+        std.sync.Channel.release(move saves)
         std.sync.Channel.release(move done)
         if bell >= 0 { std.os.close_quiet(std.os.from_raw(bell)) }
         code

@@ -56,7 +56,6 @@ pub enum Req {
     Read { tag: Tag, path: str }
     Open { tag: Tag, args: Vec<str> }
     Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
-    Save { settings: Settings }
     Hunt { id: str, title: str, appid: str }
     Details { appid: str, online: bool }
     Shot { name: str, large: bool, online: bool }
@@ -104,6 +103,7 @@ pub struct S {
     pub speaking: bool = false
     pub composing: ui.Id = ui.NO_KEY
     pub settings: Settings = Settings {}
+    pub settings_dirty: bool = false
     pub system_dark: bool = true
     pub doctor: Doctor = Doctor {}
     pub doctor_known: bool = false
@@ -255,4 +255,8 @@ pub fn S.dress(mut s: S, id: str, cover: str, hero: str, appid: str) {
     s.want_hero()
 }
 
-pub fn S.keep_settings(mut s: S) { s.ask(.Save { settings: s.settings.clone() }) }
+pub fn S.keep_settings(mut s: S) { s.settings_dirty = true }
+
+pub fn S.flush_settings(mut s: S, saves: std.sync.Channel<Settings>) {
+    if s.settings_dirty && saves.try_send(s.settings.clone()) is .Ok(_) { s.settings_dirty = false }
+}
