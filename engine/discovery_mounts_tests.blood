@@ -1,5 +1,34 @@
 namespace engine
 
+test "owned discovery keeps first path order for wide scans and separates games in shared folders" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-owned")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        std.sys.Env.Test.set("HOME", home)
+        let storage = storage_paths()?
+        let dir = "$home/Shared"
+        std.sys.Fs.create_dir_mode(dir, 448u32)?
+        std.sys.Fs.write("$dir/First.exe", std.bytes.of_str("x"))?
+        std.sys.Fs.write("$dir/Second.exe", std.bytes.of_str("x"))?
+        let games: Vec<Game> = []
+        for i in 0u64..40u64 {
+            games.push(Game { id: "$i", title: "Game", path: "$home/Shelf$i/Game/Play.exe", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" })
+        }
+        games.push(Game { id: "a", title: "First", path: "$dir/First.exe", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "", source: "Steam", appid: "1" })
+        games.push(Game { id: "b", title: "First", path: "$dir/./First.exe", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "", source: "Steam", appid: "2" })
+        save_games(storage, games)?
+        let shared: Set<str> = Set.new()
+        let (paths, roots, ids) = discovery_load_owned(storage, mut shared)?
+        assert paths.len() == 41 && roots.len() == 40
+        assert shared.contains(dir) && !roots.contains(dir)
+        assert ids.contains("1") && ids.contains("2")
+        for i in 0u64..40u64 { assert paths.items_view()[i] == games[i].path }
+    }
+}
+
 test "custom scan roots accept top level game libraries and reject system trees" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("HOME", "/home/player")

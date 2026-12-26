@@ -46,7 +46,7 @@ priv fn wide_allowed(path: str, blocked: Vec<str>) -> bool {
 
 priv fn wide_nearby(s: DiscoveryScan, home: str) -> Vec<str> {
     let out: Vec<str> = []
-    for path in s.owned_paths {
+    for path in s.owned_paths.items_view() {
         if out.len() == 32 { break }
         if source_protected(path) || !std.path.is_abs(path) { continue }
         let dir = discovery_install_dir("/", parent_dir(path))
