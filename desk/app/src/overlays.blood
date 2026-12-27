@@ -236,13 +236,16 @@ pub fn toast(s: S, mut v: ui.View<Msg>, c: Ink) {
             pad: ui.Insets.xy(14.0, 12.0), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.18,
             fade_enter: true, enter_dy: 8.0, transition: .Curve(motion.LEAD.enter),
         })
-        v.row("toast", ui.Box { w: .Hug, max_w: 460.0, gap: 10.0, align: .Center, style: look }) { mut v =>
+        v.row("toast", ui.Box { w: .Hug, max_w: 600.0, gap: 10.0, align: .Center, style: look }) { mut v =>
             let glyph = if s.toast_bad { ic_triangle_alert() } else { ic_info() }
             let icon = v.style(icon_look(c, 16.0, if s.toast_bad { c.bad } else { c.ink }))
             v.text_box("icon", glyph, .Fixed(16.0), .Hug, icon)
             v.decorative()
             let said = v.style(fitting(s.toast, words(13.5, MEDIUM, c.ink)))
             v.text_box("said", s.toast, .Hug, .Hug, said)
+            if !s.toast_fix.is_empty() {
+                button(mut v, c, "see-why", "See why", .Outlined, .Regular, "", .OpenTab { id: s.toast_fix.clone(), tab: .Fix })
+            }
         }
     }
 }

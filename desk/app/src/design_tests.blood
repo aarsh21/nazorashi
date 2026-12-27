@@ -367,6 +367,39 @@ test "menus and dialogs name every control for a screen reader" {
     assert search_names.contains("Add games")
 }
 
+test "the empty search fits its hint to the text" {
+    let s = sized_library()
+    send_to(mut s, .Command { msg: .Open { by_key: true } })
+    s.command.query = "zzzz"
+    let scene = staged(s, 1280.0, 860.0)
+    let names = [one.name.clone() for one in spoken_nodes(scene.a11y)]
+    assert names.contains("Nothing matches") && names.contains(EMPTY_HINT)
+    let hits_id = ui.key("root").child("command").child("layer").child("sheet").child("hits")
+    let d = scene.slab.v.decl
+    let .Some(hits) = ui.engine.Decl.find(d, hits_id) else { assert false }
+    assert scene.slab.shown.laid[hits.to_u64()].h == EMPTY_TALL
+}
+
+test "the failed start toast offers a named keyboard button" {
+    for theme in ["dark", "light"] {
+        let s = library_of(3, theme)
+        send_to(mut s, .OpenTab { id: "g0", tab: .Fix })
+        s.toast = "Balatro didn't start. The game closed with an error."
+        s.toast_bad = true
+        s.toast_fix = "g0"
+        let _ = fit_window(mut s, 760.0, 520.0)
+        let all = spoken_nodes(staged(s, 760.0, 520.0).a11y)
+        let see = false
+        for one in all {
+            if one.name == "See why" {
+                assert one.role == ROLE_BUTTON && (one.states & IS_FOCUSABLE) != 0
+                see = true
+            }
+        }
+        assert see
+    }
+}
+
 test "a screen reader hears whether a setting is on" {
     for on in [false, true] {
         let s = library_of(1, "dark")

@@ -404,7 +404,7 @@ pub fn windows_offer(s: S) -> bool {
     s.doctor_known && !windows_ready(s)
 }
 
-pub fn showing_windows_strip(s: S) -> bool { showing_continue(s) && windows_offer(s) }
+pub fn showing_windows_strip(s: S) -> bool { library_front(s) && windows_offer(s) }
 
 test "windows readiness counts only a runner that can start a game now" {
     let s = S { loaded: true, doctor_known: true }

@@ -25,13 +25,13 @@ To remove a personal installation, quit Nozarashi with **Ctrl+Shift+W**, extract
 
 ## Find games already installed
 
-Open **Add games** to see the games Nozarashi found on this computer, and tick the ones to add. Scans run locally and never launch a game. Games already in your library are left out.
+Nozarashi has three ways to add games. Open **Add games** to see the pages **On this computer**, **Setup file** and **FitGirl**. The **On this computer** page lists the games Nozarashi found, and you tick the ones to add. Scans run locally and never launch a game. Games already in your library are left out.
 
 Nozarashi reads local Steam, GOG, Heroic, Legendary and Lutris records, game shortcuts, Wine and Bottles prefixes, common game and ROM folders, and known game libraries on mounted drives. It limits scan depth and returns up to 512 matches at a time. After adding a batch, choose **Look again** to see the next matches.
 
 Steam games come in with their app ID and the cover and wide artwork Steam already keeps on disk. **Play** starts them through the installed Steam client (native, Flatpak or Snap), so Proton and your saves are the ones Steam uses. Playtime and **Stop** follow the game and leave Steam running. If Steam isn’t installed, the game starts directly. A Windows game started that way uses a separate Wine prefix under `$XDG_DATA_HOME/nozarashi/prefixes/steam-APPID`, which doesn’t contain the saves in Steam’s own prefix. Steam runtime tools are excluded from discovery.
 
-Epic games you installed with [Heroic](https://heroicgameslauncher.com) start through Heroic, which signs in to your Epic account and uses its own Windows folder for the game. Playtime and **Stop** follow the game and leave Heroic running. To start such a game directly instead, choose a runner in **Game settings** or add a launch option. Without Heroic, the game starts directly, and one that needs an Epic sign-in may not run. If you already played the game directly in another Windows folder, its saves stay in that folder. GOG games always start directly. Nozarashi has no sign-in of its own for Epic or GOG.
+Epic games you installed with [Heroic](https://heroicgameslauncher.com) start through Heroic, which signs in to your Epic account and uses its own Windows folder for the game. Playtime and **Stop** follow the game and leave Heroic running. To start such a game directly instead, choose a runner in the game’s **Settings** tab or add launch options. Without Heroic, the game starts directly, and one that needs an Epic sign-in may not run. If you already played the game directly in another Windows folder, its saves stay in that folder. GOG games always start directly. Nozarashi has no sign-in of its own for Epic or GOG.
 
 The search also looks beyond game folders. It checks nearby installs, visible folders under your home directory and local drives for signs of games such as matching Unity data folders, Godot packs and Unreal shipping binaries. The list shows why a game matched and leaves **Possible game** entries unticked. The wider search skips hidden folders, symbolic links, source repositories and common system folders. It limits its work to 6,144 folders, 98,304 entries and ten levels per scan. A game with an unusual location or executable name can be missed.
 
@@ -39,9 +39,11 @@ The search also looks beyond game folders. It checks nearby installs, visible fo
 
 This is for installers you got from the shop or publisher, such as GOG’s offline installers and ordinary Windows setup programs. Install a file only if you trust it.
 
-1. Open **Add games** and choose **From a setup file**. Nozarashi lists the setup files in your Downloads folder. You can also enter the path to another one. Keep a setup program beside its BIN files.
+1. Open **Add games** and choose **Setup file** (or press Ctrl+O in Add games). Nozarashi lists the setup files in your Downloads folder. Choose **Choose a file…** to pick another setup file in a folder window with **Home**, **Downloads** and mounted drives. Keep a setup program beside its BIN files.
 2. Check the game’s title, the setup size, the folder and the free space there, then choose **Install**. Nozarashi names a part that is missing or cut short, and says when Wine isn’t installed or the game won’t fit.
 3. When setup finishes, the game joins your library with **Play** ready. If several programs could start it, Nozarashi asks which one.
+
+Whenever Nozarashi asks for a file or folder, such as a setup file, a game’s program, a save folder, a backup folder, a download folder or a new game location, it opens a window with **Home**, **Downloads** and mounted drives. Choose the file or folder there instead of typing a path; long folders have a filter to find a name.
 
 | Setup file | What happens |
 | --- | --- |
@@ -57,16 +59,16 @@ By default each game gets its own Wine prefix under `$XDG_DATA_HOME/nozarashi/pr
 
 ## Browse FitGirl and choose files
 
-1. Open **Add games → FitGirl**. Choose **Latest**, **Popular today**, **This week**, **Top 50 this month** or **Top 150 this year**. Type a title and press Enter to search the whole catalog under Latest, or just the selected chart. The numbers are FitGirl’s ranks. They can skip because Nozarashi leaves out adult and non-game posts. Open a cover for details. Browsing sends requests to the catalog and artwork hosts.
-2. Choose **Review download**. BitTorrent peers can see your IP address when Nozarashi asks for the file list, even if you never start the download. During a download you may also upload pieces to others. If you have permission to download and share the game, tick the box and choose **Contact peers**.
-3. Choose the files, download folder and speed limit. If you trust the installer, tick **Install after download and add to library**, then choose **Download and install**. You can untick it during the transfer. A complete download does not prove the installer is safe. Wine lets it access your files.
+1. Open **Add games** and choose **FitGirl** (or press Ctrl+3). Choose **Latest**, **Popular today**, **This week**, **Top 50 this month** or **Top 150 this year**. Type a title and press Enter to search the whole catalog under Latest, or just the selected chart. The numbers are FitGirl’s ranks. They can skip because Nozarashi leaves out adult and non-game posts. Open a cover for details. Browsing sends requests to the catalog and artwork hosts.
+2. On the cover’s page, choose **Download**. The **Review download** page explains that BitTorrent peers can see your IP address when Nozarashi asks for the file list, even if you never start the download. During a download you may also upload pieces to others. If you have permission to download and share the game, tick the box and choose **Continue**.
+3. Untick any optional files you do not need, and choose **Change** to pick the download folder in a folder window. If you want a speed limit, choose it on **Downloads** (Ctrl+4). If you trust the installer, tick **Install after download and add to library**, then choose **Download**. You can untick it during the transfer. A complete download does not prove the installer is safe. Wine lets it access your files.
 4. Nozarashi checks the files and available space before starting setup. It asks compatible installers to use their default options. Some still show a window or ask questions. When setup finishes, Nozarashi adds the game to your library. If several programs could start the game, choose one.
 
 To check the installation options yourself, leave the box unticked and choose **Download**. When it finishes, choose **Review setup**, then **Install**. A setup warning also pauses automatic installation for review.
 
-Use **Pause** and **Resume** to interrupt a transfer, or **Retry** if it fails. After restarting Nozarashi, open **FitGirl**, confirm permission and choose **Contact peers and resume** to reconnect. Tick the install box again if you want setup to start automatically.
+Use **Pause** and **Resume** to interrupt a transfer, or **Retry** if it fails. After restarting Nozarashi, open **Downloads**, tick the permission box and choose **Resume** to reconnect. Tick the install box again if you want setup to start automatically.
 
-To choose another game after a download finishes, select **Browse FitGirl**. For a paused or failed download, choose **Forget download…** and confirm. This keeps the files on disk but removes the saved progress, so you can no longer resume that download.
+To choose another game after a download finishes, open **Add games** and choose **FitGirl**. For a paused or failed download, choose **Forget download…** and confirm. This keeps the files on disk but removes the saved progress, so you can no longer resume that download.
 
 ## Play
 
@@ -74,13 +76,13 @@ Select a game and choose **Play**, or press Enter. **Stop** takes its place whil
 
 Open a game to see its description, screenshots, playtime, size on disk and facts from Steam. The text and screenshots are kept on disk, so they open again offline. Saved details show at once, even after a week, and refresh in the background without moving the page. **Try again** asks Steam again even when a missing game is remembered.
 
-Windows games use the runner chosen in Settings, unless the game has its own. With **Automatic**, Nozarashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
+Windows games use the runner chosen in **Settings → Windows games**, unless the game has its own. With **Automatic**, Nozarashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
 
 Sort the library by **Recent**, **Title**, **Most played** or **Rating**.
 
 To group games, open one and choose **Collections**. A game can be in several. Your collections appear above the library, where choosing one shows only its games. A collection disappears when its last game leaves it.
 
-Windows games with a Steam ID show their [ProtonDB](https://www.protondb.com) rating under the cover: Platinum, Gold, Silver, Bronze or Borked. **Pending** means ProtonDB has too few reports. Linux games show **Native**. Open a game to see how many reports there are, how confident ProtonDB is and where the rating is heading. **Open ProtonDB** shows the reports in your browser.
+Windows games with a Steam ID show how well they run on Linux under the cover: **Runs perfectly**, **Runs well**, **Minor problems**, **Often crashes** or **Doesn't run**. **Not rated yet** means ProtonDB has too few reports. Linux games show **Made for Linux**. **Player tips** on the **Fix a problem** tab opens the ProtonDB reports in your browser.
 
 Ratings arrive in the background, at most two at a time, so a library of several hundred games can take a few minutes the first time. They are kept for a week, and missing or pending ones for three days. Older ones still show when you’re offline.
 
@@ -88,28 +90,27 @@ Covers and wide artwork arrive by themselves. Nozarashi asks Steam by the game�
 
 After the covers have loaded, Nozarashi quietly fetches Steam details and small screenshots for every library game with a Steam ID, most recently played first, and the first large screenshot for the 12 most recently played. A game you open jumps ahead of this queue, and wide pictures for its neighbours in the grid are loaded before you move to them. The cache is kept for offline use, and at most 192 decoded pictures and 48 MB of decoded pixels stay in memory with their GPU images freed when they leave. After a few connection failures it waits 1, 5, then 15 minutes before trying again; a game Steam doesn't know or a missing screenshot waits on its own without holding up the others. It becomes idle when the queue is done.
 
-Turn off **Covers and details from Steam** in Settings to stop all of this; nothing is sent to Steam. Ratings send only the Steam IDs of your Windows games to ProtonDB. Turn off **Ratings from ProtonDB** to stop that and hide them. If you had already turned Steam artwork off, ratings start off too.
+Turn off **Covers and descriptions** in **Settings → Privacy** to stop all of this; nothing is sent to Steam. Ratings send only the Steam IDs of your Windows games to ProtonDB. Turn off **How well games run on Linux** to stop that and hide them. If you had already turned Steam artwork off, ratings start off too.
 
 ## Manage a game
 
-Open a game to find these actions. Save backups, moving, uninstalling and removing are hidden while it runs.
+Open a game to see four tabs: **Overview**, **Saves**, **Settings** and **Fix a problem**. Save backups, moving, uninstalling and removing are hidden while it runs.
 
-- **Edit** changes the title, the program that starts it and its launch options. Write launch options as `NAME=value %command% -argument`: variables first, then `%command%` for the game, then its arguments. A wrapper program can go before `%command%`. You can leave `%command%` out when there is no wrapper. Use quotes around spaces. Nothing passes through a shell, so `$HOME` and `*` stay as written. Games that Steam starts keep their launch options in Steam.
-- **Game settings** has GameMode, MangoHud and Gamescope if they are installed, the graphics card, and processor cores if `taskset` is installed. Windows games also have a runner, DXVK, VKD3D, Esync and Fsync. Proton includes DXVK and VKD3D. Wine needs them installed.
-- **Save backups** copies a save folder you choose to another folder or an rclone remote. **Restore…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nozarashi/save-backups`, by default `~/.local/state/nozarashi/save-backups`. If the backup already has saves this computer didn’t copy, Nozarashi asks whether to use the backup or this computer’s saves, and keeps a copy of whichever saves it replaces in the same folder. Backup folders never overlap a game’s folder or save folder.
-  - **Keep saves in sync** does this by itself. It gets newer saves before the game starts and backs up after it ends, so the same remote can serve several computers. If the saves here and the backup both changed, or the backup can’t be reached, Nozarashi copies nothing and the game’s page says so.
-- **Manage** holds the less common tools:
-  - **Open folder** opens the game’s folder.
-  - **Log** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder. After a failed start, the game’s page says why and offers **Open log**.
+- **Overview** shows the description, screenshots, playtime, last played time, size on disk and facts from Steam. The **•••** menu beside Play holds the other actions:
+  - **Edit title and program** changes the title, the program that starts it and its launch options. Write launch options as `NAME=value %command% -argument`: variables first, then `%command%` for the game, then its arguments. A wrapper program can go before `%command%`. You can leave `%command%` out when there is no wrapper. Use quotes around spaces. Nothing passes through a shell, so `$HOME` and `*` stay as written. Games that Steam starts keep their launch options in Steam.
+  - **Open game folder** opens the game’s folder.
   - **Add to app menu** adds an entry that starts the game without opening Nozarashi.
-  - **Move to another folder** shows both locations, the size and the free space before it moves anything. On another drive it copies the game first and deletes the original once the copy is complete. If the move is interrupted, the game still starts. Nozarashi removes the partial copy the next time it starts or moves a game to another drive. It leaves the copy alone, and tells you where it is, if the folder holds anything Nozarashi didn’t copy. The game must be an AppImage, a single ROM, or in a folder named after it inside a folder called `Games`.
-  - **Windows components** installs Visual C++, DirectX 9, .NET 4.8, fonts, DXVK or VKD3D with winetricks. It appears for Windows games when winetricks is installed.
-  - **Uninstall** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nozarashi. If the files can’t be removed safely, Nozarashi says why and leaves them.
-  - **Remove from library** deletes no files. It forgets the game’s playtime and settings.
+  - **Move to another drive…** shows both locations, the size and the free space before it moves anything. On another drive it copies the game first and deletes the original once the copy is complete. If the move is interrupted, the game still starts. Nozarashi removes the partial copy the next time it starts or moves a game to another drive. It leaves the copy alone, and tells you where it is, if the folder holds anything Nozarashi didn’t copy. The game must be an AppImage, a single ROM, or in a folder named after it inside a folder called `Games`.
+  - **Uninstall…** shows what it will do and asks first. It moves the game’s folder or file to the Trash, or runs the game’s own uninstaller if it has one. A folder can include saves, and an uninstaller’s deletions can’t be undone from Nozarashi. If the files can’t be removed safely, Nozarashi says why and leaves them.
+  - **Remove from library…** deletes no files. It forgets the game’s playtime and settings.
+- **Saves** copies a save folder you choose to another folder or an rclone remote. **Restore from backup…** replaces saves with the same name and leaves other files. It first keeps a copy of the current saves in `$XDG_STATE_HOME/nozarashi/save-backups`, by default `~/.local/state/nozarashi/save-backups`. If the backup already has saves this computer didn’t copy, Nozarashi asks whether to use the backup or this computer’s saves, and keeps a copy of whichever saves it replaces in the same folder. Backup folders never overlap a game’s folder or save folder.
+  - **Back up after every session** does this by itself. It gets newer saves before the game starts and backs up after it ends, so the same remote can serve several computers. If the saves here and the backup both changed, or the backup can’t be reached, Nozarashi copies nothing and the game’s page says so.
+- **Settings** has **Boost performance** (GameMode), **Show frame rate and temperatures** (MangoHud) and **Fix the wrong size or screen** (Gamescope) if they are installed, the graphics card, and processor cores if `taskset` is installed. **Advanced** holds the compatibility tool (runner), DXVK, VKD3D, Esync, Fsync and launch options. Proton includes DXVK and VKD3D. Wine needs them installed.
+- **Fix a problem** holds **It doesn’t start**, which can try another compatibility tool, **It says a file is missing** and **Text is missing or unreadable**, which install Windows components with winetricks (Visual C++, DirectX 9, .NET 4.8 and fonts), the wrong size or screen, slow or stuttering, and **Something else** with **Open report**, **Copy report** and **Player tips**. After a failed start, the game’s page opens here with a plain explanation and the last error line. **Open report** shows the end of what the game printed the last time it ran, copies the last 64 KB, or opens the log’s folder.
 
 ## Settings
 
-Press **Ctrl+,** to choose the theme, cover size, Steam artwork, ProtonDB ratings, GameMode, MangoHud, Gamescope, separate Windows folders, the default runner and the download speed limit. Changes save as you make them, in `settings.json` beside the library.
+Press **Ctrl+,** to open Settings. The pages are **General**, **Playing**, **Windows games**, **Privacy** and **Updates**. **General** has the theme, cover size, Big screen and keeping Nozarashi running when the window closes. **Playing** has GameMode, MangoHud, Gamescope, what happens when a game starts and Discord sharing. **Windows games** installs and updates Windows support and sets the default compatibility tool and separate Windows folders. **Privacy** controls online lookups for covers, descriptions and ratings. **Updates** checks for new versions and holds the version, library file and artwork folder under Advanced. The download speed limit lives on **Downloads** (Ctrl+4). Changes save as you make them, in `settings.json` beside the library.
 
 The library is stored in `~/.local/share/nozarashi/library.json`. Setting `XDG_DATA_HOME` changes the base folder. Back up the library and any prefixes that hold games or saves. The file holds paths, settings and play history, not the games themselves.
 
@@ -117,31 +118,31 @@ The library is stored in `~/.local/share/nozarashi/library.json`. Setting `XDG_D
 
 Closing the window or pressing **Ctrl+Q** keeps Nozarashi running by default. Downloads, playtime and Discord activity continue. Choose **Show Nozarashi** in the system tray or open Nozarashi again from your app menu to return to the same window. Desktops without a tray can still reopen it from the app menu. Without a D-Bus session, closing the window quits instead.
 
-To quit, press **Ctrl+Shift+W**, choose **Quit** in the tray, or search for **Quit Nozarashi** with **Ctrl+K**. In **Settings → Playing**, you can turn off **Keep running when the window closes** or have Nozarashi close the window when a game starts.
+To quit, press **Ctrl+Shift+W**, choose **Quit** in the tray, or search for **Quit Nozarashi** with **Ctrl+K**. In **Settings → General**, you can turn off **Keep running when I close the window**. In **Settings → Playing**, you can choose whether Nozarashi closes its window when a game starts.
 
 ### Share your game on Discord
 
-Discord Rich Presence is off by default. Open the Discord desktop app and turn on **Settings → Playing → Discord Rich Presence** in Nozarashi. The switch shows whether Discord is connected and which game you're sharing.
+Discord Rich Presence is off by default. Open the Discord desktop app and turn on **Settings → Playing → Show friends what I'm playing** in Nozarashi. The switch shows whether Discord is connected and which game you’re sharing.
 
 Nozarashi sends the game title and session start time to the local Discord client. If several games are running, it shows the most recently started one. It clears activity when the last game ends, you turn sharing off or you quit. Browsing the library stays private. Discord’s activity privacy settings control who sees your game.
 
 ### Get GE-Proton
 
-If you have no Wine or Proton, open **Windows games** in Settings and choose **Install** beside GE-Proton. Nozarashi downloads the latest build from GitHub, checks it against the published checksum and unpacks it into `~/.local/share/Steam/compatibilitytools.d`. This needs curl and bsdtar. You can stop the download, or close Nozarashi, and choose **Continue** later.
+If you have no Wine or Proton, open **Settings → Windows games** and choose **Get it ready**. Nozarashi downloads umu-launcher and the latest GE-Proton from GitHub, checks them against the published checksums and unpacks GE-Proton into `~/.local/share/Steam/compatibilitytools.d`. This needs curl and bsdtar. You can stop the download, or close Nozarashi, and choose **Continue** later.
 
 Proton games outside Steam need [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher). The personal installer reuses `umu-run` from your PATH, standard system folders or `~/.local/bin`. If it’s missing, Nozarashi downloads a checksum-verified copy into its own data folder. This copy needs Python 3. A game that needs the helper will try to install it before launching. Set `NOZARASHI_OFFLINE=1` to skip automatic helper downloads. The first Proton launch may also download a Steam runtime.
 
-You can install the helper separately in **Windows games** or **Game settings**. If no runner is available, choose **Install GE-Proton** on the game or setup screen. This also installs the helper. New Windows folder imports use their own Windows folder by default unless they already have one. Existing games keep their original folders and saves.
+You can install the helper separately in **Settings → Windows games** or from a game’s **Fix a problem** tab. If no runner is available, choose **Get ready to play** on the game or setup screen. This also installs the helper. New Windows folder imports use their own Windows folder by default unless they already have one. Existing games keep their original folders and saves.
 
 ### Limit the download speed
 
-Open **Downloads** in Settings and choose 1, 5 or 20 MB/s, or type your own limit from 0.01 to 10000 MB/s. The default is **Unlimited**. A new limit applies within a second, also to a download that is already running, and keeps what has arrived.
+Open **Downloads** (Ctrl+4) and choose the speed limit in the top bar: **No limit**, 1, 5 or 20 MB/s, or **Custom…** for a limit from 0.01 to 10000 MB/s. The default is **No limit**. A new limit applies within a second, also to a download that is already running, and keeps what has arrived.
 
 A launcher update and a GE-Proton download share the limit when they run together. Covers, screenshots and game details share a separate allowance of the same size, so they can briefly add to a running download. The limit is an average. Curl sends data in bursts of about one second. The small requests for release information and ProtonDB ratings aren’t limited.
 
 ## Updates
 
-Nozarashi checks GitHub for new versions when it starts, at most once every 12 hours. Automatic checks are on by default. Turn them off under **Updates** in Settings, where you can also check now and read what changed. Set `NOZARASHI_OFFLINE=1` to skip automatic checks.
+Nozarashi checks GitHub for new versions when it starts, at most once every 12 hours. Automatic checks are on by default. Turn them off under **Settings → Updates**, where you can also check now and read what changed. Set `NOZARASHI_OFFLINE=1` to skip automatic checks.
 
 Personal installs in `~/.local` download updates by themselves. **Updates** shows the progress and lets you stop. An interrupted download continues from where it stopped, by itself the next time Nozarashi starts if automatic updates are on. Choose **Restart to update** when you’re ready. Nozarashi checks the download against GitHub’s SHA-256 digest and the maker’s signature before it switches versions, and keeps the previous one in `~/.local/lib/.nozarashi-previous-VERSION`. Other installs only announce new versions. Update those with your package manager.
 
@@ -149,7 +150,7 @@ Installed copies up to 0.6.0 reject any release published under the new reposito
 
 ## Controller and big screen
 
-A connected controller works while the Nozarashi window has focus. **Big screen** makes everything larger for a television. Turn it on in **Settings → Appearance**, with Ctrl+Shift+B or with Select on the controller.
+A connected controller works while the Nozarashi window has focus. **Big screen** makes everything larger for a television. Turn it on in **Settings → General**, from the sidebar, with Ctrl+Shift+B or with Select on the controller.
 
 | Action | Xbox-style button |
 | --- | --- |
@@ -175,7 +176,7 @@ On Wayland you can type Chinese, Japanese and Korean through an input method suc
 
 | Action | Shortcut |
 | --- | --- |
-| Library, Add games, Settings | Ctrl+1, Ctrl+2, Ctrl+, |
+| Library, Add games, FitGirl, Downloads, Settings | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4, Ctrl+, |
 | Search games and actions | Ctrl+K |
 | Close the window, quit Nozarashi | Ctrl+Q, Ctrl+Shift+W |
 | Show or hide the sidebar | Ctrl+B |
@@ -183,8 +184,7 @@ On Wayland you can type Chinese, Japanese and Korean through an input method suc
 | Select and play | Arrow keys, then Enter |
 | Open the selected game | Ctrl+I |
 | Toggle favorite | Ctrl+D |
-| Step through screenshots | Left and Right on a game page |
-| Open FitGirl | Ctrl+3 |
+| Step through screenshots | Left and Right on a game’s Overview tab |
 | Games on this computer, setup file | Ctrl+G, Ctrl+O in Add games |
 | Search FitGirl | Ctrl+F, then Enter |
 | Move through FitGirl results and open a game | Alt+Left or Alt+Right, Up or Down, then Enter |

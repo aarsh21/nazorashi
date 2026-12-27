@@ -145,8 +145,12 @@ pub fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high:
     p.line(b, ui.canvas.Pt.new(b.x + (d.x - b.x) * shown, b.y + (d.y - b.y) * shown), edge)
 }
 
+pub fn library_front(s: S) -> bool {
+    s.loaded && s.fail.is_empty() && !s.is_bare() && s.query.is_empty() && !s.only_favorites && s.collection.is_empty()
+}
+
 pub fn showing_continue(s: S) -> bool {
-    s.loaded && s.fail.is_empty() && !s.is_bare() && s.query.is_empty() && !s.only_favorites && s.collection.is_empty() && !s.order.is_empty() && s.game().is_some()
+    library_front(s) && s.continue_game().is_some()
 }
 
 pub fn library_top(s: S) -> f32 {
@@ -204,8 +208,8 @@ priv fn continue_card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
 }
 
 pub fn play_button(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
-    if s.is_running(g.id) { button(mut v, c, "play", "Stop", .Main, .Big, ic_square(), .Stop) }
-    else { button(mut v, c, "play", "Play", .Play, .Big, ic_play(), .Play) }
+    if s.is_running(g.id) { button(mut v, c, "play", "Stop", .Main, .Big, ic_square(), .Stop { id: g.id.clone() }) }
+    else { button(mut v, c, "play", "Play", .Play, .Big, ic_play(), .Launch { id: g.id.clone() }) }
 }
 
 pub fn meta_of(s: S, g: Game) -> str {
@@ -358,7 +362,7 @@ priv fn table_row(s: S, g: Game, at: u64, mut v: ui.View<Msg>, c: Ink, row_key: 
         }
         v.row("acts", ui.Box { w: .Fixed(68.0), gap: 4.0, align: .Center, justify: .End }) { mut v =>
             if s.is_running(g.id) {
-                icon_button(mut v, c, "play", ic_square(), "Stop", .Quiet, .Regular, .Stop)
+                icon_button(mut v, c, "play", ic_square(), "Stop", .Quiet, .Regular, .Stop { id: g.id.clone() })
             } else {
                 icon_button(mut v, c, "play", ic_play(), "Play ${g.title}", .Quiet, .Regular, .Launch { id: g.id.clone() })
             }
@@ -485,7 +489,7 @@ pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
                 v.spacer("strip-gap", .Fixed(1.0), .Fixed(STRIP_GAP))
             }
             if showing_continue(s) {
-                if s.game() is .Some(g) {
+                if s.continue_game() is .Some(g) {
                     continue_card(s, g, mut v, c, inside)
                     v.spacer("continue-gap", .Fixed(1.0), .Fixed(CONTINUE_GAP))
                 }

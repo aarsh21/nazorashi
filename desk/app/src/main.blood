@@ -209,7 +209,9 @@ priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     pad_watch(s.pad, mut sh)
     for raw in s.ears { sh.fd(raw, .Pump) }
     if s.speaking { sh.every("speaking", std.time.millis(16), .Pump) }
-    if s.page.manage.focus.is_some() || s.toast_new || s.aim.is_some() || s.grow { sh.every("pump", std.time.millis(16), .Pump) }
+    if s.page.manage.focus.is_some() || s.toast_new || s.aim.is_some() || s.big_transition || s.scale != big_scale(s) {
+        sh.every("pump", std.time.millis(16), .Pump)
+    }
     if s.prefs.build.on || s.prefs.fetch.on { sh.every("downloads", std.time.millis(400), .Settings { msg: .Watch }) }
 }
 
@@ -248,7 +250,9 @@ priv fn open_state(dir: str) -> S needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     look_for_unfinished(mut s)
     s.tool(.Quiet { why: "An unfinished copy wasn't removed" }, ["engine", "tidy"])
     settings_start(mut s)
-    s.grow = s.settings.big_screen
+    let wayland = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
+    s.big_wayland = !wayland.is_empty()
+    s.big_transition = s.settings.big_screen
     s
 }
 
@@ -479,6 +483,80 @@ priv fn order_pictures(s: S, mut pics: Vec<Req>) -> Vec<Req> {
     out
 }
 
+const BIG_WAIT: u64 = 500_000_000
+
+fn big_scale(s: S) -> u64 { if s.settings.big_screen { BIG_SCALE } else { 1000 } }
+
+priv fn window_fills_display(mut r: ui.app.Runner<Win, Msg>, s: S) -> bool needs { ui.WindowHost } {
+    let .Some(info) = r.window(.Main) else { return false }
+    let shown: Option<ui.DisplayMetrics> = .None
+    let _ = r.with_window(.Main, { mut sh => shown = sh.window_display() })
+    let .Some(dm) = shown else { return false }
+    let frame = dm.frame_rect()
+    if frame.w <= 0.0 || frame.h <= 0.0 { return false }
+    let k = s.scale.to_f32() / 1000.0
+    (info.w * k - frame.w).abs() <= 1.0 && (info.h * k - frame.h).abs() <= 1.0
+}
+
+priv fn toggle_big_full(mut s: S, mut r: ui.app.Runner<Win, Msg>, on: bool) needs { ui.WindowHost } {
+    let handle = r.window_handle(.Main)
+    if handle != 0 { let _ = ui.WindowHost.toggle_fullscreen(handle) }
+    s.big_full = on
+}
+
+priv fn big_scale_to(mut s: S, mut r: ui.app.Runner<Win, Msg>, scale: u64) -> bool needs { ui.WindowHost } {
+    if s.scale == scale { return false }
+    let _ = r.with_window(.Main, { mut sh => let _ = sh.set_ui_scale(scale) })
+    s.scale = scale
+    true
+}
+
+priv fn big_wait_met(s: S, filled: bool, target: bool) -> bool {
+    let timed_out = s.big_until > 0 && s.mono >= s.big_until
+    if target { filled || timed_out } else { !filled || timed_out }
+}
+
+priv fn reconcile_big(mut s: S, mut r: ui.app.Runner<Win, Msg>) -> bool needs { ui.WindowHost } {
+    if !s.big_transition || r.window(.Main) is .None { return false }
+    let want = s.settings.big_screen
+    if s.big_wayland {
+        let changed = big_scale_to(mut s, mut r, big_scale(s))
+        if s.big_full != want { toggle_big_full(mut s, mut r, want) }
+        s.big_pending = .None
+        s.big_transition = false
+        return changed
+    }
+    if want {
+        if s.big_pending is .Some(true) {
+            if !big_wait_met(s, window_fills_display(mut r, s), true) { return false }
+            s.big_pending = .None
+        }
+        if !s.big_full {
+            toggle_big_full(mut s, mut r, true)
+            s.big_pending = .Some(true)
+            s.big_until = s.mono + BIG_WAIT
+            return false
+        }
+        let changed = big_scale_to(mut s, mut r, BIG_SCALE)
+        s.big_transition = false
+        changed
+    } else {
+        let changed = big_scale_to(mut s, mut r, 1000)
+        if s.big_full {
+            toggle_big_full(mut s, mut r, false)
+            s.big_pending = .Some(false)
+            s.big_until = s.mono + BIG_WAIT
+            return changed
+        }
+        if s.big_pending is .Some(false) {
+            if !big_wait_met(s, window_fills_display(mut r, s), false) { return changed }
+            s.big_pending = .None
+        }
+        s.big_transition = false
+        changed
+    }
+}
+
 priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, art: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, saves: std.sync.Channel<Settings>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys, std.os.Libc } {
     let address = std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus"
@@ -538,10 +616,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, art: std.sync.
             }
             if controller_greeting(mut s) { fresh = true }
         }
-        let scale: u64 = if s.settings.big_screen { BIG_SCALE } else { 1000 }
-        if scale != s.scale {
-            s.scale = scale
-            let _ = r.with_window(.Main, { mut sh => let _ = sh.set_ui_scale(scale) })
+        if reconcile_big(mut s, mut r) {
             fresh = true
             s.art_dirty = true
             s.steam_dirty = true

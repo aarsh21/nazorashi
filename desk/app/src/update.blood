@@ -19,6 +19,15 @@ priv fn pick(mut s: S, id: str) {
     s.want_hero()
 }
 
+priv fn open_game_tab(mut s: S, id: str, tab: GameTab) {
+    let same = s.tab == .Page && s.selected == id && s.page.open == id
+    if !same {
+        pick(mut s, id.clone())
+        if s.tab == .Page { page_open(mut s) } else { go(mut s, .Page) }
+    }
+    if s.page.tab != tab { page_update(mut s, .Tab { tab }) }
+}
+
 priv fn step(mut s: S, by: i64) {
     if s.tab != .Library || s.order.is_empty() { return }
     let at: i64 = 0
@@ -292,7 +301,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .PadsChanged => s.pad.listening = false,
         .Big => {
             s.settings.big_screen = !s.settings.big_screen
-            s.grow = true
+            s.big_transition = true
             s.keep_settings()
         },
         .Go { tab } => {
@@ -304,6 +313,27 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
             pick(mut s, id)
             go(mut s, .Page)
+        },
+        .OpenTab { id, tab } => {
+            if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
+            if s.toast_fix == id {
+                s.toast = ""
+                s.toast_fix = ""
+            }
+            open_game_tab(mut s, id, tab)
+        },
+        .GameManage { id, msg } => {
+            if s.game_by_id(id.clone()) is .Some(g) {
+                let same = s.tab == .Page && s.selected == id && s.page.open == id
+                if !same {
+                    if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
+                    pick(mut s, id.clone())
+                    if s.tab == .Page { page_open(mut s) } else { go(mut s, .Page) }
+                } else if s.page.manage.id != id {
+                    page_start(mut s, g)
+                }
+                page_update(mut s, .Manage { msg })
+            }
         },
         .Launch { id } => {
             if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
@@ -400,7 +430,7 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         },
         .Play => play(mut s),
-        .Stop => s.tool(.Quiet { why: "The game couldn't be stopped" }, ["engine", "stop", s.selected.clone()]),
+        .Stop { id } => s.tool(.Quiet { why: "The game couldn't be stopped" }, ["engine", "stop", id]),
         .Favorite => {
             for i in 0..s.games.len() { if s.games[i].id == s.selected { s.games[i].favorite = !s.games[i].favorite } }
             s.tool(.Quiet { why: "The favorite couldn't be saved" }, ["engine", "favorite", s.selected.clone()])
@@ -416,7 +446,10 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.query = move text
             s.sort()
         },
-        .Hush { turn } => if turn == s.toast_turn { s.toast = "" },
+        .Hush { turn } => if turn == s.toast_turn {
+            s.toast = ""
+            s.toast_fix = ""
+        },
         .Theme { name } => {
             s.settings.theme = move name
             s.keep_settings()
@@ -494,17 +527,14 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         s.aim = .None
         cmds.focus(id)
     }
-    if s.grow {
-        s.grow = false
-        cmds.fullscreen()
-    }
     if !s.launched.is_empty() {
         let id = std.mem.replace(mut s.launched, "")
         if s.settings.after_launch == "close" { cmds.after(LEAVE_AFTER, .Leave { id }) }
     }
     if s.toast_new {
         s.toast_new = false
-        cmds.after(std.time.millis(5000), .Hush { turn: s.toast_turn })
+        let hold: i64 = if s.toast_fix.is_empty() { 5000 } else { 30_000 }
+        cmds.after(std.time.millis(hold), .Hush { turn: s.toast_turn })
     }
 }
 
@@ -535,9 +565,7 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
             if !ok {
                 let why = last_line(wrong)
                 let raw = wrong.trim().clone()
-                let first = error_plain(raw)
-                let detail = error_raw(raw)
-                let note = if detail.is_empty() { first.clone() } else { "$first $detail" }
+                let first = if !raw.is_empty() { error_plain(raw) } else if !why.is_empty() { problem_words(why) } else { "" }
                 if !raw.is_empty() { s.stuck.insert(id.clone(), raw.clone()) }
                 let here = s.tab == .Page && s.page.open == id
                 if here && !why.is_empty() && s.overlay.kind is .None {
@@ -555,7 +583,8 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
                     s.page.manage.done = ""
                     page_tab_open(mut s, .Fix)
                 } else {
-                    s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $note" }, true)
+                    s.say(if first.is_empty() { "$title didn't start" } else { "$title didn't start. $first" }, true)
+                    s.toast_fix = id.clone()
                 }
             }
             s.tool(.List, ["engine", "list"])

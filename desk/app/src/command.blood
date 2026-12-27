@@ -5,6 +5,8 @@ const GROUP_TALL: f32 = 30.0
 const MOST_GAMES: u64 = 6
 const FEW_GAMES: u64 = 4
 const PAL_W: f32 = 600.0
+const EMPTY_TALL: f32 = 72.0
+pub const EMPTY_HINT: str = "Search game titles, settings and actions like saves or setup."
 
 pub enum CommandMsg { Open { by_key: bool }, Close, Type { text: str }, Move { by: i64 }, Run { at: u64 }, Enter }
 
@@ -143,7 +145,11 @@ test "theme switching is an action even before typing" {
     assert found_action
     s.command.query = "dark"
     let dark_hits = commands(s)
-    assert dark_hits.len() > 1 && dark_hits[0].key == "theme-switch" && dark_hits[0].msg is .Theme { name: "dark" }
+    let theme_entries: Vec<str> = []
+    for one in dark_hits {
+        if one.key == "theme-switch" || one.key == "land-theme" { theme_entries.push(one.key.clone()) }
+    }
+    assert theme_entries.len() == 1 && theme_entries[0] == "theme-switch"
     s.command.query = ""
     s.settings.theme = "dark"
     let dark_base = commands(s)
@@ -155,6 +161,131 @@ test "theme switching is an action even before typing" {
         }
     }
     assert found_light
+}
+
+test "everyday words find the open game's pages and ways to add games" {
+    let s = S { loaded: true }
+    let one = Game { id: "hades", title: "Hades", path: "/games/Hades.exe", prefix: "/p", favorite: false, last_played: 100, play_seconds: 0, cover: "" }
+    let two = Game { id: "celeste", title: "Celeste", path: "/games/Celeste.sh", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" }
+    s.games = [one, two]
+    s.order = [0, 1]
+    s.recent = [0, 1]
+    s.selected = "hades"
+    s.command.query = ""
+    let base = commands(s)
+    for one in base {
+        assert !one.key.starts_with("open-") && !one.key.starts_with("add-")
+    }
+    for query in ["save", "backup", "cloud", "restore"] {
+        s.command.query = query.clone()
+        let found = commands(s)
+        assert !found.is_empty() && found[0].key == "open-saves"
+        assert found[0].msg is .OpenTab { id, tab } && id == "hades" && tab is .Saves
+    }
+    for query in ["broken", "crash", "won't start", "repair"] {
+        s.command.query = query.clone()
+        let found = commands(s)
+        assert !found.is_empty() && found[0].key == "open-fix"
+        assert found[0].msg is .OpenTab { id, tab } && id == "hades" && tab is .Fix
+    }
+    s.command.query = "uninstall"
+    let uninstall = commands(s)
+    assert !uninstall.is_empty() && uninstall[0].key == "open-uninstall"
+    assert uninstall[0].msg is .GameManage { id, msg } && id == "hades" && msg is .OpenUninstall
+    s.command.query = "remove"
+    let remove = commands(s)
+    assert !remove.is_empty() && remove[0].key == "open-remove"
+    assert remove[0].msg is .GameManage { id, msg } && id == "hades" && msg is .OpenRemove
+    s.command.query = "settings"
+    let settings_found = false
+    for one in commands(s) {
+        if one.key == "open-settings" {
+            settings_found = true
+            assert one.msg is .OpenTab { id, tab } && id == "hades" && tab is .Settings
+        }
+    }
+    assert settings_found
+    s.command.query = "exe"
+    let exe = commands(s)
+    assert !exe.is_empty() && exe[0].key == "add-setup" && exe[0].msg is .Install { msg: .From { place } } && place is .Setup
+    s.command.query = "import"
+    let imported = commands(s)
+    assert !imported.is_empty() && imported[0].key == "add-setup"
+    s.command.query = "find"
+    let find = commands(s)
+    assert !find.is_empty() && find[0].key == "add-computer" && find[0].msg is .Install { msg: .From { place } } && place is .Computer
+    s.command.query = "steam"
+    let steam = commands(s)
+    let found_computer = false
+    for one in steam { if one.key == "add-computer" { found_computer = true } }
+    assert found_computer
+    s.command.query = "gog"
+    let gog = commands(s)
+    let found_gog = false
+    for one in gog { if one.key == "add-computer" { found_gog = true } }
+    assert found_gog
+    s.command.query = "repack"
+    let repack = commands(s)
+    assert !repack.is_empty() && repack[0].key == "add-fitgirl" && repack[0].msg is .Install { msg: .From { place } } && place is .FitGirl
+    s.tab = .Page
+    s.selected = "celeste"
+    s.page.open = "hades"
+    s.command.query = "save"
+    let open = commands(s)
+    assert !open.is_empty() && open[0].msg is .OpenTab { id, tab } && id == "hades" && tab is .Saves
+    s.command.query = "uninstall"
+    let open_uninstall = commands(s)
+    assert !open_uninstall.is_empty() && open_uninstall[0].key == "open-uninstall"
+    assert open_uninstall[0].msg is .GameManage { id, msg } && id == "hades" && msg is .OpenUninstall
+}
+
+test "search uninstall and remove open their confirmations and uninstall waits for the game to stop" {
+    let s = S { loaded: true }
+    let one = Game { id: "hades", title: "Hades", path: "/games/Hades.exe", prefix: "/p", favorite: false, last_played: 100, play_seconds: 0, cover: "" }
+    s.games = [one.clone()]
+    s.order = [0]
+    s.recent = [0]
+    s.selected = "hades"
+    s.command.query = "uninstall"
+    let uninstall = commands(s)[0]
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, uninstall.msg.clone(), mut cmds)
+    assert s.overlay.kind is .Dialog { dialog: .UninstallGame }
+    assert s.tab == .Page && s.selected == "hades" && s.page.manage.id == "hades"
+    let planned = false
+    let acted = false
+    for req in s.out {
+        if req is .Tool { args, .. } && args.len() > 1 && args[0] == "engine" {
+            if args[1] == "uninstall-plan" { planned = true }
+            if args[1] == "uninstall" || args[1] == "remove" { acted = true }
+        }
+    }
+    assert planned && !acted
+    let remove_state = S { loaded: true }
+    remove_state.games = [one.clone()]
+    remove_state.order = [0]
+    remove_state.recent = [0]
+    remove_state.selected = "hades"
+    remove_state.command.query = "remove"
+    let remove = commands(remove_state)[0]
+    assert remove.key == "open-remove"
+    let remove_cmds = ui.Cmds.new<Msg>()
+    update(mut remove_state, remove.msg.clone(), mut remove_cmds)
+    assert remove_state.overlay.kind is .Dialog { dialog: .RemoveGame }
+    let removed = false
+    for req in remove_state.out {
+        if req is .Tool { args, .. } && args.len() > 1 && args[0] == "engine" && (args[1] == "remove" || args[1] == "uninstall") { removed = true }
+    }
+    assert !removed
+    let running = S { loaded: true, running: ["hades"] }
+    running.games = [one.clone()]
+    running.order = [0]
+    running.recent = [0]
+    running.selected = "hades"
+    running.command.query = "uninstall"
+    assert commands(running).is_empty()
+    running.command.query = "remove"
+    assert !commands(running).is_empty() && commands(running)[0].key == "open-remove"
 }
 
 priv fn sorting(name: str, text: str, glyph: str) -> Command { Command { key: "sort-$name", text: "Sort by $text", hint: "", glyph: glyph.clone(), msg: .Sort { name: name.clone() } } }
@@ -170,18 +301,37 @@ priv fn setting(key: str, text: str, glyph: str, keywords: str, shelf: Shelf, ro
     }
 }
 
+priv fn target_game(s: S) -> Option<Game> {
+    if s.tab == .Page && !s.page.open.is_empty() {
+        if s.game_by_id(s.page.open.clone()) is .Some(g) { return .Some(g) }
+    }
+    s.game()
+}
+
 priv fn actions(s: S) -> Vec<Command> {
     let all: Vec<Command> = []
     if s.game() is .Some(g) {
         let on = s.is_running(g.id)
-        all.push(Command { key: "play", text: if on { "Stop ${g.title}" } else { "Play ${g.title}" }, hint: "", glyph: if on { ic_square() } else { ic_play() }, keywords: "launch start run", msg: if on { Msg.Stop } else { Msg.Play } })
+        all.push(Command { key: "play", text: if on { "Stop ${g.title}" } else { "Play ${g.title}" }, hint: "", glyph: if on { ic_square() } else { ic_play() }, keywords: "launch start run", msg: if on { Msg.Stop { id: g.id.clone() } } else { Msg.Play } })
     }
     all.push(Command { key: "add", text: "Add games", hint: "Ctrl 2", glyph: ic_plus(), keywords: "find install setup scan folder", msg: .Go { tab: .Install } })
     all.push(Command { key: "downloads", text: "Downloads", hint: "Ctrl 4", glyph: ic_download(), keywords: "download install files transfers speed limit", msg: .Go { tab: .Downloads } })
     all.push(Command { key: "settings", text: "Settings", hint: "Ctrl ,", glyph: ic_settings(), keywords: "options preferences configure", msg: .Settings { msg: .Show { shelf: .General } } })
     let other = if s.dark() { "light" } else { "dark" }
-    all.push(Command { key: "theme-switch", text: if other == "light" { "Use the light theme" } else { "Use the dark theme" }, hint: "", glyph: if other == "light" { ic_sun() } else { ic_moon() }, keywords: "dark light night color appearance theme", msg: .Theme { name: other } })
-    all.push(setting("theme", "Dark theme", ic_moon(), "light system night color appearance change theme", .General, "theme"))
+    all.push(Command { key: "theme-switch", text: if other == "light" { "Use the light theme" } else { "Use the dark theme" }, hint: "", glyph: if other == "light" { ic_sun() } else { ic_moon() }, keywords: "dark light system night color appearance theme", msg: .Theme { name: other } })
+    if target_game(s) is .Some(g) {
+        let id = g.id.clone()
+        all.push(Command { key: "open-saves", text: "Saves for ${g.title}", hint: "", glyph: ic_save(), keywords: "save saves backup backups cloud restore sync copy copies progress", game: id.clone(), msg: .OpenTab { id: id.clone(), tab: .Saves } })
+        all.push(Command { key: "open-settings", text: "Settings for ${g.title}", hint: "", glyph: ic_sliders_horizontal(), keywords: "game settings options runner compatibility proton wine exe launch gamemode mangohud gamescope gpu cores dxvk vkd3d esync fsync performance graphics frame rate", game: id.clone(), msg: .OpenTab { id: id.clone(), tab: .Settings } })
+        all.push(Command { key: "open-fix", text: "Fix a problem with ${g.title}", hint: "", glyph: ic_circle_help(), keywords: "fix problem problems broken break crash crashes crashed won't start wont start won't launch repair troubleshoot log report missing dll tips protondb", game: id.clone(), msg: .OpenTab { id: id.clone(), tab: .Fix } })
+        if !s.is_running(id.clone()) {
+            all.push(Command { key: "open-uninstall", text: "Uninstall ${g.title}…", hint: "", glyph: ic_trash_2(), keywords: "uninstall uninstaller delete trash erase wipe remove files folder disk space", game: id.clone(), msg: .GameManage { id: id.clone(), msg: .OpenUninstall } })
+        }
+        all.push(Command { key: "open-remove", text: "Remove ${g.title} from library…", hint: "", glyph: ic_circle_minus(), keywords: "remove library forget entry list keep files", game: id.clone(), msg: .GameManage { id: id.clone(), msg: .OpenRemove } })
+    }
+    all.push(Command { key: "add-computer", text: "Find games on this computer", hint: "", glyph: ic_search(), keywords: "find scan look discover detect installed games steam gog epic heroic lutris bottles rom emulator computer files folders wine", msg: .Install { msg: .From { place: .Computer } } })
+    all.push(Command { key: "add-setup", text: "Use a setup file", hint: "", glyph: ic_file_down(), keywords: "exe import setup installer offline file open gog download", msg: .Install { msg: .From { place: .Setup } } })
+    all.push(Command { key: "add-fitgirl", text: "The FitGirl catalog", hint: "Ctrl 3", glyph: ic_store(), keywords: "repack fitgirl catalog browse download store search games", msg: .Install { msg: .From { place: .FitGirl } } })
     all.push(setting("cover_size", "Cover size", ic_layout_grid(), "covers small medium large grid artwork", .General, "cover_size"))
     all.push(setting("big_screen", "Big screen", ic_tv(), "tv television controller gamepad large display scale", .General, "big_screen"))
     all.push(setting("background", "Keep running when I close the window", ic_panel_left(), "background tray close quit minimize run", .General, "background"))
@@ -239,7 +389,7 @@ pub fn commands(s: S) -> Vec<Command> {
     let seq: u64 = 0
     let query = s.command.query.clone()
     for one in actions(s) {
-        if query.is_empty() && (one.key.starts_with("sort-") || one.key.starts_with("show-") || one.key.starts_with("land-")) { continue }
+        if query.is_empty() && (one.key.starts_with("sort-") || one.key.starts_with("show-") || one.key.starts_with("land-") || one.key.starts_with("open-") || one.key.starts_with("add-")) { continue }
         if action_rank(one, query) is .Some(score) {
             let copied = one.clone()
             scored.push((score, seq, Command { group: 1, ..copied }))
@@ -314,7 +464,7 @@ priv fn list_height(s: S, all: Vec<Command>) -> f32 {
         }
         total += LINE_TALL
     }
-    if all.is_empty() { return GROUP_TALL + LINE_TALL + 12.0 }
+    if all.is_empty() { return EMPTY_TALL }
     total + 12.0
 }
 
@@ -416,8 +566,11 @@ pub fn command_sheet(s: S, mut v: ui.View<Msg>, c: Ink) {
                     v.col("list", ui.Box { w: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
                         if all.is_empty() {
                             let said = v.style(words(12.0, MEDIUM, c.soft))
-                            v.col("none", ui.Box { w: .Fill, pad: ui.Insets { left: 8.0, top: 10.0, right: 8.0, bottom: 4.0 } }) { mut v =>
-                                v.text_box("text", "Nothing matches", .Fill, .Hug, said)
+                            let hint = v.style(fitting(EMPTY_HINT, words(12.5, REGULAR, c.soft)))
+                            v.col("none", ui.Box { w: .Fill, pad: ui.Insets { left: 8.0, top: 10.0, right: 8.0, bottom: 10.0 } }) { mut v =>
+                                v.text_box("text", "Nothing matches", .Fill, .Fixed(18.0), said)
+                                v.spacer("hint-gap", .Fixed(1.0), .Fixed(4.0))
+                                v.text_box("hint", EMPTY_HINT, .Fill, .Fixed(18.0), hint)
                             }
                         } else {
                             let last: i64 = 0 - 1

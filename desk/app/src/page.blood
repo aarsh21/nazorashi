@@ -340,7 +340,7 @@ pub fn windows_setup_control(s: S, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn play_control(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
     if s.is_running(g.id) {
-        button(mut v, c, "play", "Stop", .Main, .Big, ic_square(), .Stop)
+        button(mut v, c, "play", "Stop", .Main, .Big, ic_square(), .Stop { id: g.id.clone() })
         return
     }
     if needs_windows_setup(s, g) {

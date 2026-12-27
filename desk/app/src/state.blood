@@ -71,6 +71,7 @@ pub enum Msg {
     Go { tab: Tab }
     Pick { id: str }
     Open { id: str }
+    OpenTab { id: str, tab: GameTab }
     Visit { id: str }
     Launch { id: str }
     Step { by: i64 }
@@ -82,7 +83,7 @@ pub enum Msg {
     ViewMode { name: str }
     Browse { only: bool, collection: str }
     Play
-    Stop
+    Stop { id: str }
     Favorite
     Favorites { only: bool }
     Collection { name: str }
@@ -96,6 +97,7 @@ pub enum Msg {
     UseRunner { path: str }
     Flag { name: str }
     Page { msg: PageMsg }
+    GameManage { id: str, msg: ManageMsg }
     Install { msg: InstallMsg }
     Fit { msg: FitMsg }
     Settings { msg: SetMsg }
@@ -175,7 +177,11 @@ pub struct S {
     pub launched: str = ""
     pub pad: PadState = PadState {}
     pub aim: Option<ui.Id> = .None
-    pub grow: bool = false
+    pub big_transition: bool = false
+    pub big_full: bool = false
+    pub big_pending: Option<bool> = .None
+    pub big_until: u64 = 0
+    pub big_wayland: bool = false
     pub scale: u64 = 1000
     pub ears: Vec<i32> = []
     pub speaking: bool = false
@@ -225,6 +231,7 @@ pub struct S {
     pub copy: str = ""
     pub toast: str = ""
     pub toast_bad: bool = false
+    pub toast_fix: str = ""
     pub toast_turn: u64 = 0
     pub toast_new: bool = false
     pub by_key: bool = false
@@ -274,6 +281,18 @@ pub fn S.bare_picture(s: S) -> str { if s.dark() { "empty-dark" } else { "empty-
 pub fn S.game(s: S) -> Option<Game> {
     for g in s.games { if g.id == s.selected { return .Some(g.clone()) } }
     .None
+}
+
+pub fn S.continue_game(s: S) -> Option<Game> {
+    let best: Option<Game> = .None
+    let last: u64 = 0
+    for g in s.games {
+        if g.last_played > last {
+            last = g.last_played
+            best = .Some(g.clone())
+        }
+    }
+    best
 }
 
 pub fn S.is_running(s: S, id: str) -> bool { s.running.contains(id) }
@@ -527,6 +546,9 @@ pub fn S.foreground_pictures(s: S) -> Vec<str> {
             out.push("hero-${g.id}")
         }
     }
+    if s.tab == .Library && showing_continue(s) {
+        if s.continue_game() is .Some(g) { out.push("hero-${g.id}") }
+    }
     if s.tab == .Install && s.install.place == .FitGirl && s.fit.screen == .Browse {
         for i in visible_fit(s) {
             if i < s.fit.listings.len() { out.push(fit_cover_key(s.fit.listings[i].url)) }
@@ -557,6 +579,9 @@ pub fn S.refresh_protect(mut s: S) {
     for pos in nearby_indices(s) {
         let id = s.games[s.order[pos]].id.clone()
         let _ = next.insert("hero-$id")
+    }
+    if s.tab == .Library && showing_continue(s) {
+        if s.continue_game() is .Some(g) { let _ = next.insert("hero-${g.id}") }
     }
     for one in s.scenes { let _ = next.insert("hero-${one.id}") }
     if s.command.open {
@@ -620,6 +645,11 @@ priv fn S.want_hero_area(mut s: S) {
         let id = s.games[idx].id.clone()
         let path = s.games[idx].hero.clone()
         if !path.is_empty() { s.want("hero-$id", path, 1600, 516) }
+    }
+    if s.tab == .Library && showing_continue(s) {
+        if s.continue_game() is .Some(g) {
+            if !g.hero.is_empty() { s.want("hero-${g.id}", g.hero.clone(), 1600, 516) }
+        }
     }
 }
 
@@ -757,6 +787,7 @@ pub fn S.take_warmed(mut s: S, key: str, ok: bool, online: bool) {
 pub fn S.say(mut s: S, text: str, bad: bool) {
     s.toast = text.clone()
     s.toast_bad = bad
+    s.toast_fix = ""
     s.toast_turn += 1
     s.toast_new = true
 }
@@ -1561,4 +1592,25 @@ test "artwork keeps a Steam ID the player changed" {
         }
     }
     assert saved
+}
+
+test "the continue card follows the last played game and the windows strip stands without it" {
+    let played = Game { id: "played", title: "Played", path: "/games/played.sh", prefix: "", favorite: false, last_played: 50, play_seconds: 0, cover: "", hero: "" }
+    let other = Game { id: "other", title: "Other", path: "/games/other.exe", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "", hero: "" }
+    let s = S { loaded: true, doctor_known: true }
+    s.settings.online_art = false
+    s.take_games([played, other])
+    s.selected = "other"
+    assert s.continue_game() is .Some(g) && g.id == "played"
+    assert showing_continue(s)
+    let with_card = library_top(s)
+    s.selected = "played"
+    assert s.continue_game() is .Some(g) && g.id == "played"
+    s.games[0].last_played = 0
+    assert s.continue_game().is_none() && !showing_continue(s)
+    assert showing_windows_strip(s)
+    let without_card = library_top(s)
+    assert with_card > without_card
+    s.doctor.runners = [Runner { name: "GE-Proton", path: "/p/proton", kind: "proton" }]
+    assert !showing_windows_strip(s) && library_top(s) < without_card
 }

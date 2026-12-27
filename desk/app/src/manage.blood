@@ -1529,6 +1529,23 @@ test "a failed start from the library keeps its error and missing part after the
     assert s.page.manage.fix_open == "missing" && kept == failure && missing_part(kept) == "vcrun2022" && missing_reason(kept).contains("Visual C++")
 }
 
+test "a failed start toast keeps the terminal line out and opens the game's fix page" {
+    let s = S { loaded: true, calm_known: true, doctor_known: true }
+    s.games = [Game { id: "balatro", title: "Balatro", path: "/games/balatro.sh", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" }]
+    s.order = [0u64]
+    s.selected = "balatro"
+    s.tab = .Library
+    let failure = "The game exited with code 53.\nexecute \"dpkg --add-architecture i386 && apt-get update &&"
+    answer(mut s, .Play { id: "balatro", title: "Balatro" }, false, "", failure)
+    assert s.toast == "Balatro didn't start. The game closed with an error."
+    assert !s.toast.contains("dpkg") && !s.toast.contains("execute")
+    assert s.toast_bad && s.toast_fix == "balatro"
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .OpenTab { id: s.toast_fix.clone(), tab: .Fix }, mut cmds)
+    assert s.tab == .Page && s.selected == "balatro" && s.page.open == "balatro" && s.page.manage.id == "balatro"
+    assert s.page.tab == .Fix && s.toast.is_empty() && s.toast_fix.is_empty()
+}
+
 priv fn row_glyph(mut v: ui.View<Msg>, c: Ink, glyph: str) {
     if glyph.is_empty() { return }
     let icon = v.style(icon_look(c, 18.0, c.soft))
