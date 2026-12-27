@@ -9,9 +9,14 @@ const CONTINUE_GAP: f32 = 28.0
 const THUMB_ROW: f32 = 52.0
 pub const LIST_ROW: f32 = 53.0
 pub const TABLE_HEAD: f32 = 36.0
-const BARE_TITLE: str = "Your library is empty"
-const BARE_TEXT: str = "Find the games already on this computer, or install a new one."
-const BARE_ACT: str = "Add games"
+const BARE_TITLE: str = "Add your first game"
+const BARE_TEXT: str = "Your games will appear here with their covers, playtime and settings."
+const BARE_MOST: f32 = 640.0
+const BARE_TOP: f32 = 76.0
+const BARE_TALL: f32 = 560.0
+const BARE_WIDE: f32 = 900.0
+const BARE_WORDS: f32 = 520.0
+const BARE_PICTURE: f32 = 0.63
 
 pub fn row_height(cover: f32, rated: bool) -> f32 { cover * 1.5 + if rated { 46.0 } else { 30.0 } }
 
@@ -400,7 +405,7 @@ priv fn bare_painting(s: S, mut v: ui.View<Msg>, c: Ink, image: ui.ImageId, w: f
     let iw = if by_height { s.tall * aspect } else { w }
     let ih = if by_height { s.tall } else { w / aspect }
     let clip = v.style(ui.Style { bg: .Some(c.canvas), clip_children: true })
-    v.row("scene", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, style: clip }) { mut v =>
+    v.row("scene", ui.Box { w: .Fill, h: .Fixed(s.tall), justify: .End, align: .Center, style: clip }) { mut v =>
         if !image.is_none() {
             let fade = v.style(ui.Style { fade_enter: true, transition: if s.calm || s.by_key { .Snap } else { .Curve(motion.SETTLE.enter) } })
             v.image_styled("art", ui.Size { w: iw, h: ih }, image, fade)
@@ -408,30 +413,55 @@ priv fn bare_painting(s: S, mut v: ui.View<Msg>, c: Ink, image: ui.ImageId, w: f
     }
 }
 
+priv fn bare_way(mut v: ui.View<Msg>, c: Ink, key: str, glyph: str, title: str, note: str, first: bool, action_label: str, kind: ButtonKind, size: ButtonSize, place: AddFrom) {
+    group_row(mut v, c, key, first) { mut v =>
+        let icon = v.style(icon_look(c, 18.0, c.soft))
+        v.text_box("icon", glyph, .Fixed(18.0), .Hug, icon)
+        v.decorative()
+        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let name = v.style(fitting(title, words(15.0, MEDIUM, c.ink)))
+            v.text_box("title", title, .Fill, .Hug, name)
+            let said = v.style(fitting(note, words(13.0, REGULAR, c.soft)))
+            v.text_box("note", note, .Fill, .Hug, said)
+        }
+        button(mut v, c, "action", action_label, kind, size, "", .Install { msg: .From { place } })
+    }
+}
+
 priv fn bare(s: S, mut v: ui.View<Msg>, c: Ink) {
     let key = s.bare_picture()
     let found = s.pictures.lookup(key)
-    if found is .Some(image) && image.is_none() {
-        v.col("library", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(GUTTER), justify: .Center }) { mut v =>
-            empty_state(mut v, c, "empty", ic_library(), BARE_TITLE, BARE_TEXT, BARE_ACT, .Some(.Go { tab: .Install }))
-        }
-        return
-    }
+    let ready = true
+    if found is .Some(image) { if image.is_none() { ready = false } }
     let image = s.picture(key)
-    let words_w = std.num.min(std.num.max(s.wide * 0.36, 280.0), 380.0)
-    v.row("library", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("words", ui.Box {
-            w: .Fixed(words_w), h: .Fill, gap: 12.0, justify: .Center,
-            pad: ui.Insets { left: if s.wide < 700.0 { 28.0 } else { 36.0 }, top: 36.0, right: 24.0, bottom: 36.0 },
-        }) { mut v =>
-            let size: f32 = if s.wide < 900.0 { 34.0 } else { 44.0 }
-            label(mut v, "title", BARE_TITLE, words(size, SERIF, c.ink))
-            let said = v.style(words(14.0, REGULAR, c.soft))
-            v.text_box("text", BARE_TEXT, .Fill, .Hug, said)
-            v.spacer("air", .Fixed(1.0), .Fixed(8.0))
-            button(mut v, c, "action", BARE_ACT, .Main, .Big, "", .Go { tab: .Install })
+    let words_w = std.num.min(std.num.max(s.wide * 0.60, 540.0), 680.0)
+    let picture_w = s.tall * BARE_PICTURE
+    if words_w > s.wide - picture_w { words_w = s.wide - picture_w }
+    let show = ready && s.tall >= BARE_TALL && s.wide >= BARE_WIDE && words_w >= BARE_WORDS
+    if !show { words_w = s.wide }
+    let left_pad: f32 = if show { 40.0 } else { GUTTER }
+    let right_pad: f32 = if show { 24.0 } else { GUTTER }
+    let inner = std.num.min(words_w - left_pad - right_pad, BARE_MOST)
+    v.scroll("library", ui.Box { h: .Fill }) { mut v =>
+        v.row("bare", ui.Box { w: .Fill }) { mut v =>
+            v.col("bare-words", ui.Box { w: .Fixed(words_w), align: .Center, pad: ui.Insets { left: left_pad, top: BARE_TOP, right: right_pad, bottom: 24.0 } }) { mut v =>
+                v.col("bare-column", ui.Box { w: .Fixed(inner) }) { mut v =>
+                    mark(mut v, s.dark(), 56.0)
+                    v.spacer("sun-gap", .Fixed(1.0), .Fixed(22.0))
+                    label(mut v, "title", BARE_TITLE, words(40.0, SERIF, c.ink))
+                    v.spacer("title-gap", .Fixed(1.0), .Fixed(8.0))
+                    let said = v.style(words(15.0, REGULAR, c.soft))
+                    v.text_box("text", BARE_TEXT, .Fill, .Hug, said)
+                    v.spacer("ways-gap", .Fixed(1.0), .Fixed(24.0))
+                    group(mut v, c, "ways") { mut v =>
+                        bare_way(mut v, c, "computer", ic_search(), "Games already on this computer", "You choose which ones to add.", true, "Find my games", .Main, .Big, .Computer)
+                        bare_way(mut v, c, "setup", ic_file_down(), "A game you downloaded", "Open a setup file and Nozarashi installs it.", false, "Open", .Outlined, .Regular, .Setup)
+                        bare_way(mut v, c, "fitgirl", ic_store(), "The FitGirl catalog", "Search, download and install in one place.", false, "Open", .Outlined, .Regular, .FitGirl)
+                    }
+                }
+            }
+            if show { bare_painting(s, mut v, c, image, s.wide - words_w) }
         }
-        bare_painting(s, mut v, c, image, s.wide - words_w)
     }
 }
 

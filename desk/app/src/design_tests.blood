@@ -380,3 +380,60 @@ test "a screen reader hears whether a setting is on" {
         assert themes.contains("Dark") && !themes.contains("Light")
     }
 }
+
+test "collections stay hidden in the sidebar until the library has a game" {
+    for count in [0u64, 1] {
+        let s = library_of(count, "dark")
+        let _ = fit_window(mut s, 1280.0, 860.0)
+        let scene = staged(s, 1280.0, 860.0)
+        let shelf = ui.key("root").child("frame").child("sidebar").child("shelf")
+        let d = scene.slab.v.decl
+        assert ui.engine.Decl.find(d, shelf.child("collections-head")).is_none() == (count == 0)
+        assert ui.engine.Decl.find(d, shelf.child("fav")).is_none() == (count == 0)
+        let ids = sidebar_focus_ids(s, false)
+        assert ids.contains(shelf.child("collections-head").child("new")) == (count > 0)
+        assert ids.contains(shelf.child("fav")) == (count > 0)
+        let names = [one.name.clone() for one in spoken_nodes(scene.a11y) if (one.states & IS_FOCUSABLE) != 0]
+        let has_new = names.contains("New collection")
+        let has_fav = false
+        for name in names { if name.starts_with("Favorites") { has_fav = true } }
+        assert has_new == (count > 0) && has_fav == (count > 0)
+    }
+}
+
+test "the first-start choices stay when the painting is missing or online artwork is off" {
+    for missing in [false, true] {
+        let s = library_of(0, "dark")
+        s.settings.online_art = missing
+        if missing { s.pictures.insert(s.bare_picture(), ui.ImageId.none()) }
+        let _ = fit_window(mut s, 1280.0, 860.0)
+        let names = [one.name.clone() for one in spoken_nodes(staged(s, 1280.0, 860.0).a11y) if (one.states & IS_FOCUSABLE) != 0]
+        let opens: u64 = 0
+        for name in names { if name == "Open" { opens += 1 } }
+        assert names.contains("Find my games") && opens == 2
+    }
+}
+
+test "an unreadable library keeps its error instead of the first-start choices" {
+    let s = library_of(0, "dark")
+    s.fail = "The library file is damaged."
+    let _ = fit_window(mut s, 1280.0, 860.0)
+    let names = [one.name.clone() for one in spoken_nodes(staged(s, 1280.0, 860.0).a11y) if (one.states & IS_FOCUSABLE) != 0]
+    assert names.contains("Try again") && !names.contains("Find my games") && !names.contains("Open")
+}
+
+test "the first-start buttons open Add games at their place and look at once" {
+    let places: [AddFrom; 3] = [.Computer, .Setup, .FitGirl]
+    for place in places {
+        let s = library_of(0, "dark")
+        send_to(mut s, .Install { msg: .From { place } })
+        assert s.tab == .Install && s.install.place == place
+        if place is .Computer {
+            let scanned = false
+            for req in s.out {
+                if req is .Tool { args, .. } && args.len() > 2 && args[0] == "engine" && args[1] == "discovery" && args[2] == "scan" { scanned = true }
+            }
+            assert s.install.scanning && scanned
+        }
+    }
+}

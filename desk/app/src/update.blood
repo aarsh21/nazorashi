@@ -426,14 +426,16 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Flag { name } => flag(mut s, name),
         .Page { msg } => page_update(mut s, move msg),
         .Install { msg } => {
+            let to_computer = msg is .From { place: .Computer }
+            let to_setup = msg is .From { place: .Setup }
             let to_fit = msg is .From { place: .FitGirl }
             install_update(mut s, move msg)
-            if to_fit {
+            if to_computer || to_setup || to_fit {
                 if s.tab != .Install {
                     s.tab = .Install
                     install_open(mut s)
                 }
-                fit_open(mut s)
+                if to_fit { fit_open(mut s) }
             }
         },
         .Fit { msg } => {

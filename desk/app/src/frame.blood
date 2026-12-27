@@ -37,10 +37,12 @@ pub fn sidebar_focus_ids(s: S, drawer: bool) -> Vec<ui.Id> {
     out.push(base.child("search"))
     out.push(shelf.child("library"))
     out.push(shelf.child("add"))
-    out.push(shelf.child("collections-head").child("new"))
-    out.push(shelf.child("fav"))
-    let names = sidebar_collections(s)
-    for i in 0..names.len() { out.push(shelf.child("collection-$i")) }
+    if !s.games.is_empty() {
+        out.push(shelf.child("collections-head").child("new"))
+        out.push(shelf.child("fav"))
+        let names = sidebar_collections(s)
+        for i in 0..names.len() { out.push(shelf.child("collection-$i")) }
+    }
     let recent = recent_five(s)
     for i in 0..recent.len() { out.push(shelf.child("recent-$i")) }
     out.push(base.child("big_screen"))
@@ -61,15 +63,16 @@ priv fn group_count(s: S, name: str) -> u64 {
     n
 }
 
-pub fn mark(mut v: ui.View<Msg>, dark: bool) {
+pub fn mark(mut v: ui.View<Msg>, dark: bool, size: f32 = 18.0) {
     let sun = sun_color(dark)
     let hill = hill_color(dark)
     let round = v.style(ui.Style { bg: .Some(sun), corners: .Circle, clip_children: true })
-    v.stack("mark", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: round }) { mut v =>
+    let air = size * 0.62
+    v.stack("mark", ui.Box { w: .Fixed(size), h: .Fixed(size), style: round }) { mut v =>
         let low = v.style(ui.Style { bg: .Some(hill) })
         v.col("sky", ui.Box { h: .Fill }) { mut v =>
-            v.spacer("air", .Fill, .Fixed(11.16))
-            v.rect("hill", ui.Box { h: .Fixed(6.84), style: low })
+            v.spacer("air", .Fill, .Fixed(air))
+            v.rect("hill", ui.Box { h: .Fixed(size - air), style: low })
         }
     }
 }
@@ -147,18 +150,20 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink, drawer: bool) {
             nav_row(mut v, c, "library", ic_library(), "Library", "${s.games.len()}", s.tab == .Library && !s.only_favorites && s.collection.is_empty(), .Browse { only: false, collection: "" })
             v.spacer("nav-gap", .Fixed(1.0), .Fixed(2.0))
             nav_row(mut v, c, "add", ic_plus(), "Add games", "", s.tab == .Install, .Go { tab: .Install })
-            v.spacer("collections-space", .Fixed(1.0), .Fixed(12.0))
-            v.row("collections-head", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                let said = v.style(words(12.0, MEDIUM, c.soft))
-                v.text_box("text", "Collections", .Fill, .Hug, said)
-                let trigger = v.scope_id().child("new")
-                icon_button(mut v, c, "new", ic_plus(), "New collection", .Quiet, .Regular, .OpenDialog { dialog: .NewCollection, trigger })
-            }
-            nav_row(mut v, c, "fav", ic_star(), "Favorites", "${favorite_count(s)}", s.tab == .Library && s.only_favorites && s.collection.is_empty(), .Browse { only: true, collection: "" })
-            let names = sidebar_collections(s)
-            for i in 0..names.len() {
-                let name = names[i]
-                nav_row(mut v, c, "collection-$i", ic_tag(), name, "${group_count(s, name)}", s.tab == .Library && s.collection == name, .Browse { only: false, collection: name.clone() })
+            if !s.games.is_empty() {
+                v.spacer("collections-space", .Fixed(1.0), .Fixed(12.0))
+                v.row("collections-head", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    let said = v.style(words(12.0, MEDIUM, c.soft))
+                    v.text_box("text", "Collections", .Fill, .Hug, said)
+                    let trigger = v.scope_id().child("new")
+                    icon_button(mut v, c, "new", ic_plus(), "New collection", .Quiet, .Regular, .OpenDialog { dialog: .NewCollection, trigger })
+                }
+                nav_row(mut v, c, "fav", ic_star(), "Favorites", "${favorite_count(s)}", s.tab == .Library && s.only_favorites && s.collection.is_empty(), .Browse { only: true, collection: "" })
+                let names = sidebar_collections(s)
+                for i in 0..names.len() {
+                    let name = names[i]
+                    nav_row(mut v, c, "collection-$i", ic_tag(), name, "${group_count(s, name)}", s.tab == .Library && s.collection == name, .Browse { only: false, collection: name.clone() })
+                }
             }
             let recent = recent_five(s)
             if !recent.is_empty() {
