@@ -232,15 +232,15 @@ Run `make install` to install under `~/.local` with a desktop entry and icon, an
 On Debian 13 for x86-64, verify the local build and install it with APT.
 
 ```sh
-(cd dist && sha256sum -c nozarashi_0.6.0-1_amd64.deb.sha256) &&
-  sudo apt install ./dist/nozarashi_0.6.0-1_amd64.deb
+(cd dist && sha256sum -c nozarashi_0.7.0-1_amd64.deb.sha256) &&
+  sudo apt install ./dist/nozarashi_0.7.0-1_amd64.deb
 ```
 
 On Arch Linux, verify and install the local package from the project root.
 
 ```sh
-(cd dist && sha256sum -c nozarashi-0.6.0-1-x86_64.pkg.tar.zst.sha256) &&
-  sudo pacman -U dist/nozarashi-0.6.0-1-x86_64.pkg.tar.zst
+(cd dist && sha256sum -c nozarashi-0.7.0-1-x86_64.pkg.tar.zst.sha256) &&
+  sudo pacman -U dist/nozarashi-0.7.0-1-x86_64.pkg.tar.zst
 ```
 
 For a per-user install from the Linux archive, check the archive before extracting it.

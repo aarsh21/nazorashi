@@ -1,7 +1,7 @@
 namespace engine
 
-const UPDATE_VERSION: str = "0.6.0"
-const UPDATE_NOTES: str = "Close the window and keep playing\nNozarashi now stays in the background by default. Reopen it from the tray or app menu. Press Ctrl+Shift+W to quit.\n\nDiscord Rich Presence\nTurn it on in Settings → Playing to share your game title and elapsed time. Browsing your library stays private.\n\nWindows games\nNozarashi can now install umu-launcher for Proton. Folder imports do a better job of finding the game instead of a launcher or utility. Launch logs explain more failures and trim excessive output."
+const UPDATE_VERSION: str = "0.7.0"
+const UPDATE_NOTES: str = "A new look, easier to use\nEvery screen is redesigned. Settings use everyday words, Downloads has its own page, and each game has tabs for its saves, settings and fixing problems.\n\nGames open faster\nPictures, descriptions and screenshots load ahead of time and stay on your computer, so they also show offline.\n\nSafer save backups\nNozarashi suggests where a game keeps its saves and gives each game its own backup folder. It asks before replacing a backup made somewhere else.\n\nNew name\nNazorashi is now Nozarashi. Your library, settings and saves stay where they are."
 const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nozarashi/releases/latest"
 const UPDATE_FILE: str = "nozarashi-linux-x86_64.tar.gz"
 
