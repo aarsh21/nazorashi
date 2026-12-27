@@ -30,7 +30,7 @@ TEXT_INPUT_FILES := $(TEXT_INPUT)-client-protocol.h $(TEXT_INPUT)-protocol.c
 PROGRAMS := build/nazorashi-engine build/nazorashi-catalog build/nazorashi-transfer build/nazorashi
 COMMANDS := $(notdir $(PROGRAMS))
 PACKAGES := catalog engine
-DESK_BLOOD := cd desk && BLOOD_TOOLCHAIN=0.0.22 BLOOD_CC="$(CURDIR)/desk/wgpu-cc" "$(BLOOD)"
+DESK_BLOOD := cd desk && BLOOD_TOOLCHAIN=0.0.24 BLOOD_CC="$(CURDIR)/desk/wgpu-cc" "$(BLOOD)"
 TRANSFER_BLOOD := cd transfer && BLOOD_TOOLCHAIN=0.0.19 "$(BLOOD)"
 .PHONY: all check test smoke wine-test wine-fixture install install-files uninstall clean package FORCE
 .NOTPARALLEL:

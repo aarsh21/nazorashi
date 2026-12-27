@@ -26,6 +26,7 @@ test "new programs, packages and foreign code are refused in the app" {
     assert wrong_in("engine/a.blood", "let c = ri_tool(\"jq\")?") == 1
     assert wrong_in("engine/a_tests.blood", "let c = std.sys.command(\"python3\")") == 0
     assert wrong_in("desk/app/package.blood", "Package { deps: [Dep { name: \"ui\", allow_ffi: true }] }") == 0
+    assert wrong_in("desk/app/package.blood", "Package { deps: [Dep { name: \"motion\" }] }") == 0
     assert wrong_in("desk/app/package.blood", "Package { deps: [Dep {\n    name: \"gtk\"\n}] }") == 1
     assert wrong_in("engine/package.blood", "Package {\n    ffi: Ffi {}\n}") == 0
     assert wrong_in("engine/package.blood", "Package { ffi: Ffi { sources: [\"a.c\"] } }") == 1

@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-blood_versions=(0.0.22 0.0.19)
-blood_installer_sha256=1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd
+blood_versions=(0.0.24 0.0.19)
+blood_installer_sha256=274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
 packages=(
   clang lld make pkg-config git curl ca-certificates jq
   libwayland-dev wayland-protocols libxkbcommon-dev libxcb1-dev libxcb-randr0-dev

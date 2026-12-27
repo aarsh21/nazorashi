@@ -24,7 +24,7 @@ pub fn typing(v: ui.View<Msg>, s: S, key: str, text: str, style: ui.Style) -> ui
 
 priv fn pressable(mut v: ui.View<Msg>, c: Ink, key: str, w: ui.Sizing, h: f32, style: ui.Style, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
     let id = v.scope_id().child(key)
-    let sink = v.spring("press-$key", if id == c.held { 1.0 } else { 0.0 }, ui.motion.LEAD)
+    let sink = v.spring("press-$key", if id == c.held { 1.0 } else { 0.0 }, motion.LEAD)
     let ringed = id == c.focused
     let (in_x, in_y) = if ringed { (RING, RING) } else { (SINK_X * sink, SINK_Y * sink) }
     let ring = v.style(ui.Style { snap_children: true, radius: style.radius, border_w: 1.5, border: .Some(if ringed { c.focus } else { ui.Color.clear() }) })
@@ -223,7 +223,7 @@ pub fn toast(s: S, mut v: ui.View<Msg>, c: Ink) {
         if s.toast.is_empty() { return }
         let look = v.style(ui.Style {
             bg: .Some(c.ink), radius: 12.0, squircle: true, pad: ui.Insets.xy(18.0, 12.0), fade_enter: true, fade_exit: true, enter_dy: 14.0,
-            shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, transition: .Curve(ui.motion.GLIDE.enter), overlay: true, blocks_input: false,
+            shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.24, transition: .Curve(motion.GLIDE.enter), overlay: true, blocks_input: false,
         })
         v.row("toast", ui.Box { w: .Hug, max_w: 620.0, gap: 14.0, align: .Center, style: look }) { mut v =>
             label(mut v, "said", s.toast, ui.Style { overlay: true, ..words(14.0, MEDIUM, c.paper) })

@@ -430,8 +430,8 @@ pub fn segments(mut v: ui.View<Msg>, key: str, dark: bool, c: Ink, parts: Vec<Pa
             }
             before += widths[i]
         }
-        let at = if c.still { to } else { v.spring("at", to, ui.motion.TRAIL) }
-        let wide = if c.still { long } else { v.spring("wide", long, ui.motion.TRAIL) }
+        let at = if c.still { to } else { v.spring("at", to, motion.TRAIL) }
+        let wide = if c.still { long } else { v.spring("wide", long, motion.TRAIL) }
         v.stack("parts", ui.Box { w: .Fixed(before), h: .Fixed(28.0) }) { mut v =>
             if long > 0.0 { place(mut v, "chosen", at, 0.0, wide, 28.0, ui.Style { radius: 6.0, bg: .Some(if dark { c.rule } else { c.raise }) }) }
             v.row("names", ui.Box { h: .Fill }) { mut v =>
@@ -454,7 +454,7 @@ priv fn size_part(s: S, name: str, text: str) -> Part {
 
 priv fn switch(mut v: ui.View<Msg>, c: Ink, on: bool) {
     let to: f32 = if on { 1.0 } else { 0.0 }
-    let at = if c.still { to } else { v.spring("knob", to, ui.motion.SWIFT) }
+    let at = if c.still { to } else { v.spring("knob", to, motion.SWIFT) }
     let off = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.soft, 0.42)) })
     v.stack("track", ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: off }) { mut v =>
         let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.with_alpha(c.trace, at)) })

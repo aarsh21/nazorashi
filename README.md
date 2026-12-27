@@ -200,12 +200,12 @@ On Arch Linux, install the build tools and libraries with this command. Add the 
 sudo pacman -S --needed clang lld git make pkgconf curl libarchive wayland wayland-protocols libxkbcommon libxcb harfbuzz fontconfig freetype2 glib2 vulkan-icd-loader wine xdg-utils desktop-file-utils jq
 ```
 
-Install both pinned Blood compilers. The transfer helper needs 0.0.19 and everything else uses 0.0.22. The build picks the right one.
+Install both pinned Blood compilers. The transfer helper needs 0.0.19 and everything else uses 0.0.24. The build picks the right one.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh -o install-blood.sh
-echo '1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd  install-blood.sh' | sha256sum -c - &&
-  sh install-blood.sh --version 0.0.22 &&
+curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.24/tools/install/install.sh -o install-blood.sh
+echo '274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3  install-blood.sh' | sha256sum -c - &&
+  sh install-blood.sh --version 0.0.24 &&
   sh install-blood.sh --version 0.0.19 --no-default
 export PATH="$HOME/.blood/bin:$PATH"
 ```

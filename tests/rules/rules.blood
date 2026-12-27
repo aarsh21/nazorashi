@@ -2,14 +2,14 @@ namespace rules
 
 const KIT: str = "desk/pkg"
 const PALETTE: str = "desk/app/src/palette.blood"
-const KIT_DIGEST: str = "fa8141abbe48648aa549ec851eddcc347b9a2416c7000e6b247aed429600f661"
+const KIT_DIGEST: str = "67f729ea6ee04280628697ac306ee64794719987824b1c82d980910ccd39c0c6"
 const PROGRAMS: [str; 27] = [
     "/bin/sh", "bsdtar", "chmod", "cp", "curl", "df", "flatpak", "gamemoderun", "gamescope", "gio", "gsettings", "ldd", "mangohud", "mv",
     "rclone", "setsid", "sha256sum", "stat", "steam", "systemd-run", "tail", "tar", "umu-run", "wine", "wine64", "winetricks", "xdg-open",
 ]
 const OWN: [str; 2] = ["engine", "catalog"]
 const CALLS: [str; 7] = ["std.sys.command(\"", "std.sys.which(\"", "ri_tool(\"", "move_tool(\"", "find_tool(\"", "find_any_tool([\"", "args: [\""]
-const PACKAGES: [str; 4] = ["ui", "ui.app", "image", "btorrent"]
+const PACKAGES: [str; 5] = ["ui", "ui.app", "image", "motion", "btorrent"]
 const NATIVE: [str; 3] = ["Makefile", ".agents/setup", "desk/wgpu-cc"]
 const MAKESELF_LINE: str = "# This script was generated using Makeself 2.2.0"
 
@@ -63,7 +63,7 @@ priv fn packages(source: Source, mut wrong: Vec<str>) {
     for name in quoted_after(text, "Dep{name:\"") {
         let known = false
         for one in PACKAGES { if name == one { known = true } }
-        if !known { wrong.push("${source.path}: \"$name\" is a new package. The app uses only Blood's ui and image, and btorrent") }
+        if !known { wrong.push("${source.path}: \"$name\" is a new package. The app uses only Blood's ui, ui.app, image and motion, and btorrent") }
     }
     if text.replace("Ffi{}", "").contains("Ffi{") { wrong.push("${source.path}: keep Ffi {} empty. The app links no C of its own") }
 }

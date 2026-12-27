@@ -10,4 +10,4 @@ make WGPU_NATIVE=/path/to/wgpu-native
 
 `make` puts `libwgpu_native.so` and the `fonts` folder beside the program. Keep them together: the program looks for both in its own folder.
 
-`app/` holds Nazorashi’s code. `pkg/` holds the `ui`, `image`, `abi` and `verify` packages from Blood 0.0.22 without their tests. They are copied because a program that takes `ui` as a Blood dependency doesn’t link on Linux with that version. Don’t edit them.
+`app/` holds Nazorashi’s code. `pkg/` holds the `ui` packages, `image`, `abi`, `verify`, `color`, `gpu` and `motion` from Blood 0.0.24 without their tests. They are copied because a program that takes `ui` as a Blood dependency can’t use the build’s wgpu-native headers or the Wayland text-input files the build generates. Don’t edit them.

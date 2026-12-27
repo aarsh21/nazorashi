@@ -47,11 +47,11 @@ pub fn caption_style(c: Ink, on: bool) -> ui.Style { ui.Style { hover_color: .So
 
 pub fn cover(mut v: ui.View<Msg>, c: Ink, title: str, image: ui.ImageId, w: f32, on: bool) {
     let card = v.scope_id()
-    let sink = if image.is_none() { 0.0 } else { v.spring("sink", if card == c.held { COVER_SINK } else { 0.0 }, ui.motion.LEAD) }
+    let sink = if image.is_none() { 0.0 } else { v.spring("sink", if card == c.held { COVER_SINK } else { 0.0 }, motion.LEAD) }
     let line = if card == c.focused { c.focus } else if on { c.trace } else { ui.Color.clear() }
     let ring = v.style(ui.Style {
         radius: COVER_RADIUS + COVER_RIM, border_w: 2.5, border: .Some(line), hover_border: .Some(if on { line } else { c.rule }), inherit_hover: true,
-        transition: if c.still { .Snap } else { .Curve(ui.motion.LEAD.enter) },
+        transition: if c.still { .Snap } else { .Curve(motion.LEAD.enter) },
     })
     v.col("ring", ui.Box { w: .Fixed(w + COVER_RIM * 2.0), h: .Fixed(w * 1.5 + COVER_RIM * 2.0), align: .Center, justify: .Center, style: ring }) { mut v =>
         art(mut v, c, "cover", title, image, w - sink, (w - sink) * 1.5, COVER_RADIUS)
@@ -68,7 +68,7 @@ pub fn art(mut v: ui.View<Msg>, c: Ink, key: str, title: str, image: ui.ImageId,
                 label(mut v, "on", brief(title, 96), words(if title.len() > 56 { 14.0 } else if title.len() > 24 { 16.0 } else { 19.0 }, SERIF, cover_ink()))
             }
         } else {
-            let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(ui.motion.SETTLE.enter) })
+            let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(motion.SETTLE.enter) })
             v.image_styled("art", ui.Size { w, h }, image, fade)
         }
         let edge = v.style(ui.Style { radius, border_w: 1.0, border: .Some(c.rule) })
@@ -156,7 +156,7 @@ pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
     let wide = s.wide
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("hero-art", ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
-        let move_in: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }
+        let move_in: ui.Transition = if s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) }
         if s.scenes.len() < 2 {
             let sky = v.style(ui.Style { opacity: 0.55, ..wash(sky_of(g.title), ground_of(g.title), true) })
             v.rect("sky", ui.Box { h: .Fill, style: sky })
@@ -196,7 +196,7 @@ priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
             let room = title_room(s.wide)
             let look = fitting(g.title, words(title_size(g.title, room, if s.wide < 900.0 { 46.0 } else { 60.0 }), SERIF, c.ink))
-            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }, ..look })
+            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) }, ..look })
             let width = title_width(mut v, g.title, look, room)
             v.text_box("title-${g.id}", g.title, .Fixed(width), .Hug, settle)
             v.describe(0, SAYS_HEADING)
@@ -310,7 +310,7 @@ priv fn bare(s: S, mut v: ui.View<Msg>, c: Ink) {
     let sky = std.num.min(h - tall, h * PICTURE_SKY)
     v.stack("bare", ui.Box { h: .Fill }) { mut v =>
         v.col("scene", ui.Box { h: .Fixed(h - sky), align: .End, justify: .End }) { mut v =>
-            let fade = v.style(ui.Style { fade_enter: true, transition: if s.calm || s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) } })
+            let fade = v.style(ui.Style { fade_enter: true, transition: if s.calm || s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) } })
             if found is .Some(image) { v.image_styled(key, ui.Size { w, h }, image, fade) }
         }
         v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets.all(GUTTER) }) { mut v =>

@@ -152,7 +152,7 @@ priv fn shots(s: S, mut v: ui.View<Msg>, c: Ink, all: Vec<str>, room: f32) {
     let small = shot_small(room)
     let full = shot_wide(room)
     let on = if s.page.shot < all.len() { s.page.shot } else { 0 }
-    let snap: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.GLIDE.enter) }
+    let snap: ui.Transition = if s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) }
     v.col("shots", ui.Box { w: .Fixed(full), h: .Fixed(shots_height(room, all.len())), gap: SHOT_GAP }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(c.press), radius: 12.0, clip_children: true })
         v.stack("big", ui.Box { w: .Fixed(full), h: .Fixed(shot_tall(full)), style: frame }) { mut v =>
@@ -184,11 +184,11 @@ priv fn shot_choice(s: S, mut v: ui.View<Msg>, c: Ink, name: str, at: u64, on: b
         let id = v.scope_id()
         v.on_click(.Page { msg: .Shot { at } })
         v.describe(if on { ui.SELECTED } else { 0 }, "Screenshot ${at + 1}")
-        let fade = v.style(ui.Style { fade_enter: true, radius: 7.0, transition: .Curve(ui.motion.SETTLE.enter) })
+        let fade = v.style(ui.Style { fade_enter: true, radius: 7.0, transition: .Curve(motion.SETTLE.enter) })
         if !image.is_none() { v.image_styled("art", ui.Size { w, h }, image, fade) }
         let clear = ui.Color.clear()
         let (line, inside) = if id == c.focused { (c.focus, c.paper) } else if on { (c.trace, c.paper) } else { (clear, clear) }
-        let quick: ui.Transition = if s.by_key { .Snap } else { .Curve(ui.motion.LEAD.enter) }
+        let quick: ui.Transition = if s.by_key { .Snap } else { .Curve(motion.LEAD.enter) }
         let gap = v.style(ui.Style { radius: 7.0, border_w: 4.0, border: .Some(inside), hover_border: .Some(c.paper), inherit_hover: true, transition: quick })
         let ring = v.style(ui.Style { radius: 7.0, border_w: 2.5, border: .Some(line), hover_border: .Some(if line == clear { c.soft } else { line }), inherit_hover: true, transition: quick })
         v.rect("gap", ui.Box { w: .Fixed(w), h: .Fixed(h), style: gap })

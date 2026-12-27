@@ -120,7 +120,7 @@ test "Chinese, Japanese and Korean words use a font that has them" {
     assert fitting("Ōkami, Ведьмак… ★", words(14.0, SERIF, cover_ink())).font.face == SERIF
 }
 
-priv fn ease(c: Ink) -> ui.Transition { if c.still { .Snap } else { .Curve(ui.motion.LEAD.enter) } }
+priv fn ease(c: Ink) -> ui.Transition { if c.still { .Snap } else { .Curve(motion.LEAD.enter) } }
 
 pub fn go_style(c: Ink) -> ui.Style {
     ui.Style {
