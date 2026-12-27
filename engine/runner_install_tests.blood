@@ -57,6 +57,14 @@ priv fn rit_sha(tool: str, path: str) -> str
     ri_first_word(out.stdout.trim())
 }
 
+test "a refused GitHub release lookup says busy while a network error stays a connection problem" {
+    assert ri_release_trouble(22u8, "ge-proton") == "GitHub is busy right now. Try again in an hour."
+    assert ri_release_trouble(6u8, "ge-proton").contains("GitHub couldn't be asked for the latest GE-Proton. Check your connection.")
+    assert ri_release_trouble(28u8, "wine-ge").contains("latest Wine-GE")
+    assert ri_exit_code(std.sys.Exit.Code { code: 22u8 }) == 22u8
+    assert ri_exit_code(std.sys.Exit.Unknown) == 0u8
+}
+
 test "runner install validates member paths, links, digests and checksum lines" {
     assert ri_label("ge-proton") == "GE-Proton"
     assert ri_label("wine-ge") == "Wine-GE"

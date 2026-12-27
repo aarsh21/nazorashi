@@ -17,10 +17,10 @@ pub const ART_MISS_AGE: u64 = 1_209_600
 pub enum Tab { Library, Page, Install, Settings }
 
 @derive(Copy, Eq)
-pub enum MenuKind { Sort, PageMore }
+pub enum MenuKind { Sort, PageMore, Runners }
 
 @derive(Copy, Eq)
-pub enum DialogKind { None, NewCollection, RemoveGame }
+pub enum DialogKind { None, NewCollection, RemoveGame, HowTo }
 
 @derive(Copy, Eq)
 pub enum OverlayKind { None, Menu { menu: MenuKind }, Dialog { dialog: DialogKind }, Sidebar }
@@ -86,6 +86,7 @@ pub enum Msg {
     Command { msg: CommandMsg }
     OpenMenu { menu: MenuKind, trigger: ui.Id }
     OpenDialog { dialog: DialogKind, trigger: ui.Id }
+    HowTo { key: str }
     Overlay { msg: OverlayMsg }
     Tip { event: TipEvent }
 }
@@ -107,6 +108,7 @@ pub enum Req {
     Picture { key: str, path: str, w: u32, h: u32 }
     Tool { tag: Tag, args: Vec<str> }
     Read { tag: Tag, path: str }
+    Probe { tag: Tag, program: str, args: Vec<str> }
     Open { tag: Tag, args: Vec<str> }
     Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
     Hunt { id: str, title: str, appid: str, want: ArtFields, online: bool }

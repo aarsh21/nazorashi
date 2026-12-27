@@ -106,6 +106,9 @@ priv fn overlay_focus_ids(s: S) -> Vec<ui.Id> {
                 out.push(dialog_button_id("safe"))
                 out.push(dialog_button_id("confirm"))
             },
+            .HowTo => {
+                for id in how_focus_ids(s) { out.push(id) }
+            },
             .None => {},
         },
         .Sidebar => {
@@ -155,10 +158,11 @@ priv fn open_menu(mut s: S, menu: MenuKind, trigger: ui.Id, mut cmds: ui.Cmds<Ms
     cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
 }
 
-priv fn dialog_start(dialog: DialogKind) -> ui.Id {
+priv fn dialog_start(s: S, dialog: DialogKind) -> ui.Id {
     match dialog {
         .NewCollection => dialog_field_id("field"),
         .RemoveGame => dialog_button_id("safe"),
+        .HowTo => how_focus_first(s),
         .None => ui.NO_KEY,
     }
 }
@@ -166,7 +170,7 @@ priv fn dialog_start(dialog: DialogKind) -> ui.Id {
 priv fn focus_initial_overlay(s: S, mut cmds: ui.Cmds<Msg>) {
     match s.overlay.kind {
         .Menu { .. } => cmds.focus(menu_item_id(s.overlay.at)),
-        .Dialog { dialog } => cmds.focus(dialog_start(dialog)),
+        .Dialog { dialog } => cmds.focus(dialog_start(s, dialog)),
         .Sidebar => cmds.focus(sidebar_first_id()),
         .None => {},
     }
@@ -188,7 +192,7 @@ priv fn open_dialog(mut s: S, dialog: DialogKind, trigger: ui.Id, mut cmds: ui.C
         s.new_collection = ""
         s.collection_trouble = ""
     }
-    cmds.focus(dialog_start(dialog))
+    cmds.focus(dialog_start(s, dialog))
     cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
 }
 
@@ -241,6 +245,14 @@ priv fn menu_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
             update(mut s, .Sort { name }, mut cmds)
         },
         .Menu { menu: .PageMore } => page_menu_pick(mut s, at, mut cmds),
+        .Menu { menu: .Runners } => {
+            let items = runner_menu(s)
+            if at < items.len() && !items[at].disabled {
+                let path = items[at].key.clone()
+                close_overlay(mut s, mut cmds)
+                update(mut s, .UseRunner { path }, mut cmds)
+            }
+        },
         _ => {},
     }
 }
@@ -331,6 +343,11 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .OpenMenu { menu, trigger } => open_menu(mut s, menu, trigger, mut cmds),
         .OpenDialog { dialog, trigger } => open_dialog(mut s, dialog, trigger, mut cmds),
+        .HowTo { key } => {
+            howto_open(mut s, move key)
+            let trigger = s.active_focus
+            open_dialog(mut s, .HowTo, trigger, mut cmds)
+        },
         .Overlay { msg } => match move msg {
             .Close => close_overlay(mut s, mut cmds),
             .Ready => focus_initial_overlay(s, mut cmds),
@@ -480,6 +497,7 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
         .Doctor => {
             if ok { s.doctor = parse_doctor(out) }
             s.doctor_known = true
+            s.prefs.ready_wait = false
         },
         .Play { id, title } => {
             s.playing.retain(|game| game.id != id)

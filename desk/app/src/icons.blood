@@ -7,6 +7,9 @@ pub fn ic_star() -> str { "\u{e176}" }
 pub fn ic_tag() -> str { "\u{e17f}" }
 pub fn ic_settings() -> str { "\u{e154}" }
 pub fn ic_gamepad_2() -> str { "\u{e0df}" }
+pub fn ic_zap() -> str { "\u{e1b4}" }
+pub fn ic_message_square() -> str { "\u{e117}" }
+pub fn ic_image() -> str { "\u{e0f6}" }
 pub fn ic_layout_grid() -> str { "\u{e0ff}" }
 pub fn ic_list() -> str { "\u{e106}" }
 pub fn ic_arrow_up_down() -> str { "\u{e37d}" }

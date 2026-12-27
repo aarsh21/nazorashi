@@ -171,6 +171,31 @@ priv fn shelter(home: str, path: str) -> str needs { std.sys.Fs } {
     if (try std.sys.Fs.write_atomic(to, bytes)).is_ok() { to } else { path.clone() }
 }
 
+priv fn probe(move tag: Tag, program: str, args: Vec<str>) -> Rep needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Capture
+    std.sys.timeout(mut cmd, 3_000_000_000u64)
+    let said = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => return .Said { tag: move tag, ok: false, out: "", wrong: "The package check didn't finish: ${kind.message()}" }
+    }
+    match said.status {
+        std.sys.Exit.Code { code } => {
+            if code == 0 {
+                let out = said.stdout.clone()
+                .Said { tag: move tag, ok: !out.trim().is_empty(), out, wrong: "" }
+            } else if code == 100 {
+                .Said { tag: move tag, ok: false, out: "", wrong: "" }
+            } else {
+                let why = said.stderr.trim()
+                .Said { tag: move tag, ok: false, out: "", wrong: if why.is_empty() { "The package check stopped with code $code." } else { why.clone() } }
+            }
+        },
+        _ => .Said { tag: move tag, ok: false, out: "", wrong: "The package check stopped before it finished." },
+    }
+}
+
 priv fn open(move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Process } {
     let cmd = std.sys.command("setsid")
     std.sys.arg(mut cmd, "-f")
@@ -352,6 +377,7 @@ priv fn perform(dir: str, home: str, cache: str, curl: str, move req: Req, outbo
         },
         .Tool { tag, args } => tool(dir, move tag, args, outbox, bell),
         .Read { tag, path } => Rep.Said { tag: move tag, ok: true, out: read_note(path), wrong: "" },
+        .Probe { tag, program, args } => probe(move tag, program, args),
         .Open { tag, args } => open(move tag, args),
         .Add { tag, args, cover, hero } => {
             args[5] = shelter(home, cover)

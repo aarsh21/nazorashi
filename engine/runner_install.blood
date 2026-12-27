@@ -244,13 +244,24 @@ priv fn ri_run_checked(cmd: std.sys.Command, what: str) -> std.sys.Output needs 
     out
 }
 
+priv fn ri_release_trouble(code: u8, kind: str) -> str {
+    if code == 22u8 { "GitHub is busy right now. Try again in an hour." }
+    else { "GitHub couldn't be asked for the latest ${ri_label(kind)}. Check your connection." }
+}
+
+priv fn ri_exit_code(status: std.sys.Exit) -> u8 {
+    if status is std.sys.Exit.Code { code } { code } else { 0u8 }
+}
+
 priv fn ri_fetch_release(job: DownloadJob, kind: str, curl: str) -> RunnerRelease
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let label = ri_label(kind)
     let cmd = ri_api_command(curl, ri_release_url(kind))
-    let out = download_run(job, move cmd, "Looking up the latest $label release") catch {
-        EngineError { text } => fail EngineError { text: if text == STOPPED { text } else { "GitHub couldn't be asked for the latest $label. Check your connection." } }
+    let out = download_run_status(job, move cmd, "Looking up the latest $label release") catch {
+        EngineError { text } => fail EngineError { text: if text == STOPPED { text } else { ri_release_trouble(0u8, kind) } }
     }
+    let code = ri_exit_code(out.status)
+    if code != 0u8 { fail EngineError { text: ri_release_trouble(code, kind) } }
     if out.stdout.is_empty() || out.stdout.len() > RI_MAX_API_BYTES {
         fail EngineError { text: "The $label release information was empty or too large." }
     }

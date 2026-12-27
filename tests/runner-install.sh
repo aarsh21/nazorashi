@@ -32,6 +32,9 @@ while [ "$#" -gt 0 ]; do
         *) url="$1"; shift ;;
     esac
 done
+if [ -n "${RI_API_FAIL-}" ] && [ "$url" = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest" ]; then
+    exit "$RI_API_FAIL"
+fi
 case "$url" in
     https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest) /bin/cat "$RI_DIR/proton-release.json" ;;
     https://api.github.com/repos/GloriousEggroll/wine-ge-custom/releases/latest) /bin/cat "$RI_DIR/wine-release.json" ;;
@@ -153,6 +156,20 @@ done
 home="$work/home"
 data="$work/data"
 mkdir -p "$home" "$data"
+: > "$work/log"
+mkdir -p "$work/home-busy" "$work/data-busy"
+if HOME="$work/home-busy" XDG_DATA_HOME="$work/data-busy" RI_DIR="$work/fixtures" RI_LOG="$work/log" RI_API_FAIL=22 PATH="$work/bin" "$engine" runner-install ge-proton > "$work/out" 2> "$work/err"; then
+    echo "a refused release lookup should fail" >&2
+    exit 1
+fi
+test ! -s "$work/out"
+grep -Fq "GitHub is busy right now. Try again in an hour." "$work/err"
+if HOME="$work/home-busy" XDG_DATA_HOME="$work/data-busy" RI_DIR="$work/fixtures" RI_LOG="$work/log" RI_API_FAIL=6 PATH="$work/bin" "$engine" runner-install ge-proton > "$work/out" 2> "$work/err"; then
+    echo "a failed release lookup should fail" >&2
+    exit 1
+fi
+test ! -s "$work/out"
+grep -Fq "GitHub couldn't be asked for the latest GE-Proton. Check your connection." "$work/err"
 : > "$work/log"
 expect_ok ge-proton "$home" "$data"
 compat="$home/.local/share/Steam/compatibilitytools.d"

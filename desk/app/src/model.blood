@@ -60,6 +60,7 @@ pub struct Doctor {
     pub library: str = ""
     pub runners: Vec<Runner> = []
     pub umu: bool = false
+    pub umu_partial: u64 = 0
     pub idle: Vec<Runner> = []
     pub partial: u64 = 0
 }

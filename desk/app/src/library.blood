@@ -145,7 +145,7 @@ pub fn showing_continue(s: S) -> bool {
 }
 
 pub fn library_top(s: S) -> f32 {
-    GUTTER + if showing_continue(s) { LEAD + CONTINUE_GAP } else { 0.0 } + HEADLINE + HEADLINE_GAP
+    GUTTER + if showing_windows_strip(s) { windows_strip_height(s) + STRIP_GAP } else { 0.0 } + if showing_continue(s) { LEAD + CONTINUE_GAP } else { 0.0 } + HEADLINE + HEADLINE_GAP
 }
 
 priv fn continue_title_size(title: str, room: f32) -> f32 {
@@ -450,6 +450,10 @@ pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("library", ui.Box { h: .Fill }) { mut v =>
         v.col("content", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: GUTTER, right: GUTTER, bottom: 40.0 } }) { mut v =>
             let inside = s.wide - GUTTER * 2.0
+            if showing_windows_strip(s) {
+                windows_strip(s, inside, mut v, c)
+                v.spacer("strip-gap", .Fixed(1.0), .Fixed(STRIP_GAP))
+            }
             if showing_continue(s) {
                 if s.game() is .Some(g) {
                     continue_card(s, g, mut v, c, inside)

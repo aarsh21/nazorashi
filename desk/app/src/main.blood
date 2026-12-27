@@ -121,6 +121,10 @@ priv fn overlay_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
                 let items = page_menu_items(s)
                 menu(s, mut v, c, 252.0, items.view_of(), |i| .Overlay { msg: .Pick { at: i } })
             },
+            .Runners => {
+                let items = runner_menu(s)
+                menu(s, mut v, c, 300.0, items.view_of(), |i| .Overlay { msg: .Pick { at: i } })
+            },
         },
         .Dialog { dialog } => match dialog {
             .None => {},
@@ -129,6 +133,7 @@ priv fn overlay_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
                 let title = if s.game() is .Some(g) { "Remove ${g.title} from the library?" } else { "Remove this game from the library?" }
                 confirm_dialog(s, mut v, c, title, "No files are deleted. Its playtime and settings are forgotten.", "", "Cancel", "Remove from library", .Overlay { msg: .ConfirmRemove })
             },
+            .HowTo => howto_dialog(s, mut v, c),
         },
         .Sidebar => sidebar_layer(s, mut v, c),
     }
@@ -510,6 +515,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, art: std.sync.
                 pad_press(mut s, mut r, press)
                 fresh = true
             }
+            if controller_greeting(mut s) { fresh = true }
         }
         let scale: u64 = if s.settings.big_screen { BIG_SCALE } else { 1000 }
         if scale != s.scale {

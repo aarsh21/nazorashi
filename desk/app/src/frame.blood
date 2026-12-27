@@ -43,6 +43,7 @@ pub fn sidebar_focus_ids(s: S, drawer: bool) -> Vec<ui.Id> {
     for i in 0..names.len() { out.push(shelf.child("collection-$i")) }
     let recent = recent_five(s)
     for i in 0..recent.len() { out.push(shelf.child("recent-$i")) }
+    out.push(base.child("big_screen"))
     out.push(base.child("settings"))
     out
 }
@@ -184,6 +185,8 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink, drawer: bool) {
             }
             v.spacer("shelf-end", .Fixed(1.0), .Fixed(10.0))
         }
+        v.spacer("big-gap", .Fixed(1.0), .Fixed(2.0))
+        nav_row(mut v, c, "big_screen", ic_tv(), "Big screen", "", s.settings.big_screen, .Big)
         v.spacer("settings-gap", .Fixed(1.0), .Fixed(2.0))
         let settings_id = v.scope_id().child("settings")
         let look = v.style(ui.Style {
@@ -285,13 +288,6 @@ priv fn install_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
     ], at, |i| .Install { msg: .From { place: if i == 0 { .Computer } else if i == 1 { .Setup } else { .FitGirl } } })
 }
 
-priv fn settings_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let target = if s.dark() { "light" } else { "dark" }
-    let label = if s.dark() { "Use the light theme" } else { "Use the dark theme" }
-    let glyph = if s.dark() { ic_sun() } else { ic_moon() }
-    icon_button(mut v, c, "theme", glyph, label, .Quiet, .Regular, .Theme { name: target })
-}
-
 pub fn top_bar(s: S, mut v: ui.View<Msg>, c: Ink) {
     let side_hidden = !s.beside
     v.col("top", ui.Box { w: .Fill, h: .Fixed(BAR) }) { mut v =>
@@ -318,7 +314,7 @@ pub fn top_bar(s: S, mut v: ui.View<Msg>, c: Ink) {
                     .Library => library_actions(s, mut v, c),
                     .Page => page_actions(s, mut v, c),
                     .Install => install_actions(s, mut v, c),
-                    .Settings => settings_actions(s, mut v, c),
+                    .Settings => {},
                 }
             }
         }

@@ -1,18 +1,27 @@
 namespace desk
 
-const NAV: f32 = 180.0
 const SPLIT: f32 = 860.0
 const ROWS: f32 = 720.0
+const NAV: f32 = 180.0
 const RELEASES: str = "https://github.com/aarsh21/nozarashi/releases/latest"
+pub const STRIP_GAP: f32 = 16.0
 
 @derive(Copy, Eq)
-pub enum Shelf { Look, Library, Playing, Windows, Downloads, Updates, About }
+pub enum Shelf { General, Playing, Windows, Privacy, Updates }
 
 @derive(Copy, Eq)
 pub enum UpStep { Idle, Local, Auto, Check, Stage, Keep, Apply }
 
+@derive(Copy, Eq)
+pub enum PkgState { Present, Missing, Failed }
+
 pub enum SetMsg {
     Show { shelf: Shelf }
+    Land { shelf: Shelf, row: str, advanced: bool }
+    Advanced { shelf: Shelf }
+    Folder { path: str }
+    Copy
+    Page
     Step { by: i64 }
     Automatic
     Renew
@@ -33,6 +42,7 @@ pub enum SetTag {
     Built
     Halted { kind: str }
     Seen { kind: str }
+    Package { key: str }
 }
 
 @derive(std.Json, Eq)
@@ -66,7 +76,7 @@ pub struct UpReport {
 }
 
 pub struct PrefState {
-    pub shelf: Shelf = .Look
+    pub shelf: Shelf = .General
     pub tools: Set<str> = Set.new()
     pub report: UpReport = UpReport {}
     pub known: bool = false
@@ -80,27 +90,382 @@ pub struct PrefState {
     pub unbuilt: str = ""
     pub custom: bool = false
     pub amount: str = ""
+    pub adv: Option<Shelf> = .None
+    pub distro: str = ""
+    pub pkg: Map<str, PkgState> = Map.new()
+    pub how: str = ""
+    pub how_copied: bool = false
+    pub ready_stopped: bool = false
+    pub ready_wait: bool = false
 }
 
-priv fn shelf_name(shelf: Shelf) -> str {
-    match shelf {
-        .Look => "Appearance",
-        .Library => "Library",
-        .Playing => "Playing",
-        .Windows => "Windows games",
-        .Downloads => "Downloads",
-        .Updates => "Updates",
-        .About => "About",
+pub struct ToolPlan {
+    pub key: str
+    pub program: str
+    pub package: str
+    pub title: str
+    pub what: str
+    pub page: str
+    pub glyph: str
+}
+
+pub struct PackageProbe {
+    pub program: str
+    pub args: Vec<str>
+}
+
+pub fn tool_plan(key: str) -> ToolPlan {
+    match key {
+        "gamemode" => ToolPlan {
+            key: "gamemode", program: "gamemoderun", package: "gamemode", title: "Boost performance",
+            what: "GameMode asks the computer to put the game first while you play.",
+            page: "https://github.com/FeralInteractive/gamemode", glyph: ic_zap(),
+        },
+        "mangohud" => ToolPlan {
+            key: "mangohud", program: "mangohud", package: "mangohud", title: "Show frame rate and temperatures",
+            what: "MangoHud shows the frame rate and temperatures in a corner of the screen while you play.",
+            page: "https://github.com/flightlessmango/MangoHud", glyph: ic_gauge(),
+        },
+        "gamescope" => ToolPlan {
+            key: "gamescope", program: "gamescope", package: "gamescope", title: "Give every game a screen of its own",
+            what: "Gamescope runs a game in a screen of its own, so you can fix the wrong size or screen.",
+            page: "https://github.com/ValveSoftware/gamescope", glyph: ic_monitor(),
+        },
+        _ => ToolPlan {
+            key: key.clone(), program: "", package: "", title: "Tool", what: "", page: "", glyph: "",
+        },
     }
 }
 
-priv fn shelves() -> [Shelf; 7] { [.Look, .Library, .Playing, .Windows, .Downloads, .Updates, .About] }
+priv fn release_quotes(raw: str) -> str {
+    let value = raw.trim()
+    if value.len() >= 2u64 && value.starts_with("\"") && value.ends_with("\"") {
+        return value[1u64..value.len() - 1u64].clone()
+    }
+    if value.len() >= 2u64 && value.starts_with("'") && value.ends_with("'") {
+        return value[1u64..value.len() - 1u64].clone()
+    }
+    value.clone()
+}
+
+pub fn os_release_field(text: str, key: str) -> str {
+    for line in text.lines() {
+        let row = line.trim()
+        if row.starts_with("$key=") { return release_quotes(row[key.len() + 1u64..row.len()].clone()) }
+    }
+    ""
+}
+
+priv fn os_release_has(text: str, key: str) -> bool {
+    for line in text.lines() {
+        if line.trim().starts_with("$key=") { return true }
+    }
+    false
+}
+
+priv fn family_id(token: str) -> str {
+    match token {
+        "debian" | "ubuntu" => "debian",
+        "arch" => "arch",
+        "fedora" => "fedora",
+        "opensuse" | "opensuse-leap" | "opensuse-tumbleweed" => "suse",
+        _ => "",
+    }
+}
+
+priv fn unsupported_system(token: str) -> bool {
+    match token {
+        "steamos" | "bazzite" | "silverblue" | "kinoite" | "sericea" | "onyx" | "coreos" => true,
+        "rhel" | "centos" | "rocky" | "almalinux" | "ol" | "oracle" | "scientific" | "scientificlinux" | "clearos" | "eurolinux" => true,
+        _ => false,
+    }
+}
+
+pub fn distro_family(os_release: str) -> str {
+    if os_release_has(os_release, "OSTREE_VERSION") { return "" }
+    let id = fold(os_release_field(os_release, "ID"))
+    let variant = fold(os_release_field(os_release, "VARIANT_ID"))
+    if unsupported_system(id) || unsupported_system(variant) { return "" }
+    let direct = family_id(id)
+    if !direct.is_empty() { return direct }
+    let like = fold(os_release_field(os_release, "ID_LIKE"))
+    for token in like.split(" ") {
+        if !token.is_empty() && unsupported_system(token) { return "" }
+    }
+    for token in like.split(" ") {
+        if token.is_empty() { continue }
+        let found = family_id(token)
+        if !found.is_empty() { return found }
+    }
+    ""
+}
+
+pub fn package_name(family: str, key: str) -> str {
+    match family {
+        "debian" | "arch" | "fedora" | "suse" => tool_plan(key).package,
+        _ => "",
+    }
+}
+
+pub fn install_command(family: str, key: str) -> str {
+    let pkg = package_name(family, key)
+    if pkg.is_empty() { return "" }
+    match family {
+        "debian" => "sudo apt install $pkg",
+        "arch" => "sudo pacman -S $pkg",
+        "fedora" => "sudo dnf install $pkg",
+        "suse" => "sudo zypper install $pkg",
+        _ => "",
+    }
+}
+
+priv fn probe_plan(program: str, fixed: [str], pkg: str) -> PackageProbe {
+    let args: Vec<str> = []
+    for one in fixed { args.push(one.clone()) }
+    args.push(pkg.clone())
+    PackageProbe { program: program.clone(), args }
+}
+
+pub fn package_probe(family: str, key: str) -> Option<PackageProbe> {
+    if family != "debian" { return .None }
+    let pkg = package_name(family, key)
+    if pkg.is_empty() { return .None }
+    .Some(probe_plan("apt-cache", ["show", "--no-all-versions"], pkg))
+}
+
+pub fn tool_command(s: S, key: str) -> str {
+    if s.prefs.distro.is_empty() { return "" }
+    if s.prefs.distro == "debian" {
+        let .Some(state) = s.prefs.pkg.lookup(key) else { return "" }
+        if !(state is .Present) { return "" }
+    }
+    install_command(s.prefs.distro, key)
+}
+
+pub fn package_checking(s: S, key: str) -> bool {
+    s.prefs.distro == "debian" && s.prefs.pkg.lookup(key).is_none()
+}
+
+pub fn howto_open(mut s: S, move key: str) {
+    s.prefs.how = key
+    s.prefs.how_copied = false
+    let wanted = s.prefs.how.clone()
+    let _ = s.prefs.pkg.remove(wanted.clone())
+    if package_probe(s.prefs.distro, wanted) is .Some(probe) {
+        s.ask(.Probe {
+            tag: .Settings { tag: .Package { key: wanted } },
+            program: probe.program.clone(), args: probe.args.clone(),
+        })
+    }
+}
+
+test "os-release finds the distribution family and its package commands" {
+    let debian = "NAME=\"Debian GNU/Linux\"\nID=debian\nVERSION_ID=\"13\"\n"
+    let mint = "NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"
+    let fedora = "NAME=\"Fedora Linux\"\nID=fedora\n"
+    let arch = "NAME=\"Arch Linux\"\nID=arch\nID_LIKE=archlinux\n"
+    let nix = "NAME=\"NixOS\"\nID=nixos\n"
+    assert os_release_field(debian, "ID") == "debian" && os_release_field(debian, "VERSION_ID") == "13"
+    assert distro_family(debian) == "debian" && distro_family(mint) == "debian"
+    assert distro_family(fedora) == "fedora" && distro_family(arch) == "arch" && distro_family(nix).is_empty()
+    assert install_command("debian", "mangohud") == "sudo apt install mangohud"
+    assert install_command("arch", "gamescope") == "sudo pacman -S gamescope"
+    assert install_command("fedora", "gamemode") == "sudo dnf install gamemode"
+    assert install_command("suse", "mangohud") == "sudo zypper install mangohud"
+    assert install_command("gentoo", "mangohud").is_empty()
+    assert install_command("nixos", "mangohud").is_empty() && install_command("debian", "unknown").is_empty()
+    let probe = package_probe("debian", "gamescope") ?? PackageProbe { program: "", args: [] }
+    assert probe.program == "apt-cache" && probe.args == ["show", "--no-all-versions", "gamescope"]
+    assert package_probe("arch", "gamescope").is_none()
+}
+
+test "package help keeps only checked tables and unsupported systems link out" {
+    let debian = "NAME=\"Debian GNU/Linux\"\nID=debian\n"
+    let ubuntu = "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n"
+    let arch = "NAME=\"Arch Linux\"\nID=arch\n"
+    let fedora = "NAME=\"Fedora Linux\"\nID=fedora\n"
+    let leap = "NAME=\"openSUSE Leap\"\nID=opensuse-leap\nID_LIKE=\"opensuse suse\"\n"
+    let tumble = "NAME=\"openSUSE Tumbleweed\"\nID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n"
+    let steamos = "NAME=\"SteamOS\"\nID=steamos\nID_LIKE=arch\n"
+    let bazzite = "NAME=\"Bazzite\"\nID=bazzite\nID_LIKE=fedora\n"
+    let silverblue = "NAME=\"Fedora Linux\"\nID=fedora\nVARIANT_ID=silverblue\nOSTREE_VERSION=42\n"
+    let ostree = "NAME=\"Arch Linux\"\nID=arch\nOSTREE_VERSION=2025\n"
+    let rhel = "NAME=\"Red Hat Enterprise Linux\"\nID=rhel\nID_LIKE=fedora\n"
+    let rocky = "NAME=\"Rocky Linux\"\nID=rocky\nID_LIKE=\"rhel centos fedora\"\n"
+    assert distro_family(debian) == "debian" && distro_family(ubuntu) == "debian"
+    assert distro_family(arch) == "arch" && distro_family(fedora) == "fedora"
+    assert distro_family(leap) == "suse" && distro_family(tumble) == "suse"
+    for bad in [steamos, bazzite, silverblue, ostree, rhel, rocky] {
+        assert distro_family(bad).is_empty()
+    }
+    for key in ["gamemode", "mangohud", "gamescope"] {
+        assert package_name("debian", key) == key && package_name("arch", key) == key
+        assert package_name("fedora", key) == key && package_name("suse", key) == key
+        assert install_command("debian", key) == "sudo apt install $key"
+        assert install_command("arch", key) == "sudo pacman -S $key"
+        assert install_command("fedora", key) == "sudo dnf install $key"
+        assert install_command("suse", key) == "sudo zypper install $key"
+    }
+    assert install_command("gentoo", "mangohud").is_empty() && install_command("void", "mangohud").is_empty()
+    assert install_command("alpine", "gamemode").is_empty() && install_command("arch", "unknown").is_empty()
+    assert package_probe("arch", "gamescope").is_none() && package_probe("fedora", "mangohud").is_none()
+    assert package_probe("suse", "gamemode").is_none() && package_probe("", "gamemode").is_none()
+    let probe = package_probe("debian", "gamescope") ?? PackageProbe { program: "", args: [] }
+    assert probe.program == "apt-cache" && probe.args == ["show", "--no-all-versions", "gamescope"]
+    let idle = S {}
+    provide { std.sys.SystemEnv, std.sys.SystemFs } { settings_start(mut idle) }
+    let probes: u64 = 0
+    for req in idle.out { if req is .Probe { probes += 1 } }
+    assert probes == 0
+}
+
+test "package checks start with the dialog and keep failures apart from missing" {
+    let s = S {}
+    s.prefs.distro = "debian"
+    howto_open(mut s, "mangohud")
+    let probes: u64 = 0
+    for req in s.out { if req is .Probe { probes += 1 } }
+    assert probes == 1 && package_checking(s, "mangohud") && tool_command(s, "mangohud").is_empty()
+    settings_answer(mut s, .Package { key: "mangohud" }, false, "", "timed out")
+    assert s.prefs.pkg.lookup("mangohud") is .Some(.Failed) && !package_checking(s, "mangohud")
+    assert tool_command(s, "mangohud").is_empty()
+    howto_open(mut s, "mangohud")
+    settings_answer(mut s, .Package { key: "mangohud" }, false, "", "")
+    assert s.prefs.pkg.lookup("mangohud") is .Some(.Missing) && tool_command(s, "mangohud").is_empty()
+    howto_open(mut s, "mangohud")
+    settings_answer(mut s, .Package { key: "mangohud" }, true, "Package: mangohud\n", "")
+    assert s.prefs.pkg.lookup("mangohud") is .Some(.Present)
+    assert tool_command(s, "mangohud") == "sudo apt install mangohud"
+    let arch = S {}
+    arch.prefs.distro = "arch"
+    howto_open(mut arch, "mangohud")
+    let arch_probes: u64 = 0
+    for req in arch.out { if req is .Probe { arch_probes += 1 } }
+    assert arch_probes == 0 && !package_checking(arch, "mangohud")
+    assert tool_command(arch, "mangohud") == "sudo pacman -S mangohud"
+    let unknown = S {}
+    howto_open(mut unknown, "mangohud")
+    assert tool_command(unknown, "mangohud").is_empty()
+}
+
+pub fn windows_program(g: Game) -> bool { fold(g.path).ends_with(".exe") || !g.prefix.is_empty() }
+
+pub fn started_by_steam(s: S, g: Game) -> bool {
+    g.source == "Steam" && !g.appid.is_empty() && g.launch.trim().is_empty() && s.settings.runner.is_empty()
+}
+
+pub fn windows_game_needs_support(s: S, g: Game) -> bool { windows_program(g) && !started_by_steam(s, g) }
+
+priv fn has_windows_game_needing_support(s: S) -> bool {
+    for g in s.games { if windows_game_needs_support(s, g) { return true } }
+    false
+}
+
+pub fn has_runner_now(s: S) -> bool {
+    s.doctor_known && !s.doctor.runners.is_empty()
+}
+
+pub fn chosen_runner_missing(s: S) -> bool {
+    if s.settings.runner.is_empty() || !s.doctor_known { return false }
+    let want = fold(s.settings.runner)
+    if want == "system" {
+        for one in s.doctor.runners { if one.kind == "wine" { return false } }
+        for one in s.doctor.idle { if one.kind == "wine" { return false } }
+        return true
+    }
+    for one in s.doctor.runners {
+        if fold(one.path) == want || fold(one.name) == want { return false }
+    }
+    for one in s.doctor.idle {
+        if fold(one.path) == want || fold(one.name) == want { return false }
+    }
+    true
+}
+
+pub fn windows_ready(s: S) -> bool { s.doctor_known && has_runner_now(s) }
+
+pub fn has_proton(s: S) -> bool {
+    for one in s.doctor.runners { if one.kind == "proton" { return true } }
+    for one in s.doctor.idle { if one.kind == "proton" { return true } }
+    false
+}
+
+pub fn windows_offer(s: S) -> bool {
+    if !s.loaded || !s.fail.is_empty() || s.is_bare() { return false }
+    if !has_windows_game_needing_support(s) { return false }
+    if s.prefs.build.on || s.prefs.ready_wait { return true }
+    if !s.prefs.unbuilt.is_empty() { return true }
+    if s.prefs.ready_stopped && !windows_ready(s) { return true }
+    s.doctor_known && !windows_ready(s)
+}
+
+pub fn showing_windows_strip(s: S) -> bool { showing_continue(s) && windows_offer(s) }
+
+test "windows readiness counts only a runner that can start a game now" {
+    let s = S { loaded: true, doctor_known: true }
+    s.games = [Game {
+        id: "w", title: "Windows Game", path: "/home/a/Games/Game/game.exe", prefix: "/home/a/.wine",
+        favorite: false, last_played: 9, play_seconds: 60, cover: "", source: "Folder",
+    }]
+    s.order = [0u64]
+    s.selected = "w"
+    assert windows_program(s.games[0]) && windows_game_needs_support(s, s.games[0])
+    assert !windows_ready(s) && windows_offer(s)
+    s.doctor.idle = [Runner { name: "GE-Proton10-26", path: "/p/GE-Proton10-26/proton", kind: "proton" }]
+    assert !windows_ready(s) && windows_offer(s)
+    s.doctor.umu = true
+    s.doctor.runners = [Runner { name: "GE-Proton10-26", path: "/p/GE-Proton10-26/proton", kind: "proton" }]
+    assert windows_ready(s) && !windows_offer(s)
+    s.settings.runner = "/missing/runner"
+    assert windows_ready(s) && !windows_offer(s)
+    s.settings.runner = ""
+    s.games[0].source = "Steam"
+    s.games[0].appid = "7"
+    assert !windows_game_needs_support(s, s.games[0]) && !windows_offer(s)
+    s.games[0].path = "/games/native.sh"
+    s.games[0].prefix = ""
+    assert !windows_program(s.games[0])
+}
+
+test "a missing chosen compatibility tool falls back to Automatic" {
+    let s = S { loaded: true, doctor_known: true }
+    s.games = [Game {
+        id: "w", title: "Windows Game", path: "/home/a/Games/Game/game.exe", prefix: "/home/a/.wine",
+        favorite: false, last_played: 9, play_seconds: 60, cover: "", source: "Folder",
+    }]
+    s.order = [0u64]
+    s.selected = "w"
+    s.doctor.runners = [Runner { name: "System Wine", path: "/usr/bin/wine", kind: "wine" }]
+    s.settings.runner = "/gone/GE-Proton9/proton"
+    assert windows_ready(s) && !windows_offer(s) && windows_state(s) == "ready"
+    assert chosen_runner_missing(s) && runner_label(s) == "Automatic"
+    let menu = runner_menu(s)
+    assert !menu.is_empty() && menu[0].key == "" && menu[0].text == "Automatic" && menu[0].checked && !menu[0].disabled
+    let shows_missing = false
+    for item in menu { if item.disabled && item.text.contains("missing") { shows_missing = true } }
+    assert shows_missing
+    s.settings.runner = ""
+    assert windows_ready(s) && !chosen_runner_missing(s)
+    s.settings.runner = "/gone/GE-Proton9/proton"
+    s.doctor.runners = []
+    assert !windows_ready(s) && windows_state(s) == "offer" && windows_offer(s)
+}
+
+pub fn busy(s: S) -> str {
+    if !s.install.running.is_empty() { return "A setup is running. Finish it to restart." }
+    if s.install.total > 0 { return "Games are being added. Wait for them to finish." }
+    if s.prefs.build.on { return "Windows games are being set up. Wait or stop to restart." }
+    if s.prefs.fetch.on && s.prefs.step == .Stage { return "An update is downloading. Wait for it to finish." }
+    if s.fit.job == .Starting || s.fit.job == .Downloading { return "A game is downloading. Pause it to restart." }
+    ""
+}
 
 pub fn settings_start(mut s: S) needs { std.sys.Env, std.sys.Fs } {
     for name in ["gamemoderun", "mangohud", "gamescope"] {
         if std.sys.which(name, std.sys.WhichMode.BinaryOnly).is_some() { let _ = s.prefs.tools.insert("$name") }
     }
     s.prefs.home = data_dir()
+    s.prefs.distro = distro_family(read_note("/etc/os-release"))
     renew(mut s, .Local)
 }
 
@@ -134,32 +499,49 @@ priv fn held(s: S) -> str {
     busy(s)
 }
 
-pub fn busy(s: S) -> str {
-    if !s.install.running.is_empty() { return "A setup is running. Finish it to restart." }
-    if s.install.total > 0 { return "Games are being added. Wait for them to finish." }
-    if s.prefs.build.on { return "Windows tools are being installed. Wait or stop the download to restart." }
-    if s.prefs.fetch.on && s.prefs.step == .Stage { return "An update is downloading. Wait for it to finish." }
-    if s.fit.job == .Starting || s.fit.job == .Downloading { return "A game is downloading. Pause it to restart." }
-    ""
-}
-
 pub fn settings_update(mut s: S, move msg: SetMsg) {
     match move msg {
         .Show { shelf } => {
             s.prefs.shelf = shelf
+            s.prefs.adv = .None
             if shelf == .Windows { s.tool(.Doctor, ["engine", "doctor"]) }
             s.scroll_to = .Some(0.0)
+        },
+        .Land { shelf, row, advanced } => {
+            s.prefs.shelf = shelf
+            s.prefs.adv = if advanced { .Some(shelf) } else { .None }
+            if shelf == .Windows && !s.doctor_known { s.tool(.Doctor, ["engine", "doctor"]) }
+            s.scroll_to = .Some(land_scroll(shelf, row))
+        },
+        .Advanced { shelf } => {
+            if s.prefs.adv == .Some(shelf) { s.prefs.adv = .None } else { s.prefs.adv = .Some(shelf) }
+        },
+        .Folder { path } => if !path.is_empty() {
+            s.ask(.Open { tag: .Quiet { why: "The folder couldn't be opened" }, args: ["xdg-open", path] })
+        },
+        .Copy => {
+            let command = tool_command(s, s.prefs.how.clone())
+            if !command.is_empty() {
+                s.copy = command
+                s.prefs.how_copied = true
+            }
+        },
+        .Page => {
+            let plan = tool_plan(s.prefs.how)
+            if !plan.page.is_empty() {
+                s.ask(.Open { tag: .Quiet { why: "The tool's page couldn't be opened" }, args: ["xdg-open", plan.page] })
+            }
         },
         .Step { by } => {
             let all = shelves()
             let at: i64 = 0
-            for i in 0..7u64 { if all[i] == s.prefs.shelf { at = i.to_i64() + by } }
-            if at >= 0 && at < 7 { settings_update(mut s, .Show { shelf: all[at.to_u64()] }) }
+            for i in 0..5u64 { if all[i] == s.prefs.shelf { at = i.to_i64() + by } }
+            if at >= 0 && at < 5 { settings_update(mut s, .Show { shelf: all[at.to_u64()] }) }
         },
         .Automatic => if s.prefs.known { renew(mut s, .Keep) },
         .Renew => {
             let r = s.prefs.report.clone()
-            if r.latest.is_empty() { renew(mut s, .Check) }
+            if r.latest.is_empty() || r.checked == 0 { renew(mut s, .Check) }
             else if r.managed { s.ask(.Open { tag: .Settings { tag: .Paged }, args: ["xdg-open", RELEASES] }) }
             else if !r.ready { renew(mut s, .Stage) }
             else if held(s).is_empty() { renew(mut s, .Apply) }
@@ -179,6 +561,8 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
         .Build { proton } => if !s.prefs.build.on {
             s.prefs.build = Fetch { on: true }
             s.prefs.unbuilt = ""
+            s.prefs.ready_stopped = false
+            s.prefs.ready_wait = true
             if proton && s.doctor.umu { s.tool(.Settings { tag: .Built }, ["engine", "runner-install", "ge-proton"]) }
             else { s.tool(.Settings { tag: .Umu { proton } }, ["engine", "runner-install", "umu"]) }
         },
@@ -201,6 +585,19 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
     }
 }
 
+priv fn land_scroll(shelf: Shelf, row: str) -> f32 {
+    match shelf {
+        .Playing => if row == "gamescope" { 160.0 } else { 0.0 },
+        .Windows => if row == "compatibility" || row == "own_prefix" { 160.0 } else { 0.0 },
+        .Updates => match row {
+            "version" | "library" | "artwork" => 140.0,
+            "speed_limit" => 230.0,
+            _ => 0.0,
+        },
+        _ => 0.0,
+    }
+}
+
 priv fn limit_to(mut s: S, bytes: u64) {
     s.settings.download_limit = if bytes == 0 { .Null } else { .Number { value: std.json.Number { text: "$bytes" } } }
     s.keep_settings()
@@ -211,14 +608,14 @@ priv fn limit_from(text: str) -> Option<u64> {
     if amount >= 0.01 && amount <= 10000.0 { .Some((amount * 1000000.0 + 0.5).to_u64()) } else { .None }
 }
 
-priv fn limit_words(bytes: u64) -> str {
+pub fn short_limit(bytes: u64) -> str {
     let cents = (bytes + 5000) / 10000
     let rest = cents % 100
     if rest == 0 { return "${cents / 100}" }
     if rest % 10 == 0 { "${cents / 100}.${rest / 10}" } else { "${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest" }
 }
 
-priv fn speed_words(bytes: u64) -> str {
+pub fn speed_words(bytes: u64) -> str {
     if bytes < 1_000_000 { return "${bytes / 1000} kB/s" }
     if bytes < 10_000_000 { "${bytes / 1_000_000}.${bytes / 100_000 % 10} MB/s" } else { "${bytes / 1_000_000} MB/s" }
 }
@@ -226,7 +623,7 @@ priv fn speed_words(bytes: u64) -> str {
 test "speed limits read and write as megabytes a second" {
     assert limit_from("2.5") == .Some(2500000) && limit_from(" 0,05 ") == .Some(50000) && limit_from("0.01") == .Some(10000) && limit_from("10000") == .Some(10000000000)
     for bad in ["", "0", "-1", "fast", "0.009", "10001", "nan", "inf"] { assert limit_from(bad) is .None }
-    assert limit_words(2500000) == "2.5" && limit_words(20000000) == "20" && limit_words(50000) == "0.05" && limit_words(1230000) == "1.23"
+    assert short_limit(2500000) == "2.5" && short_limit(20000000) == "20" && short_limit(50000) == "0.05" && short_limit(1230000) == "1.23"
     assert speed_words(999999) == "999 kB/s" && speed_words(4850000) == "4.8 MB/s" && speed_words(48500000) == "48 MB/s"
 }
 
@@ -249,29 +646,94 @@ priv fn trouble(step: UpStep) -> str {
     }
 }
 
+priv fn build_trouble(wrong: str) -> str {
+    let why = last_line(wrong)
+    if why.is_empty() { return "The download didn't finish. Check your connection, then try again." }
+    let low = fold(why.clone())
+    if low.contains("not installed") || low.contains("missing") && low.contains("program") {
+        return "A program needed to download or unpack Windows support is missing. Install curl, bsdtar and sha256sum, then try again."
+    }
+    if low.contains("couldn't be reached") || low.contains("couldn't be asked") || low.contains("interrupted") || low.contains("stalled") || low.contains("secure connection") {
+        return "The download couldn't connect to the internet. Check your connection, then try again."
+    }
+    if low.contains("checksum") || low.contains("damaged") || low.contains("verification") || low.contains("not match") {
+        return "The download was damaged or didn't match its checksum. Try again to get a fresh copy."
+    }
+    if low.contains("free space") || low.contains("couldn't be unpacked") || low.contains("no room") {
+        return "There wasn't enough free space to unpack Windows support. Free some space, then try again."
+    }
+    if low.contains("permission") || low.contains("cannot prepare") || low.contains("cannot create") || low.contains("cannot publish") || low.contains("cannot save") || low.contains("cannot write") {
+        return "Nozarashi couldn't save files in your home folder. Check its permissions and free space, then try again."
+    }
+    if low.contains("already installed") { return "This Windows support version is already installed." }
+    if why.ends_with(".") { why.clone() } else { "$why." }
+}
+
+test "build failures are explained in plain words" {
+    assert build_trouble("The download server couldn't be reached. Check your connection.").contains("then try again")
+    assert build_trouble("curl is not installed. Install curl and try again.").contains("program needed")
+    assert build_trouble("The downloaded file failed checksum verification.").contains("damaged")
+    assert build_trouble("The download couldn't be written. Check the free space on your disk.").contains("then try again")
+    assert build_trouble("GitHub is busy right now. Try again in an hour.") == "GitHub is busy right now. Try again in an hour."
+    assert build_trouble("").contains("didn't finish")
+    assert build_trouble("GitHub said no") == "GitHub said no."
+}
+
 pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: str) {
     match move tag {
         .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nozarashi and open it again." },
         .Paged => if !ok { s.say("The release page couldn't be opened", true) },
+        .Package { key } => {
+            let state: PkgState = if ok && !out.trim().is_empty() {
+                .Present
+            } else if wrong.trim().is_empty() {
+                .Missing
+            } else {
+                .Failed
+            }
+            s.prefs.pkg.insert(key, state)
+        },
         .Umu { proton } => {
             let stopped = s.prefs.build.stopping
             s.prefs.build = Fetch {}
             s.tool(.Doctor, ["engine", "doctor"])
+            s.prefs.ready_wait = true
             if ok {
                 s.doctor.umu = true
-                if proton && !stopped { settings_update(mut s, .Build { proton: true }) }
-                else {
-                    s.say("umu-launcher is ready", false)
-                    if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
+                if proton && !stopped && !has_proton(s) {
+                    settings_update(mut s, .Build { proton: true })
+                } else {
+                    s.prefs.unbuilt = ""
+                    s.prefs.ready_stopped = false
+                    if !proton { s.say("umu-launcher is ready", false) }
                 }
-            } else if !stopped { s.prefs.unbuilt = last_line(wrong) }
+            } else if stopped {
+                s.prefs.unbuilt = ""
+                s.prefs.ready_stopped = true
+            } else {
+                s.prefs.unbuilt = build_trouble(wrong)
+                s.prefs.ready_stopped = false
+            }
         },
         .Built => {
+            let stopped = s.prefs.build.stopping
             s.prefs.build = Fetch {}
             s.tool(.Doctor, ["engine", "doctor"])
-            if ok { s.say("${base_name(parent_of(out.trim()))} is installed", false) }
-            else if wrong.contains("already installed") { s.say("You already have the latest GE-Proton", false) }
-            else { s.prefs.unbuilt = last_line(wrong) }
+            s.prefs.ready_wait = true
+            if ok {
+                s.prefs.unbuilt = ""
+                s.prefs.ready_stopped = false
+            } else if stopped {
+                s.prefs.unbuilt = ""
+                s.prefs.ready_stopped = true
+            } else if wrong.contains("already installed") {
+                s.prefs.unbuilt = ""
+                s.prefs.ready_stopped = false
+                s.say("You already have the latest GE-Proton", false)
+            } else {
+                s.prefs.unbuilt = build_trouble(wrong)
+                s.prefs.ready_stopped = false
+            }
             if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
         },
         .Halted { kind } => if !ok {
@@ -310,23 +772,33 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
     }
 }
 
+priv fn shelves() -> [Shelf; 5] { [.General, .Playing, .Windows, .Privacy, .Updates] }
+
+priv fn shelf_name(shelf: Shelf) -> str {
+    match shelf {
+        .General => "General",
+        .Playing => "Playing",
+        .Windows => "Windows games",
+        .Privacy => "Privacy",
+        .Updates => "Updates",
+    }
+}
+
+priv fn shelf_icon(shelf: Shelf) -> str {
+    match shelf {
+        .General => ic_palette(),
+        .Playing => ic_gamepad_2(),
+        .Windows => ic_app_window(),
+        .Privacy => ic_shield(),
+        .Updates => ic_refresh_cw(),
+    }
+}
+
 priv fn split(s: S) -> bool { s.wide >= SPLIT }
 
 priv fn row_width(s: S) -> f32 {
     let free = s.wide - GUTTER * 2.0 - if split(s) { NAV + 36.0 } else { 0.0 }
     std.num.min(free, ROWS)
-}
-
-priv fn shelf_icon(shelf: Shelf) -> str {
-    match shelf {
-        .Look => ic_palette(),
-        .Library => ic_shield(),
-        .Playing => ic_gamepad_2(),
-        .Windows => ic_app_window(),
-        .Downloads => ic_download(),
-        .Updates => ic_refresh_cw(),
-        .About => ic_info(),
-    }
 }
 
 priv fn shelf_link(s: S, mut v: ui.View<Msg>, c: Ink, shelf: Shelf, wide: bool) {
@@ -354,16 +826,52 @@ priv fn shelf_link(s: S, mut v: ui.View<Msg>, c: Ink, shelf: Shelf, wide: bool) 
 
 priv fn section(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, body: |mut ui.View<Msg>| -> ()) {
     v.col(key, ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-        let head = v.col("head", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        if !title.is_empty() {
             let said = v.style(fitting(title, words(13.5, SEMIBOLD, c.ink)))
             v.text_box("title", title, .Fill, .Hug, said)
         }
-        let _ = head
         if !note.is_empty() {
             let hint = v.style(fitting(note, words(13.0, REGULAR, c.soft)))
             v.text_box("note", note, .Fill, .Hug, hint)
         }
         group(mut v, c, "items") { mut v => body(mut v) }
+    }
+}
+
+priv fn advanced_section(s: S, shelf: Shelf, mut v: ui.View<Msg>, c: Ink, body: |mut ui.View<Msg>| -> ()) {
+    let open = s.prefs.adv == .Some(shelf)
+    v.col("adv-sec", ui.Box { w: .Fill }) { mut v =>
+        group(mut v, c, "items") { mut v =>
+            group_row(mut v, c, "adv", true) { mut v =>
+                v.on_click(.Settings { msg: .Advanced { shelf } })
+                v.describe(if open { ui.EXPANDED } else { 0 }, "")
+                let icon = v.style(icon_look(c, 18.0, c.soft))
+                v.text_box("icon", ic_sliders_horizontal(), .Fixed(18.0), .Hug, icon)
+                v.decorative()
+                row_words(mut v, c, "Advanced", "Most people never need to change these.", REGULAR)
+                let chev = v.style(icon_look(c, 16.0, c.soft))
+                v.text_box("chevron", if open { ic_chevron_down() } else { ic_chevron_right() }, .Fixed(16.0), .Hug, chev)
+                v.decorative()
+            }
+            if open { body(mut v) }
+        }
+    }
+}
+
+priv fn advanced_row(mut v: ui.View<Msg>, c: Ink, key: str, body: |mut ui.View<Msg>| -> ()) {
+    group_row(mut v, c, key, false) { mut v =>
+        v.spacer("lead", .Fixed(18.0), .Fixed(1.0))
+        body(mut v)
+    }
+}
+
+priv fn advanced_switch_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, flag: str) {
+    group_row(mut v, c, key, false) { mut v =>
+        v.on_click(.Flag { name: flag.clone() })
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_SWITCH)
+        v.spacer("lead", .Fixed(18.0), .Fixed(1.0))
+        row_words(mut v, c, title, note, REGULAR)
+        switch_mark(mut v, c, "switch", on)
     }
 }
 
@@ -383,36 +891,37 @@ priv fn row_words(mut v: ui.View<Msg>, c: Ink, title: str, note: str, face: u8) 
     }
 }
 
-priv fn icon_box(mut v: ui.View<Msg>, c: Ink, glyph: str, on: bool) {
+priv fn row_words_colored(mut v: ui.View<Msg>, c: Ink, title: str, note: str, color: ui.Color) {
+    v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+        v.text_box("title", title, .Fill, .Hug, name)
+        if !note.is_empty() {
+            let hint = v.style(fitting(note, words(13.0, REGULAR, color)))
+            v.text_box("note", note, .Fill, .Hug, hint)
+        }
+    }
+}
+
+priv fn icon_box(mut v: ui.View<Msg>, c: Ink, glyph: str) {
     if glyph.is_empty() { return }
-    let icon = v.style(icon_look(c, 18.0, if on { c.ink } else { c.soft }))
+    let icon = v.style(icon_look(c, 18.0, c.soft))
     v.text_box("icon", glyph, .Fixed(18.0), .Hug, icon)
     v.decorative()
 }
 
-priv fn setting_row(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, title: str, note: str, glyph: str, right: |mut ui.View<Msg>| -> ()) {
-    group_row(mut v, c, key, first) { mut v =>
-        if !glyph.is_empty() {
-            let icon = v.style(icon_look(c, 18.0, c.soft))
-            v.text_box("icon", glyph, .Fixed(18.0), .Hug, icon)
-            v.decorative()
-        }
-        row_words(mut v, c, title, note, REGULAR)
-        right(mut v)
+priv fn cover_size_at(s: S) -> u64 {
+    match s.settings.cover_size {
+        "small" => 0,
+        "large" => 2,
+        _ => 1,
     }
 }
 
-priv fn note_row(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, title: str, note: str, face: u8) {
-    group_row(mut v, c, key, first) { mut v =>
-        row_words(mut v, c, title, note, face)
-    }
-}
-
-priv fn badge_row(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, title: str, note: str, word: str) {
-    group_row(mut v, c, key, first) { mut v =>
-        row_words(mut v, c, title, note, REGULAR)
-        let kind: BadgeKind = if word == "Not installed" { .Neutral } else { .Neutral }
-        badge(mut v, c, "badge", word, kind)
+priv fn cover_size_name(at: u64) -> str {
+    match at {
+        0 => "small",
+        2 => "large",
+        _ => "medium",
     }
 }
 
@@ -426,7 +935,8 @@ priv fn theme_tile(mut v: ui.View<Msg>, c: Ink, name: str, text: str, on: bool) 
     v.col(name, ui.Box { w: .Fixed(104.0), gap: 6.0, align: .Center, style: look }) { mut v =>
         v.on_click(.Theme { name: name.clone() })
         v.describe(if on { ui.CHECKED } else { 0 }, SAYS_RADIO)
-        v.stack("preview", ui.Box { w: .Fixed(104.0), h: .Fixed(62.0) }) { mut v =>
+        let frame = v.style(ui.Style { radius: 8.0, clip_children: true })
+        v.stack("preview", ui.Box { w: .Fixed(104.0), h: .Fixed(62.0), style: frame }) { mut v =>
             let clip = v.style(ui.Style { radius: 8.0, clip_children: true })
             v.stack("ground", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
                 if name == "system" {
@@ -472,20 +982,8 @@ priv fn themes(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn cover_size_at(s: S) -> u64 {
-    match s.settings.cover_size {
-        "small" => 0,
-        "large" => 2,
-        _ => 1,
-    }
-}
-
-priv fn cover_size_name(at: u64) -> str {
-    match at {
-        0 => "small",
-        2 => "large",
-        _ => "medium",
-    }
+priv fn how_button(mut v: ui.View<Msg>, c: Ink, key: str) {
+    button(mut v, c, "how", "How to get it", .Outlined, .Regular, "", .HowTo { key: key.clone() })
 }
 
 pub fn runner_action(s: S, mut v: ui.View<Msg>, c: Ink, proton: bool) {
@@ -500,102 +998,396 @@ pub fn runner_action(s: S, mut v: ui.View<Msg>, c: Ink, proton: bool) {
     }
 }
 
-priv fn has_ge(s: S) -> bool {
-    for all in [s.doctor.runners.clone(), s.doctor.idle.clone()] { for r in all { if r.name.starts_with("GE-Proton") { return true } } }
-    false
+pub fn runner_label(s: S) -> str {
+    let now = s.settings.runner
+    if now.is_empty() || chosen_runner_missing(s) { return "Automatic" }
+    for one in s.doctor.runners {
+        if one.path == now || one.name == now { return one.name.clone() }
+    }
+    for one in s.doctor.idle {
+        if one.path == now || one.name == now { return one.name.clone() }
+    }
+    let base = base_name(now)
+    if base.is_empty() { now.clone() } else { base }
 }
 
-priv fn build_state(b: Fetch) -> str {
-    let name = if b.now.name.is_empty() { "GE-Proton" } else { b.now.name }
+pub fn runner_menu(s: S) -> Vec<MenuItem> {
+    let out: Vec<MenuItem> = []
+    out.push(MenuItem { key: "", text: "Automatic", checked: s.settings.runner.is_empty() || chosen_runner_missing(s) })
+    for one in s.doctor.runners {
+        out.push(MenuItem { key: one.path.clone(), text: one.name.clone(), checked: s.settings.runner == one.path || s.settings.runner == one.name })
+    }
+    let known = s.settings.runner.is_empty()
+    for one in s.doctor.runners {
+        if one.path == s.settings.runner || one.name == s.settings.runner { known = true }
+    }
+    for one in s.doctor.idle {
+        if one.kind != "proton" { continue }
+        out.push(MenuItem { key: one.path.clone(), text: "${one.name} needs umu-launcher", disabled: true })
+        if one.path == s.settings.runner { known = true }
+    }
+    if !known {
+        out.push(MenuItem { key: s.settings.runner.clone(), text: "${base_name(s.settings.runner)} is missing", disabled: true })
+    }
+    out
+}
+
+priv fn build_name(s: S, b: Fetch) -> str {
+    if b.now.name == "umu" || b.now.name.starts_with("umu-") { return "umu-launcher" }
+    if !b.now.name.is_empty() { return b.now.name.clone() }
+    if !s.doctor.umu { "umu-launcher" } else { "GE-Proton" }
+}
+
+priv fn build_stage(s: S, b: Fetch) -> str {
+    let label = build_name(s, b)
     match b.now.stage {
-        "fetch" => "Downloading $name",
-        "check" => "Checking $name",
-        "unpack" => "Unpacking $name",
-        _ => "Looking for the latest GE-Proton",
+        "fetch" => "Downloading $label",
+        "check" => "Checking $label",
+        "unpack" => "Unpacking $label",
+        _ => if label == "umu-launcher" { "Looking for umu-launcher" } else { "Looking for the latest $label" },
     }
 }
 
-priv fn fetch_meter(mut v: ui.View<Msg>, c: Ink, now: FetchNow, w: f32) {
-    if now.stage != "fetch" { return }
-    v.col("meter", ui.Box { w: .Fixed(w), gap: 6.0, align: .End }) { mut v =>
-        if now.total > 0 { progress_bar(mut v, c, "bar", now.done.to_f32() / now.total.to_f32(), .Fill) }
-        let size = if now.total > 0 { "${size_words(now.done)} of ${size_words(now.total)}" } else { size_words(now.done) }
-        let said = v.style(words(12.0, MONO, c.soft))
-        v.text_box("size", if now.speed > 0 { "$size at ${speed_words(now.speed)}" } else { size }, .Fill, .Hug, said)
+priv fn build_meter(s: S, b: Fetch) -> str {
+    if b.now.stage == "fetch" {
+        let amount = if b.now.total > 0 { "${size_words(b.now.done)} of ${size_words(b.now.total)}" } else { "${size_words(b.now.done)} downloaded" }
+        if b.now.speed > 0 { "$amount · ${speed_words(b.now.speed)}" } else { amount }
+    } else { build_stage(s, b) }
+}
+
+priv fn has_partial(s: S) -> bool { s.doctor.partial > 0 || s.doctor.umu_partial > 0 }
+
+priv fn windows_state(s: S) -> str {
+    if s.prefs.build.on { return "getting" }
+    if !s.prefs.unbuilt.is_empty() { return "failed" }
+    if windows_ready(s) { return "ready" }
+    if s.prefs.ready_stopped { return "stopped" }
+    if s.prefs.ready_wait || !s.doctor_known { return "checking" }
+    "offer"
+}
+
+priv fn windows_retry(mut v: ui.View<Msg>, c: Ink) {
+    button(mut v, c, "retry", "Try again", .Main, .Regular, "", .Settings { msg: .Build { proton: true } })
+}
+
+priv fn windows_continue(mut v: ui.View<Msg>, c: Ink) {
+    button(mut v, c, "continue", "Continue", .Main, .Regular, "", .Settings { msg: .Build { proton: true } })
+}
+
+const STRIP_BASE: f32 = 62.0
+const STRIP_FAILED: f32 = 88.0
+const STRIP_GETTING: f32 = 116.0
+
+pub fn windows_strip_height(s: S) -> f32 {
+    match windows_state(s) {
+        "getting" => STRIP_GETTING,
+        "failed" => STRIP_FAILED,
+        _ => STRIP_BASE,
     }
 }
 
-priv fn protons(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let b = s.prefs.build
-    let kept = s.doctor.partial
-    let show_umu = !s.doctor.umu && (!s.doctor.idle.is_empty() || b.on)
-    let theme = v.style(ui.Style {})
-    let _ = theme
-    v.col("protons", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-        let title = v.style(words(13.5, SEMIBOLD, c.ink))
-        v.text_box("title", "Proton support", .Fill, .Hug, title)
-        group(mut v, c, "items") { mut v =>
-            let first = true
-            if show_umu {
-                group_row(mut v, c, "umu", true) { mut v =>
-                    row_words(mut v, c, if b.on { "Installing umu-launcher…" } else { "Proton support" }, "Runs Proton games outside Steam", REGULAR)
-                    v.row("end", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                        runner_action(s, mut v, c, false)
-                    }
-                }
-                first = false
+priv fn windows_offer_body(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let state = windows_state(s)
+    if state == "getting" {
+        let b = s.prefs.build
+        let icon = v.style(icon_look(c, 18.0, c.soft))
+        v.text_box("icon", ic_download(), .Fixed(18.0), .Hug, icon)
+        v.decorative()
+        v.col("words", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            let name = v.style(words(13.5, MEDIUM, c.ink))
+            v.text_box("title", "Getting Windows games ready", .Fill, .Fixed(18.0), name)
+            if b.now.stage == "fetch" && b.now.total > 0 {
+                progress_bar(mut v, c, "bar", b.now.done.to_f32() / b.now.total.to_f32(), .Fill)
+            } else {
+                v.spacer("bar-seat", .Fill, .Fixed(4.0))
             }
-            group_row(mut v, c, "ge-proton", first) { mut v =>
-                let note = if b.on { "" } else if !s.doctor.umu { "Includes umu-launcher for playing outside Steam" } else if kept > 0 { "${size_words(kept)} downloaded so far" } else { "The latest build from GitHub" }
-                v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    let name = v.style(fitting(if b.on { build_state(b) } else { "GE-Proton" }, words(13.5, MEDIUM, c.ink)))
-                    v.text_box("title", if b.on { build_state(b) } else { "GE-Proton" }, .Fill, .Hug, name)
-                    if !note.is_empty() {
-                        let hint = v.style(fitting(note, words(13.0, REGULAR, c.soft)))
-                        v.text_box("note", note, .Fill, .Hug, hint)
-                    }
-                    if b.on { fetch_meter(mut v, c, b.now, 240.0) }
+            let meter = v.style(fitting(build_meter(s, b), words(12.5, MONO, c.soft)))
+            v.text_box("meter", build_meter(s, b), .Fill, .Fixed(16.0), meter)
+            let hint = v.style(words(13.0, REGULAR, c.soft))
+            v.text_box("note", "You can keep using Nozarashi.", .Fill, .Fixed(18.0), hint)
+        }
+        if s.prefs.build.stopping {
+            let said = v.style(words(13.0, REGULAR, c.soft))
+            v.text_box("stopping", "Stopping", .Hug, .Hug, said)
+        } else {
+            button(mut v, c, "stop", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "runner" } })
+        }
+        return
+    }
+    if state == "failed" {
+        let icon = v.style(icon_look(c, 18.0, c.bad))
+        v.text_box("icon", ic_triangle_alert(), .Fixed(18.0), .Hug, icon)
+        v.decorative()
+        let title = if windows_ready(s) { "Windows support didn't update" } else { "Windows games aren't ready yet" }
+        row_words_colored(mut v, c, title, s.prefs.unbuilt, c.bad)
+        if has_partial(s) || s.prefs.ready_stopped { windows_continue(mut v, c) } else { windows_retry(mut v, c) }
+        return
+    }
+    if state == "ready" {
+        let icon = v.style(icon_look(c, 18.0, c.soft))
+        v.text_box("icon", ic_circle_check(), .Fixed(18.0), .Hug, icon)
+        v.decorative()
+        row_words(mut v, c, "Windows games are ready to play", "Nozarashi picks the best way to run each one.", REGULAR)
+        return
+    }
+    if state == "stopped" {
+        let icon = v.style(icon_look(c, 18.0, c.soft))
+        v.text_box("icon", ic_download(), .Fixed(18.0), .Hug, icon)
+        v.decorative()
+        row_words(mut v, c, "Getting Windows games ready stopped", "Your download is kept. Continue when you're ready.", REGULAR)
+        windows_continue(mut v, c)
+        return
+    }
+    if state == "checking" {
+        let icon = v.style(icon_look(c, 18.0, c.soft))
+        v.text_box("icon", ic_download(), .Fixed(18.0), .Hug, icon)
+        v.decorative()
+        row_words(mut v, c, "Checking Windows support", "This will only take a moment.", REGULAR)
+        return
+    }
+    let icon = v.style(icon_look(c, 18.0, c.soft))
+    v.text_box("icon", ic_app_window(), .Fixed(18.0), .Hug, icon)
+    v.decorative()
+    let note = if has_partial(s) { "The download is partly finished. Continue where it stopped." } else { "Nozarashi installs it and sets everything up." }
+    row_words(mut v, c, "Windows games need one free download", note, REGULAR)
+    if has_partial(s) { windows_continue(mut v, c) } else {
+        button(mut v, c, "ready", "Get it ready", .Main, .Regular, "", .Settings { msg: .Build { proton: true } })
+    }
+}
+
+priv fn windows_offer_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+    group_row(mut v, c, "windows-offer", true) { mut v => windows_offer_body(s, mut v, c) }
+}
+
+pub fn windows_strip(s: S, w: f32, mut v: ui.View<Msg>, c: Ink) {
+    let frame = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 10.0, clip_children: true })
+    v.col("windows-strip", ui.Box { w: .Fixed(w), h: .Fixed(windows_strip_height(s)), justify: .Center, style: frame }) { mut v =>
+        group_row(mut v, c, "offer", true) { mut v => windows_offer_body(s, mut v, c) }
+    }
+}
+
+priv fn general_page(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("page-body", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
+        section(mut v, c, "theme", "Theme", "", |mut v| {
+            group_row(mut v, c, "theme", true) { mut v =>
+                themes(s, mut v, c)
+            }
+        })
+        section(mut v, c, "window", "Window", "", |mut v| {
+            group_row(mut v, c, "size", true) { mut v =>
+                icon_box(mut v, c, ic_image())
+                row_words(mut v, c, "Cover size", "", REGULAR)
+                segmented(mut v, c, "sizes", [
+                    Segment { key: "small", text: "Small" },
+                    Segment { key: "medium", text: "Medium" },
+                    Segment { key: "large", text: "Large" },
+                ], cover_size_at(s), |i| .CoverSize { name: cover_size_name(i) })
+            }
+            switch_row(mut v, c, "big_screen", "Big screen", "Larger text and buttons, for a TV or a controller", s.settings.big_screen, false, .Big, ic_tv())
+            if s.tray.owned {
+                let note = if !s.settings.background { "Closing the window quits Nozarashi." } else { "Games and downloads carry on. Open Nozarashi again from the tray." }
+                switch_row(mut v, c, "background", "Keep running when I close the window", note, s.settings.background, false, .Flag { name: "background" }, ic_app_window())
+            } else {
+                group_row(mut v, c, "background", false) { mut v =>
+                    icon_box(mut v, c, ic_app_window())
+                    row_words(mut v, c, "Keep running when I close the window", "This desktop has no system tray, so closing the window quits Nozarashi.", REGULAR)
                 }
-                v.row("end", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                    if b.stopping {
-                        let said = v.style(words(13.0, REGULAR, c.soft))
-                        v.text_box("stopping", "Stopping", .Hug, .Hug, said)
-                    } else if b.on {
-                        button(mut v, c, "act", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "runner" } })
-                    } else {
-                        let word = if kept > 0 { "Continue" } else if has_ge(s) { "Get latest" } else { "Install" }
-                        button(mut v, c, "act", word, .Outlined, .Regular, "", .Settings { msg: .Build { proton: true } })
-                    }
+            }
+        })
+    }
+}
+
+priv fn tool_setting_row(s: S, mut v: ui.View<Msg>, c: Ink, key: str, first: bool, title: str, on_note: str, off_note: str, flag: str, tool: str, glyph: str, on: bool) {
+    let plan = tool_plan(tool)
+    if s.prefs.tools.contains(plan.program.clone()) {
+        switch_row(mut v, c, key, title, on_note, on, first, .Flag { name: flag.clone() }, glyph)
+    } else {
+        group_row(mut v, c, key, first) { mut v =>
+            icon_box(mut v, c, glyph)
+            row_words(mut v, c, title, off_note, REGULAR)
+            how_button(mut v, c, tool)
+        }
+    }
+}
+
+priv fn discord_note(s: S) -> str {
+    if !s.settings.discord { return "Adds the game's name and your time to your Discord profile" }
+    match s.discord.status {
+        .Idle | .Connecting => "Connecting to Discord…",
+        .Waiting => "Open the Discord desktop app to connect",
+        .Ready => "Connected · No game shared",
+        .Sending => "Updating Discord…",
+        .Sharing => if s.playing.is_empty() { "Clearing activity…" } else { "Sharing ${s.playing[s.playing.len() - 1].title}" },
+        .Rejected => "Discord declined the request. Turn sharing off and on to retry.",
+    }
+}
+
+priv fn playing_page(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("page-body", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
+        section(mut v, c, "every", "For every game", "You can change these for one game on its own page.", |mut v| {
+            tool_setting_row(s, mut v, c, "boost", true, "Boost performance", "Asks the computer to put the game first", "Needs a free program called GameMode.", "gamemode", "gamemode", ic_zap(), s.settings.gamemode)
+            tool_setting_row(s, mut v, c, "fps", false, "Show frame rate and temperatures", "In a corner of the screen while you play", "Needs a free program called MangoHud.", "mangohud", "mangohud", ic_gauge(), s.settings.mangohud)
+        })
+        section(mut v, c, "starts", "When a game starts", "", |mut v| {
+            let closes = s.settings.after_launch == "close"
+            switch_row(mut v, c, "close", "Close Nozarashi's window", "Your playtime still counts", closes, true, .AfterLaunch { name: if closes { "keep" } else { "close" } }, ic_app_window())
+            switch_row(mut v, c, "discord", "Show friends what I'm playing", discord_note(s), s.settings.discord, false, .Flag { name: "discord" }, ic_message_square())
+        })
+        advanced_section(s, .Playing, mut v, c, |mut v| {
+            if s.prefs.tools.contains("gamescope") {
+                advanced_switch_row(mut v, c, "gamescope", "Give every game a screen of its own", "Gives the game a screen of its own", s.settings.gamescope, "gamescope")
+            } else {
+                advanced_row(mut v, c, "gamescope") { mut v =>
+                    row_words(mut v, c, "Give every game a screen of its own", "Gamescope isn't installed.", REGULAR)
+                    how_button(mut v, c, "gamescope")
+                }
+            }
+        })
+    }
+}
+
+priv fn privacy_page(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("page-body", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
+        section(mut v, c, "lookup", "What Nozarashi looks up online", "Turn one off and Nozarashi stops contacting that service for it.", |mut v| {
+            switch_row(mut v, c, "online_art", "Covers and descriptions", "Sends game names to Steam", s.settings.online_art, true, .Flag { name: "online_art" }, ic_image())
+            switch_row(mut v, c, "proton_ratings", "How well games run on Linux", "Sends each Windows game's Steam number to ProtonDB", s.settings.proton_ratings, false, .Flag { name: "proton_ratings" }, ic_circle_check())
+        })
+    }
+}
+
+priv fn windows_page(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("page-body", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
+        section(mut v, c, "support", "Windows games", "Nozarashi can play games made for Windows.", |mut v| {
+            windows_offer_row(s, mut v, c)
+        })
+        if windows_state(s) == "ready" {
+            group(mut v, c, "windows-update") { mut v =>
+                group_row(mut v, c, "check", true) { mut v =>
+                    icon_box(mut v, c, ic_download())
+                    row_words(mut v, c, "Update Windows support", "Can help new games run better.", REGULAR)
+                    button(mut v, c, "update", "Update", .Outlined, .Regular, "", .Settings { msg: .Build { proton: true } })
                 }
             }
         }
-        if !b.on && !s.prefs.unbuilt.is_empty() { set_remark(mut v, "unbuilt", s.prefs.unbuilt, c.bad) }
+        advanced_section(s, .Windows, mut v, c, |mut v| {
+            advanced_row(mut v, c, "compatibility") { mut v =>
+                let note = if chosen_runner_missing(s) { "The chosen tool is missing, so Automatic is used" } else { "Used unless a game has its own" }
+                row_words(mut v, c, "Compatibility tool", note, REGULAR)
+                let trigger = v.scope_id().child("runner")
+                button_trailing(mut v, c, "runner", runner_label(s), .Outlined, .Regular, "", ic_chevron_down(), .OpenMenu { menu: .Runners, trigger })
+            }
+            advanced_switch_row(mut v, c, "own_prefix", "Keep each game's Windows files separate", "A problem in one game can't affect another. Applies to new games.", s.settings.own_prefix, "own_prefix")
+        })
     }
 }
 
-priv fn up_state(p: PrefState) -> str {
-    let r = p.report
-    match p.step {
-        .Apply => return "Installing ${r.latest}",
-        .Stage => return "Downloading ${r.latest}",
-        .Auto => return if p.fetch.now.stage == "fetch" { "Downloading ${p.fetch.now.name}" } else { "Checking for updates" },
-        .Check => return "Checking for updates",
-        _ => {},
-    }
-    if !p.known { return "" }
-    if r.latest.is_empty() { return if r.checked == 0 { "Not checked for updates yet" } else { "Up to date when last checked" } }
-    if r.ready { "Version ${r.latest} is ready" } else if r.partial > 0 { "Version ${r.latest} is partly downloaded" } else { "Version ${r.latest} is available" }
+priv fn checked_words(s: S, at: u64) -> str {
+    if at == 0 { return "Not checked yet" }
+    let day = local_day(at, s.zone)
+    if day == s.day { return "Checked today" }
+    if day + 1i64 == s.day { return "Checked yesterday" }
+    "Checked ${day_of((day * 86_400i64).to_u64())}"
 }
 
-priv fn up_word(p: PrefState) -> str {
+priv fn update_active(p: PrefState) -> bool { p.step == .Check || p.step == .Auto || p.step == .Stage || p.step == .Apply }
+
+priv fn update_title(s: S) -> str {
+    let p = s.prefs
     let r = p.report
-    match p.step {
-        .Apply => return "Installing",
-        .Stage => return "Downloading",
-        .Check | .Auto => return "Checking",
-        _ => {},
+    if p.step == .Apply { return "Installing ${r.latest}" }
+    if p.step == .Stage { return "Downloading ${r.latest}" }
+    if p.step == .Auto {
+        if p.fetch.on && p.fetch.now.stage == "fetch" {
+            let name = if p.fetch.now.name.is_empty() { "the update" } else { p.fetch.now.name.clone() }
+            return "Downloading $name"
+        }
+        return "Checking for updates"
     }
-    if r.latest.is_empty() { "Check for updates" } else if r.managed { "Open release page" } else if r.ready { "Restart to update" } else if r.partial > 0 { "Continue download" } else { "Download update" }
+    if p.step == .Check { return "Checking for updates" }
+    if !p.known || r.checked == 0 { return "Check for updates" }
+    if r.latest.is_empty() { return "You have the newest version" }
+    if r.managed { return "Version ${r.latest} is available" }
+    if r.ready { return "Version ${r.latest} is ready" }
+    if r.partial > 0 { return "Version ${r.latest} is partly downloaded" }
+    "Version ${r.latest} is available"
+}
+
+priv fn update_note(s: S, wait: str) -> str {
+    let p = s.prefs
+    let r = p.report
+    if p.step == .Apply { return "Nozarashi will reopen when it finishes." }
+    if p.step == .Stage { return if p.fetch.on && p.fetch.now.stage == "fetch" { "You can keep using Nozarashi." } else { "Downloading the update." } }
+    if p.step == .Auto { return if p.fetch.on && p.fetch.now.stage == "fetch" { "You can keep using Nozarashi." } else { "This only takes a moment." } }
+    if p.step == .Check { return "This only takes a moment." }
+    if !p.known { return "Nozarashi looks for a newer version." }
+    if r.latest.is_empty() { return checked_words(s, r.checked) }
+    if r.managed { return "Update it with your package manager." }
+    if r.ready { return if wait.is_empty() { "Restart Nozarashi to finish the update." } else { wait.clone() } }
+    if r.partial > 0 {
+        if r.bytes > 0 { return "${size_words(r.partial)} of ${size_words(r.bytes)} downloaded" }
+        return "${size_words(r.partial)} downloaded"
+    }
+    "Download it now. It installs when you restart Nozarashi."
+}
+
+priv fn update_action(p: PrefState) -> str {
+    if !p.known || p.report.checked == 0 || p.report.latest.is_empty() { return "Check now" }
+    if p.report.managed { return "Open release page" }
+    if p.report.ready { return "Restart to update" }
+    if p.report.partial > 0 { return "Continue download" }
+    "Download update"
+}
+
+priv fn update_done(p: PrefState) -> bool {
+    p.known && p.report.checked > 0 && p.report.latest.is_empty()
+}
+
+test "an unchecked update says Check for updates and shows no success icon" {
+    let s = S {}
+    s.prefs.known = true
+    s.prefs.report.checked = 0
+    assert update_title(s) == "Check for updates" && update_action(s.prefs) == "Check now" && !update_done(s.prefs)
+    s.prefs.report.checked = 100
+    assert update_title(s) == "You have the newest version" && update_done(s.prefs)
+    s.prefs.report.latest = "1.2.3"
+    assert update_title(s) == "Version 1.2.3 is available" && update_action(s.prefs) == "Download update" && !update_done(s.prefs)
+}
+
+priv fn update_row_body(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let p = s.prefs
+    let r = p.report
+    let active = update_active(p)
+    let wait = if r.ready && !r.managed && !active { held(s) } else { "" }
+    let glyph = if active && (p.fetch.on || p.step == .Stage || p.step == .Apply) { ic_download() } else if update_done(p) { ic_circle_check() } else { ic_refresh_cw() }
+    icon_box(mut v, c, glyph)
+    v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        let title = update_title(s)
+        let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+        v.text_box("title", title, .Fill, .Hug, name)
+        let note_text = update_note(s, wait.clone())
+        if !note_text.is_empty() {
+            let note = v.style(fitting(note_text, words(13.0, REGULAR, c.soft)))
+            v.text_box("note", note_text, .Fill, .Hug, note)
+        }
+        if p.fetch.on {
+            let now = p.fetch.now
+            if now.stage == "fetch" && now.total > 0 {
+                progress_bar(mut v, c, "bar", now.done.to_f32() / now.total.to_f32(), .Fill)
+                let amount = "${size_words(now.done)} of ${size_words(now.total)}"
+                let meter_text = if now.speed > 0 { "$amount · ${speed_words(now.speed)}" } else { amount }
+                let meter = v.style(fitting(meter_text, words(12.5, MONO, c.soft)))
+                v.text_box("meter", meter_text, .Fill, .Hug, meter)
+            }
+        }
+    }
+    if p.fetch.stopping {
+        let said = v.style(words(13.0, REGULAR, c.soft))
+        v.text_box("stopping", "Stopping", .Hug, .Hug, said)
+    } else if p.fetch.on && p.fetch.now.stage == "fetch" {
+        button(mut v, c, "halt", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "update" } })
+    } else if p.known && wait.is_empty() && !active {
+        button(mut v, c, "renew", update_action(p), .Outlined, .Regular, "", .Settings { msg: .Renew })
+    }
 }
 
 priv fn custom_limit(s: S) -> bool {
@@ -625,254 +1417,110 @@ priv fn limit_choices() -> [Segment; 5] {
     ]
 }
 
-priv fn downloads_section(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let typed = s.prefs.amount
+priv fn speed_limit_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
     let now = speed_limit(s.settings.download_limit)
-    section(mut v, c, "limit", "Speed limit", "Updates, GE-Proton and artwork", |mut v| {
-        group_row(mut v, c, "limit", true) { mut v =>
-            row_words(mut v, c, "Speed limit", "", REGULAR)
-            let seg = v.row("choices", ui.Box { w: .Hug }) { mut v =>
-                segmented(mut v, c, "limits", limit_choices(), limit_at(s), |i| if i == 0 {
-                    .Settings { msg: .Limit { bytes: 0 } }
-                } else if i == 1 {
-                    .Settings { msg: .Limit { bytes: 1_000_000 } }
-                } else if i == 2 {
-                    .Settings { msg: .Limit { bytes: 5_000_000 } }
-                } else if i == 3 {
-                    .Settings { msg: .Limit { bytes: 20_000_000 } }
-                } else {
-                    .Settings { msg: .Custom }
-                })
-            }
-            let _ = seg
-        }
-        if custom_limit(s) {
-            group_row(mut v, c, "custom", false) { mut v =>
-                row_words(mut v, c, "Custom limit", if now == 0 { "Not set yet" } else { "Now ${limit_words(now)} MB/s" }, REGULAR)
-                v.row("entry", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    text_field(mut v, c, s, "amount", "Custom speed limit", "2.5", typed, "", MONO, .Fixed(96.0), 32.0, |move text| .Settings { msg: .Amount { text: move text } }, .Some(.Settings { msg: .Keep }))
-                    let unit = v.style(words(13.0, REGULAR, c.soft))
-                    v.text_box("unit", "MB/s", .Hug, .Hug, unit)
-                    if limit_from(typed).is_some() {
-                        button(mut v, c, "keep", "Set", .Outlined, .Regular, "", .Settings { msg: .Keep })
-                    }
-                }
-            }
-        }
-    })
-    if custom_limit(s) && !typed.trim().is_empty() && limit_from(typed).is_none() {
-        set_remark(mut v, "wrong", "Enter a number from 0.01 to 10000.", c.bad)
+    let typed = s.prefs.amount
+    advanced_row(mut v, c, "speed_limit") { mut v =>
+        row_words(mut v, c, "Speed limit", "Limits updates, GE-Proton and artwork", REGULAR)
+        segmented(mut v, c, "limits", limit_choices(), limit_at(s), |i| if i == 0 {
+            .Settings { msg: .Limit { bytes: 0 } }
+        } else if i == 1 {
+            .Settings { msg: .Limit { bytes: 1_000_000 } }
+        } else if i == 2 {
+            .Settings { msg: .Limit { bytes: 5_000_000 } }
+        } else if i == 3 {
+            .Settings { msg: .Limit { bytes: 20_000_000 } }
+        } else {
+            .Settings { msg: .Custom }
+        })
     }
-    v.spacer("after-limit", .Fixed(1.0), .Fixed(28.0))
+    if !custom_limit(s) { return }
+    let bad = !typed.trim().is_empty() && limit_from(typed).is_none()
+    let note = if bad { "Enter a number from 0.01 to 10000." } else if now == 0 { "Not set yet" } else { "Now ${short_limit(now)} MB/s" }
+    advanced_row(mut v, c, "custom_speed") { mut v =>
+        row_words_colored(mut v, c, "Custom speed limit", note, if bad { c.bad } else { c.soft })
+        v.row("entry", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            text_field(mut v, c, s, "amount", "Custom speed limit", "2.5", typed, "", MONO, .Fixed(96.0), 32.0, |move text| .Settings { msg: .Amount { text: move text } }, .Some(.Settings { msg: .Keep }))
+            let unit = v.style(words(13.0, REGULAR, c.soft))
+            v.text_box("unit", "MB/s", .Hug, .Hug, unit)
+            if limit_from(typed).is_some() {
+                button(mut v, c, "keep", "Set", .Outlined, .Regular, "", .Settings { msg: .Keep })
+            }
+        }
+    }
 }
 
-priv fn updates_section(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let p = s.prefs
-    let r = p.report
-    let busy = p.step == .Check || p.step == .Auto || p.step == .Stage || p.step == .Apply
-    let wait = if r.ready && !r.managed { held(s) } else { "" }
-    section(mut v, c, "nozarashi", if p.known && !r.current.is_empty() { "Nozarashi ${r.current}" } else { "Nozarashi" }, "", |mut v| {
-        group_row(mut v, c, "state", true) { mut v =>
-            v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                let state = up_state(p)
-                let name = v.style(words(13.5, MEDIUM, c.ink))
-                v.text_box("title", "Updates", .Fill, .Hug, name)
-                if !state.is_empty() {
-                    let hint = v.style(fitting(state, words(13.0, REGULAR, c.soft)))
-                    v.text_box("note", state, .Fill, .Hug, hint)
-                }
-                if p.fetch.on { fetch_meter(mut v, c, p.fetch.now, 260.0) }
-            }
-            v.row("end", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                if p.fetch.stopping {
-                    let said = v.style(words(13.0, REGULAR, c.soft))
-                    v.text_box("stopping", "Stopping", .Hug, .Hug, said)
-                } else if p.fetch.on && p.fetch.now.stage == "fetch" {
-                    button(mut v, c, "halt", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "update" } })
-                } else if p.known && wait.is_empty() {
-                    button(mut v, c, "go", up_word(p), if r.latest.is_empty() || busy { .Outlined } else { .Main }, .Regular, "", .Settings { msg: .Renew })
-                }
-            }
-        }
-        if p.known && !p.fetch.on {
-            let managed = r.managed
-            let title = if managed { "Check for updates automatically" } else { "Download updates automatically" }
-            let note = if managed { "" } else { "They install when you restart Nozarashi from here" }
-            switch_row(mut v, c, "automatic", title, note, r.automatic, false, .Settings { msg: .Automatic }, ic_refresh_cw())
-        }
-    })
-    let said = if !p.wrong.is_empty() && p.step == .Idle { p.wrong.clone() } else if !wait.is_empty() { wait } else if r.managed && !r.latest.is_empty() { "Update with your package manager, or get this version from the release page." } else { "" }
-    if !said.is_empty() {
-        set_remark(mut v, "said", said, if p.wrong.is_empty() { c.soft } else { c.bad })
-    }
-    let notes = if r.latest.is_empty() { r.current_notes } else { r.notes }
+priv fn release_notes_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let r = s.prefs.report
+    let notes = if r.latest.is_empty() { r.current_notes.clone() } else { r.notes.clone() }
     if notes.trim().is_empty() { return }
-    v.spacer("notes-gap", .Fixed(1.0), .Fixed(4.0))
-    let title = "New in ${if r.latest.is_empty() { r.current } else { r.latest }}"
-    v.col("notes", ui.Box { w: .Fixed(row_width(s)), gap: 8.0 }) { mut v =>
-        let head = v.style(words(13.5, SEMIBOLD, c.ink))
-        v.text_box("title", title, .Fill, .Hug, head)
-        let lines = notes.replace("\r", "").split("\n")
-        let first = true
-        for i in 0..std.num.min(lines.len(), 160) {
-            let line = lines[i].trim()
-            if line.is_empty() {
-                first = true
-                continue
+    let version = if r.latest.is_empty() { r.current.clone() } else { r.latest.clone() }
+    advanced_row(mut v, c, "notes") { mut v =>
+        v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let head = v.style(words(13.0, SEMIBOLD, c.ink))
+            v.text_box("head", "What's new in $version", .Fill, .Hug, head)
+            let lines = notes.replace("\r", "").split("\n")
+            let first = true
+            for i in 0..std.num.min(lines.len(), 160) {
+                let line = lines[i].trim()
+                if line.is_empty() { first = true; continue }
+                let titled = first && i + 1u64 < lines.len() && !lines[i + 1u64].trim().is_empty() && line.len() < 80
+                let look = v.style(fitting(line, words(if titled { 13.0 } else { 12.5 }, if titled { MEDIUM } else { REGULAR }, if titled { c.ink } else { c.soft })))
+                v.text_box("line-$i", line, .Fill, .Hug, look)
+                first = false
             }
-            let titled = first && i + 1 < lines.len() && !lines[i + 1].trim().is_empty() && line.len() < 80
-            let look = v.style(fitting(line, words(13.0, if titled { MEDIUM } else { REGULAR }, if titled { c.ink } else { c.soft })))
-            if first { v.spacer("air-$i", .Fixed(1.0), .Fixed(8.0)) }
-            v.text_box("line-$i", line, .Fill, .Hug, look)
-            first = false
         }
     }
 }
 
-priv fn about_section(s: S, mut v: ui.View<Msg>, c: Ink) {
-    section(mut v, c, "about", "About", "", |mut v| {
-        group_row(mut v, c, "version", true) { mut v =>
-            row_words(mut v, c, "Version", "", REGULAR)
-            let said = v.style(words(12.5, MONO, c.soft))
-            v.text_box("value", s.prefs.report.current, .Hug, .Hug, said)
-        }
-        if !s.doctor.library.is_empty() {
-            note_row(mut v, c, "library", false, "Library file", short(s, s.doctor.library), MONO)
-            note_row(mut v, c, "covers", false, "Artwork", "${short(s, parent_of(s.doctor.library))}/covers", MONO)
-        }
-    })
-}
-
-priv fn discord_note(s: S) -> str {
-    if !s.settings.discord { return "Share your game title and elapsed time while you play" }
-    match s.discord.status {
-        .Idle | .Connecting => "Connecting to Discord…",
-        .Waiting => "Open the Discord desktop app to connect",
-        .Ready => "Connected · No game shared",
-        .Sending => "Updating Discord…",
-        .Sharing => if s.playing.is_empty() { "Clearing activity…" } else { "Sharing ${s.playing[s.playing.len() - 1].title}" },
-        .Rejected => "Discord declined the request. Turn sharing off and on to retry.",
-    }
-}
-
-priv fn helper_row(s: S, mut v: ui.View<Msg>, c: Ink, key: str, first: bool, program: str, title: str, note: str, on: bool) {
-    if s.prefs.tools.contains(program) {
-        switch_row(mut v, c, key, title, note, on, first, .Flag { name: key.clone() }, "")
-    } else {
-        badge_row(mut v, c, key, first, title, note, "Not installed")
-    }
-}
-
-priv fn runners_group(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
-    let now2 = s.settings.runner
-    if !s.doctor_known {
-        group_row(mut v, c, "looking", first) { mut v => row_words(mut v, c, "Looking for Wine and Proton", "", REGULAR) }
-        return
-    }
-    if s.doctor.runners.is_empty() && now2.is_empty() {
-        let head = first
-        if s.doctor.idle.is_empty() {
-            group_row(mut v, c, "none", head) { mut v => row_words(mut v, c, "No Wine or Proton found", "Games made for Windows need one of them.", REGULAR) }
-            head = false
-        }
-        for r in s.doctor.idle.clone() {
-            group_row(mut v, c, "idle-${r.path}", head) { mut v =>
-                row_words(mut v, c, r.name, short(s, r.path), REGULAR)
-                badge(mut v, c, "why", "Needs umu-launcher", .Neutral)
+priv fn updates_page(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("page-body", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
+        section(mut v, c, "updates", "Nozarashi", "", |mut v| {
+            group_row(mut v, c, "state", true) { mut v => update_row_body(s, mut v, c) }
+            if s.prefs.known {
+                let managed = s.prefs.report.managed
+                let title = if managed { "Check for updates automatically" } else { "Download updates for me" }
+                let note = if managed { "Nozarashi looks for new versions when it starts" } else { "They install when you restart Nozarashi" }
+                switch_row(mut v, c, "automatic", title, note, s.prefs.report.automatic, false, .Settings { msg: .Automatic }, ic_download())
             }
-            head = false
+        })
+        if !s.prefs.wrong.is_empty() && s.prefs.step == .Idle {
+            set_remark(mut v, "wrong", s.prefs.wrong, c.bad)
         }
-        return
-    }
-    let known = now2.is_empty()
-    for r in s.doctor.runners { if r.path == now2 { known = true } }
-    for r in s.doctor.idle { if r.path == now2 { known = true } }
-    choice_row(mut v, c, "automatic", "Automatic", "The best one on this computer", now2.is_empty(), first, .UseRunner { path: "" }, ic_sparkles())
-    for r in s.doctor.runners.clone() {
-        choice_row(mut v, c, "runner-${r.path}", r.name, short(s, r.path), r.path == now2, false, .UseRunner { path: r.path.clone() }, "")
-    }
-    if !known {
-        choice_row(mut v, c, "missing", base_name(now2), "No longer on this computer. Choose another.", true, false, .UseRunner { path: now2.clone() }, "")
-    }
-    for r in s.doctor.idle.clone() {
-        group_row(mut v, c, "idle-${r.path}", false) { mut v =>
-            row_words(mut v, c, r.name, short(s, r.path), REGULAR)
-            badge(mut v, c, "why", "Needs umu-launcher", .Neutral)
-        }
+        advanced_section(s, .Updates, mut v, c, |mut v| {
+            advanced_row(mut v, c, "version") { mut v =>
+                row_words(mut v, c, "Version", "", REGULAR)
+                let value = if s.prefs.report.current.is_empty() { "Checking…" } else { s.prefs.report.current.clone() }
+                let said = v.style(words(12.5, MONO, c.ink))
+                v.text_box("value", value, .Hug, .Hug, said)
+            }
+            let library = s.doctor.library.clone()
+            advanced_row(mut v, c, "library") { mut v =>
+                row_words(mut v, c, "Library file", if library.is_empty() { "Not found" } else { "" }, REGULAR)
+                if !library.is_empty() {
+                    button(mut v, c, "open", "Open folder", .Quiet, .Regular, "", .Settings { msg: .Folder { path: parent_of(library) } })
+                }
+            }
+            let covers = if library.is_empty() { "" } else { "${parent_of(library.clone())}/covers" }
+            advanced_row(mut v, c, "artwork") { mut v =>
+                row_words(mut v, c, "Artwork", if covers.is_empty() { "Not found" } else { "" }, REGULAR)
+                if !covers.is_empty() {
+                    button(mut v, c, "open", "Open folder", .Quiet, .Regular, "", .Settings { msg: .Folder { path: covers.clone() } })
+                }
+            }
+            speed_limit_rows(s, mut v, c)
+            release_notes_row(s, mut v, c)
+        })
     }
 }
 
-priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
+priv fn settings_page(s: S, mut v: ui.View<Msg>, c: Ink) {
     match s.prefs.shelf {
-        .Look => {
-            section(mut v, c, "theme", "Theme", "", |mut v| {
-                group_row(mut v, c, "theme", true) { mut v =>
-                    themes(s, mut v, c)
-                }
-            })
-            v.spacer("after-theme", .Fixed(1.0), .Fixed(28.0))
-            section(mut v, c, "window", "Window", "", |mut v| {
-                group_row(mut v, c, "size", true) { mut v =>
-                    row_words(mut v, c, "Cover size", "", REGULAR)
-                    segmented(mut v, c, "sizes", [
-                        Segment { key: "small", text: "Small" },
-                        Segment { key: "medium", text: "Medium" },
-                        Segment { key: "large", text: "Large" },
-                    ], cover_size_at(s), |i| .CoverSize { name: cover_size_name(i) })
-                }
-                switch_row(mut v, c, "big_screen", "Big screen for a television or controller", "", s.settings.big_screen, false, .Big, ic_tv())
-            })
-        },
-        .Library => {
-            section(mut v, c, "online", "Online details", "Nozarashi sends only what each service needs.", |mut v| {
-                switch_row(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, true, .Flag { name: "online_art" }, ic_download())
-                switch_row(mut v, c, "proton_ratings", "Ratings from ProtonDB", "The Steam app IDs of Windows games are sent to ProtonDB", s.settings.proton_ratings, false, .Flag { name: "proton_ratings" }, ic_gauge())
-            })
-        },
-        .Playing => {
-            let closes = s.settings.after_launch == "close"
-            section(mut v, c, "launch", "When a game starts", "", |mut v| {
-                switch_row(mut v, c, "after_launch", "Close the window when a game starts", "Playtime still counts", closes, true, .AfterLaunch { name: if closes { "keep" } else { "close" } }, ic_app_window())
-            })
-            v.spacer("after-launch", .Fixed(1.0), .Fixed(28.0))
-            section(mut v, c, "background", "Background", "", |mut v| {
-                if s.tray.owned {
-                    let note = if !s.settings.background { "Closing the window quits Nozarashi" } else if s.tray.registered { "Reopen from the tray. Ctrl+Shift+W quits the app." } else { "Reopen from the app menu. Ctrl+Shift+W quits the app." }
-                    switch_row(mut v, c, "background", "Keep running when the window closes", note, s.settings.background, true, .Flag { name: "background" }, ic_panel_left())
-                } else {
-                    group_row(mut v, c, "background", true) { mut v =>
-                        row_words(mut v, c, "Run in the background", "Unavailable without a desktop session bus", REGULAR)
-                    }
-                }
-            })
-            v.spacer("after-background", .Fixed(1.0), .Fixed(28.0))
-            section(mut v, c, "presence", "Discord", "", |mut v| {
-                switch_row(mut v, c, "discord", "Discord Rich Presence", discord_note(s), s.settings.discord, true, .Flag { name: "discord" }, "")
-            })
-            v.spacer("after-presence", .Fixed(1.0), .Fixed(28.0))
-            section(mut v, c, "tools", "Performance tools", "Each game can override these.", |mut v| {
-                helper_row(s, mut v, c, "gamemode", true, "gamemoderun", "GameMode", "Asks the system for full performance", s.settings.gamemode)
-                helper_row(s, mut v, c, "mangohud", false, "mangohud", "MangoHud", "Shows frame rate and temperatures over the game", s.settings.mangohud)
-                helper_row(s, mut v, c, "gamescope", false, "gamescope", "Gamescope", "Runs the game in a display of its own", s.settings.gamescope)
-            })
-        },
-        .Windows => {
-            section(mut v, c, "folders", "Windows games", "", |mut v| {
-                switch_row(mut v, c, "own_prefix", "Own Windows folder for each game", "Applies to games you install from now on", s.settings.own_prefix, true, .Flag { name: "own_prefix" }, ic_folder())
-                if !s.doctor.prefix.is_empty() && !s.settings.own_prefix {
-                    note_row(mut v, c, "shared", false, "Shared Windows folder", short(s, s.doctor.prefix), MONO)
-                }
-            })
-            v.spacer("after-folders", .Fixed(1.0), .Fixed(28.0))
-            section(mut v, c, "runner-section", "Default runner", "Used unless a game has its own.", |mut v| {
-                runners_group(s, mut v, c, true)
-            })
-            v.spacer("after-runner", .Fixed(1.0), .Fixed(28.0))
-            if s.doctor_known { protons(s, mut v, c) }
-        },
-        .Downloads => downloads_section(s, mut v, c),
-        .Updates => updates_section(s, mut v, c),
-        .About => about_section(s, mut v, c),
+        .General => general_page(s, mut v, c),
+        .Playing => playing_page(s, mut v, c),
+        .Windows => windows_page(s, mut v, c),
+        .Privacy => privacy_page(s, mut v, c),
+        .Updates => updates_page(s, mut v, c),
     }
 }
 
@@ -884,19 +1532,16 @@ pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
                     v.col("nav", ui.Box { w: .Fixed(NAV), gap: 2.0 }) { mut v =>
                         for shelf in shelves() { shelf_link(s, mut v, c, shelf, true) }
                     }
-                    v.col("page", ui.Box { w: .Fixed(row_width(s)) }) { mut v => rows(s, mut v, c) }
+                    v.col("page", ui.Box { w: .Fixed(row_width(s)) }) { mut v => settings_page(s, mut v, c) }
                 }
             } else {
                 v.col("stack", ui.Box { w: .Fill, gap: 20.0 }) { mut v =>
                     v.col("nav", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                         v.row("nav-a", ui.Box { w: .Fill, gap: 2.0, align: .Center }) { mut v =>
-                            for shelf in [Shelf.Look, .Library, .Playing, .Windows] { shelf_link(s, mut v, c, shelf, false) }
-                        }
-                        v.row("nav-b", ui.Box { w: .Fill, gap: 2.0, align: .Center }) { mut v =>
-                            for shelf in [Shelf.Downloads, .Updates, .About] { shelf_link(s, mut v, c, shelf, false) }
+                            for shelf in shelves() { shelf_link(s, mut v, c, shelf, false) }
                         }
                     }
-                    v.col("page", ui.Box { w: .Fixed(row_width(s)) }) { mut v => rows(s, mut v, c) }
+                    v.col("page", ui.Box { w: .Fixed(row_width(s)) }) { mut v => settings_page(s, mut v, c) }
                 }
             }
         }
@@ -906,3 +1551,80 @@ pub fn settings(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.key(.Down, ui.Mods {}, .Settings { msg: .Step { by: 1 } })
 }
 
+pub fn how_focus_ids(s: S) -> Vec<ui.Id> {
+    let out: Vec<ui.Id> = []
+    let command = tool_command(s, s.prefs.how)
+    if !command.is_empty() {
+        out.push(dialog_button_id("copy"))
+    } else if !package_checking(s, s.prefs.how) {
+        out.push(dialog_button_id("page"))
+    }
+    out.push(dialog_button_id("close"))
+    out
+}
+
+pub fn how_focus_first(s: S) -> ui.Id {
+    let ids = how_focus_ids(s)
+    if ids.is_empty() { ui.NO_KEY } else { ids[0] }
+}
+
+pub fn howto_dialog(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let plan = tool_plan(s.prefs.how)
+    let command = tool_command(s, s.prefs.how)
+    let checking = package_checking(s, s.prefs.how)
+    dialog_frame(s, mut v, c, plan.title.clone(), 520.0) { mut v =>
+        v.spacer("gap", .Fixed(1.0), .Fixed(8.0))
+        let what = v.style(fitting(plan.what, words(13.5, REGULAR, c.soft)))
+        v.text_box("what", plan.what, .Fill, .Hug, what)
+        if !command.is_empty() {
+            v.spacer("label-gap", .Fixed(1.0), .Fixed(18.0))
+            let label = v.style(words(13.0, MEDIUM, c.ink))
+            v.text_box("label", "Install command", .Fill, .Hug, label)
+            v.spacer("command-gap", .Fixed(1.0), .Fixed(6.0))
+            let box = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), bg: .Some(c.canvas) })
+            v.col("command", ui.Box { w: .Fill, style: box }) { mut v =>
+                let mono = v.style(fitting(command, words(12.5, MONO, c.ink)))
+                v.text_box("text", command, .Fill, .Hug, mono)
+            }
+            v.spacer("note-gap", .Fixed(1.0), .Fixed(10.0))
+            let note = v.style(words(12.5, REGULAR, c.soft))
+            v.text_box("note", "Run this in a terminal. Nozarashi won't run it or ask for your password.", .Fill, .Hug, note)
+        } else if checking {
+            v.spacer("check-gap", .Fixed(1.0), .Fixed(16.0))
+            let note = v.style(words(13.0, REGULAR, c.soft))
+            v.text_box("checking", "Checking this system's package list…", .Fill, .Hug, note)
+        } else {
+            v.spacer("why-gap", .Fixed(1.0), .Fixed(14.0))
+            let state = s.prefs.pkg.lookup(s.prefs.how.clone())
+            let why = if s.prefs.distro.is_empty() {
+                "Nozarashi can't give a package command for this system."
+            } else if state is .Some(.Failed) {
+                "The package list couldn't be checked."
+            } else {
+                "Couldn't find ${plan.package} in this system's package list."
+            }
+            let note = v.style(fitting(why, words(13.0, REGULAR, c.soft)))
+            v.text_box("why", why, .Fill, .Hug, note)
+            v.spacer("page-gap", .Fixed(1.0), .Fixed(10.0))
+            let box = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), bg: .Some(c.canvas) })
+            v.col("page-link", ui.Box { w: .Fill, style: box }) { mut v =>
+                let mono = v.style(words(12.5, MONO, c.ink))
+                v.text_box("url", plan.page, .Fill, .Hug, mono)
+            }
+            v.spacer("page-note-gap", .Fixed(1.0), .Fixed(10.0))
+            let hint = v.style(words(12.5, REGULAR, c.soft))
+            v.text_box("page-note", "Open the tool's own page for install steps. Nozarashi won't run anything or ask for your password.", .Fill, .Hug, hint)
+        }
+        v.spacer("acts-gap", .Fixed(1.0), .Fixed(20.0))
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            if !command.is_empty() {
+                let copy_text = if s.prefs.how_copied { "Copied" } else { "Copy" }
+                let copy_glyph = if s.prefs.how_copied { ic_check() } else { ic_copy() }
+                button(mut v, c, "copy", copy_text, .Main, .Regular, copy_glyph, .Settings { msg: .Copy })
+            } else if !checking {
+                button(mut v, c, "page", "Open tool page", .Main, .Regular, ic_external_link(), .Settings { msg: .Page })
+            }
+            button(mut v, c, "close", "Close", .Outlined, .Regular, "", .Overlay { msg: .Close })
+        }
+    }
+}

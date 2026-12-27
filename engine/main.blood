@@ -24,6 +24,7 @@ pub struct Doctor {
     pub library: str
     pub runners: Vec<RunnerInfo>
     pub umu: bool
+    pub umu_partial: u64
     pub idle: Vec<RunnerInfo>
     pub partial: u64
     pub installer_log: str
@@ -1145,7 +1146,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
         write_json(Doctor {
             wine: run_wine_version(), prefix: storage.prefix, library: storage.library,
             runners: setup_runners(), umu: find_tool("umu-run").is_some(), installer_log: installer_log(storage),
-            idle: idle_runners(), partial: download_kept(storage, "ge-proton")
+            idle: idle_runners(), partial: download_kept(storage, "ge-proton"), umu_partial: download_kept(storage, "umu")
         })?
         return
     }

@@ -20,6 +20,7 @@ pub struct Command {
     pub text: str
     pub hint: str
     pub glyph: str = ""
+    pub keywords: str = ""
     pub game: str = ""
     pub group: u8 = 0
     pub msg: Msg
@@ -70,20 +71,119 @@ test "the closest titles come first and recent games break ties" {
     assert found(titles, "", 2) == [0, 1]
 }
 
+test "a name match comes before a keyword match" {
+    let s = S {}
+    s.command.query = "speed"
+    let speed = commands(s)
+    assert speed.len() > 1 && speed[0].key == "land-speed_limit"
+    s.command.query = "compat"
+    let compat = commands(s)
+    assert !compat.is_empty() && compat[0].key == "land-compatibility"
+    let advanced = match compat[0].msg {
+        .Settings { msg: .Land { advanced, .. } } => advanced,
+        _ => false,
+    }
+    assert advanced
+}
+
+test "search words can span a title and its keywords" {
+    let s = S {}
+    s.settings.theme = "light"
+    s.command.query = "big screen tv"
+    let tv = commands(s)
+    assert !tv.is_empty() && tv[0].key == "land-big_screen"
+    s.command.query = "tv"
+    let television = commands(s)
+    assert !television.is_empty() && television[0].key == "land-big_screen"
+    s.command.query = "fps"
+    let fps = commands(s)
+    assert !fps.is_empty() && fps[0].key == "land-fps"
+    s.command.query = "mangohud"
+    let hud = commands(s)
+    assert !hud.is_empty() && hud[0].key == "land-fps"
+    s.command.query = "discord"
+    let discord = commands(s)
+    assert !discord.is_empty() && discord[0].key == "land-discord"
+    s.command.query = "wine"
+    let wine = commands(s)
+    assert !wine.is_empty() && wine[0].key == "land-windows"
+    s.command.query = "dark"
+    let dark = commands(s)
+    assert !dark.is_empty() && dark[0].key == "theme-switch"
+}
+
+test "theme switching is an action even before typing" {
+    let s = S {}
+    s.settings.theme = "light"
+    let base = commands(s)
+    let found_action = false
+    for one in base {
+        if one.key == "theme-switch" && one.text == "Use the dark theme" {
+            assert one.msg is .Theme { name: "dark" }
+            found_action = true
+        }
+    }
+    assert found_action
+    s.command.query = "dark"
+    let dark_hits = commands(s)
+    assert dark_hits.len() > 1 && dark_hits[0].key == "theme-switch" && dark_hits[0].msg is .Theme { name: "dark" }
+    s.command.query = ""
+    s.settings.theme = "dark"
+    let dark_base = commands(s)
+    let found_light = false
+    for one in dark_base {
+        if one.key == "theme-switch" {
+            assert one.text == "Use the light theme"
+            found_light = true
+        }
+    }
+    assert found_light
+}
+
 priv fn sorting(name: str, text: str, glyph: str) -> Command { Command { key: "sort-$name", text: "Sort by $text", hint: "", glyph: glyph.clone(), msg: .Sort { name: name.clone() } } }
+
+priv fn place(shelf: Shelf, row: str, advanced: bool) -> Msg {
+    .Settings { msg: .Land { shelf, row: row.clone(), advanced } }
+}
+
+priv fn setting(key: str, text: str, glyph: str, keywords: str, shelf: Shelf, row: str, advanced: bool = false) -> Command {
+    Command {
+        key: "land-$key", text: text.clone(), hint: "", glyph: glyph.clone(), keywords: keywords.clone(),
+        msg: place(shelf, row, advanced),
+    }
+}
 
 priv fn actions(s: S) -> Vec<Command> {
     let all: Vec<Command> = []
     if s.game() is .Some(g) {
         let on = s.is_running(g.id)
-        all.push(Command { key: "play", text: if on { "Stop ${g.title}" } else { "Play ${g.title}" }, hint: "", glyph: if on { ic_square() } else { ic_play() }, msg: if on { Msg.Stop } else { Msg.Play } })
+        all.push(Command { key: "play", text: if on { "Stop ${g.title}" } else { "Play ${g.title}" }, hint: "", glyph: if on { ic_square() } else { ic_play() }, keywords: "launch start run", msg: if on { Msg.Stop } else { Msg.Play } })
     }
-    all.push(Command { key: "add", text: "Add games", hint: "Ctrl 2", glyph: ic_plus(), msg: .Go { tab: .Install } })
-    all.push(Command { key: "settings", text: "Settings", hint: "Ctrl ,", glyph: ic_settings(), msg: .Go { tab: .Settings } })
+    all.push(Command { key: "add", text: "Add games", hint: "Ctrl 2", glyph: ic_plus(), keywords: "find install setup scan folder", msg: .Go { tab: .Install } })
+    all.push(Command { key: "settings", text: "Settings", hint: "Ctrl ,", glyph: ic_settings(), keywords: "options preferences configure", msg: .Settings { msg: .Show { shelf: .General } } })
     let other = if s.dark() { "light" } else { "dark" }
-    all.push(Command { key: "theme", text: "Use the $other theme", hint: "", glyph: if other == "light" { ic_sun() } else { ic_moon() }, msg: .Theme { name: other } })
-    all.push(Command { key: "big", text: if s.settings.big_screen { "Leave big screen" } else { "Use big screen" }, hint: "", glyph: ic_monitor(), msg: .Big })
-    all.push(Command { key: "sidebar", text: if s.beside { "Hide sidebar" } else { "Show sidebar" }, hint: "Ctrl B", glyph: ic_panel_left(), msg: .Sidebar { by_key: true } })
+    all.push(Command { key: "theme-switch", text: if other == "light" { "Use the light theme" } else { "Use the dark theme" }, hint: "", glyph: if other == "light" { ic_sun() } else { ic_moon() }, keywords: "dark light night color appearance theme", msg: .Theme { name: other } })
+    all.push(setting("theme", "Dark theme", ic_moon(), "light system night color appearance change theme", .General, "theme"))
+    all.push(setting("cover_size", "Cover size", ic_layout_grid(), "covers small medium large grid artwork", .General, "cover_size"))
+    all.push(setting("big_screen", "Big screen", ic_tv(), "tv television controller gamepad large display scale", .General, "big_screen"))
+    all.push(setting("background", "Keep running when I close the window", ic_panel_left(), "background tray close quit minimize run", .General, "background"))
+    all.push(setting("boost", "Boost performance", ic_zap(), "gamemode speed slow fast stutter performance", .Playing, "boost"))
+    all.push(setting("fps", "Show frame rate and temperatures", ic_gauge(), "fps mangohud hud overlay temperature performance gauge", .Playing, "fps"))
+    all.push(setting("close", "Close Nozarashi's window", ic_app_window(), "close window game starts playtime after launch minimize", .Playing, "close"))
+    all.push(setting("discord", "Show friends what I'm playing", ic_message_square(), "discord rich presence status friends activity share", .Playing, "discord"))
+    all.push(setting("gamescope", "Give every game a screen of its own", ic_monitor(), "gamescope screen size resolution wrong display window", .Playing, "gamescope", true))
+    let win = if windows_ready(s) { "Windows games are ready" } else { "Get Windows games ready" }
+    all.push(setting("windows", win, ic_app_window(), "wine proton umu runner compatibility windows games download", .Windows, "windows"))
+    all.push(setting("compatibility", "Compatibility tool", ic_sliders_horizontal(), "compatibility runner default automatic tool", .Windows, "compatibility", true))
+    all.push(setting("own_prefix", "Keep each game's Windows files separate", ic_folder(), "own prefix separate windows folder", .Windows, "own_prefix", true))
+    all.push(setting("covers", "Covers and descriptions", ic_image(), "online steam privacy artwork details internet covers metadata", .Privacy, "covers"))
+    all.push(setting("ratings", "How well games run on Linux", ic_circle_check(), "proton protondb ratings privacy steam compatibility windows online", .Privacy, "ratings"))
+    all.push(setting("updates", "Check for updates", ic_refresh_cw(), "updates version upgrade automatic software", .Updates, "updates"))
+    all.push(setting("speed_limit", "Speed limit", ic_download(), "download bandwidth limit speed network updates proton artwork", .Updates, "speed_limit", true))
+    all.push(setting("version", "Version", ic_info(), "version number release current", .Updates, "version", true))
+    all.push(setting("library", "Library file", ic_database(), "library file data storage folder", .Updates, "library", true))
+    all.push(setting("artwork", "Artwork folder", ic_image(), "artwork covers pictures images folder", .Updates, "artwork", true))
+    all.push(Command { key: "sidebar", text: if s.beside { "Hide sidebar" } else { "Show sidebar" }, hint: "Ctrl B", glyph: ic_panel_left(), keywords: "menu panel narrow", msg: .Sidebar { by_key: true } })
     if s.games.len() > 1 {
         if s.settings.sort != "recent" { all.push(sorting("recent", "recently played", ic_arrow_up_down())) }
         if s.settings.sort != "title" { all.push(sorting("title", "title", ic_arrow_up_down())) }
@@ -91,11 +191,23 @@ priv fn actions(s: S) -> Vec<Command> {
         if s.settings.sort != "played" { all.push(sorting("played", "most played", ic_arrow_up_down())) }
     }
     if !s.games.is_empty() {
-        all.push(Command { key: "favorites", text: if s.only_favorites { "Show all games" } else { "Show favorites" }, hint: "", glyph: ic_star(), msg: .Browse { only: !s.only_favorites, collection: "" } })
+        all.push(Command { key: "favorites", text: if s.only_favorites { "Show all games" } else { "Show favorites" }, hint: "", glyph: ic_star(), keywords: "star library", msg: .Browse { only: !s.only_favorites, collection: "" } })
     }
-    for name in s.collections { all.push(Command { key: "show-$name", text: "Show $name", hint: "Collection", glyph: ic_tag(), msg: .Browse { only: false, collection: name.clone() } }) }
-    all.push(Command { key: "quit", text: "Quit Nozarashi", hint: "Ctrl Shift W", glyph: ic_log_out(), msg: .Quit })
+    for name in s.collections { all.push(Command { key: "show-$name", text: "Show $name", hint: "Collection", glyph: ic_tag(), keywords: "collection group", msg: .Browse { only: false, collection: name.clone() } }) }
+    all.push(Command { key: "quit", text: "Quit Nozarashi", hint: "Ctrl Shift W", glyph: ic_log_out(), keywords: "exit close app", msg: .Quit })
     all
+}
+
+priv fn action_rank(one: Command, query: str) -> Option<u64> {
+    if rank(one.text, query) is .Some(score) {
+        if one.key == "theme-switch" { return .Some(0) }
+        return .Some(score)
+    }
+    if one.keywords.is_empty() { return .None }
+    if rank(one.keywords, query) is .Some(score) { return .Some(4u64 + score) }
+    let both = "${one.text} ${one.keywords}"
+    if rank(both, query) is .Some(score) { return .Some(8u64 + score) }
+    .None
 }
 
 pub fn commands(s: S) -> Vec<Command> {
@@ -105,13 +217,22 @@ pub fn commands(s: S) -> Vec<Command> {
         let g = s.games[s.recent[i]].clone()
         out.push(Command { key: "game-${g.id}", text: g.title.clone(), hint: if g.play_seconds == 0 { "" } else { clock(g.play_seconds) }, game: g.id.clone(), group: 0, msg: .Open { id: g.id.clone() } })
     }
+    let scored: Vec<(u64, u64, Command)> = []
+    let seq: u64 = 0
+    let query = s.command.query.clone()
     for one in actions(s) {
-        if s.command.query.is_empty() && (one.key.starts_with("sort-") || one.key.starts_with("show-")) { continue }
-        if rank(one.text, s.command.query).is_some() {
+        if query.is_empty() && (one.key.starts_with("sort-") || one.key.starts_with("show-") || one.key.starts_with("land-")) { continue }
+        if action_rank(one, query) is .Some(score) {
             let copied = one.clone()
-            out.push(Command { group: 1, ..copied })
+            scored.push((score, seq, Command { group: 1, ..copied }))
+            seq += 1
         }
     }
+    scored.sort_by { a, b =>
+        let first = a.0.cmp(b.0)
+        if first is .Equal { a.1.cmp(b.1) } else { first }
+    }
+    for item in scored { out.push(item.2.clone()) }
     out
 }
 
@@ -130,6 +251,7 @@ priv fn run(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
     let msg = all[at].msg.clone()
     close(mut s, mut cmds)
     if msg is .Browse { .. } || msg is .Favorites { .. } || msg is .Collection { .. } || msg is .Sort { .. } { s.tab = .Library }
+    if msg is .Settings { .. } { s.tab = .Settings }
     update(mut s, move msg, mut cmds)
     s.by_key = true
 }
@@ -174,7 +296,7 @@ priv fn list_height(s: S, all: Vec<Command>) -> f32 {
         }
         total += LINE_TALL
     }
-    if all.is_empty() { return GROUP_TALL }
+    if all.is_empty() { return GROUP_TALL + LINE_TALL + 12.0 }
     total + 12.0
 }
 

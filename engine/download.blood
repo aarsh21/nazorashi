@@ -68,18 +68,22 @@ fn download_end(job: DownloadJob) needs { std.sys.Fs } {
     let _ = session_remove_file(download_note_path(job.storage, job.kind))
 }
 
-fn download_run(job: DownloadJob, move cmd: std.sys.Command, what: str) -> std.sys.Output
+fn download_run_status(job: DownloadJob, move cmd: std.sys.Command, what: str) -> std.sys.Output
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let outcome = session_run_existing(job.storage.root, job.token, move cmd) catch {
         std.sys.IoError { kind: cause, .. } => fail EngineError { text: "$what failed: ${cause.message()}" },
     }
     match move outcome {
         .Stopped => fail EngineError { text: STOPPED },
-        .Finished { output } => {
-            if !(output.status is .Code(0)) { fail EngineError { text: "$what failed." } }
-            output
-        },
+        .Finished { output } => output,
     }
+}
+
+fn download_run(job: DownloadJob, move cmd: std.sys.Command, what: str) -> std.sys.Output
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let output = download_run_status(job, move cmd, what)?
+    if !(output.status is .Code(0)) { fail EngineError { text: "$what failed." } }
+    output
 }
 
 priv fn download_dir(storage: Storage) -> str { std.path.join(storage.root, "downloads") }

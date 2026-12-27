@@ -45,6 +45,7 @@ pub struct PadState {
     tries: u64 = 0
     retry_at: u64 = 0
     listening: bool = false
+    offered: bool = false
 }
 
 @derive(Copy)
@@ -251,6 +252,37 @@ pub fn PadState.presses(mut p: PadState, focused: bool, now: u64) -> Vec<Press> 
     }
     p.again(now, mut out)
     out
+}
+
+pub fn PadState.take_greeting(mut p: PadState) -> bool {
+    if p.offered || p.pads.is_empty() { return false }
+    p.offered = true
+    true
+}
+
+pub fn controller_greeting(mut s: S) -> bool {
+    if !s.pad.take_greeting() { return false }
+    if s.settings.big_screen { return false }
+    s.say("Controller connected. Turn on Big screen in the sidebar for larger text and buttons.", false)
+    true
+}
+
+test "a controller is offered big screen once a session" {
+    let p = PadState {}
+    assert !p.take_greeting()
+    p.pads.push(Pad { raw: 5, path: "/dev/input/event5" })
+    assert p.take_greeting() && !p.take_greeting()
+    p.pads.clear()
+    p.pads.push(Pad { raw: 6, path: "/dev/input/event6" })
+    assert !p.take_greeting()
+    let s = S {}
+    s.pad.pads.push(Pad { raw: 7, path: "/dev/input/event7" })
+    assert controller_greeting(mut s) && s.toast.contains("Big screen") && !s.toast_bad
+    assert !controller_greeting(mut s)
+    let t = S {}
+    t.settings.big_screen = true
+    t.pad.pads.push(Pad { raw: 8, path: "/dev/input/event8" })
+    assert !controller_greeting(mut t) && t.toast.is_empty()
 }
 
 pub fn pad_watch(p: PadState, mut sh: ui.app.Shell<Win, Msg>) {
