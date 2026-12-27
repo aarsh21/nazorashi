@@ -4,6 +4,16 @@ Blood is released under the MIT License (see [LICENSE](LICENSE)). It also incorp
 from the following third-party works. Each entry lists the files involved, the upstream
 copyright notice, and the license that applies.
 
+## Lucide Icons — ISC License and MIT License
+
+Nazorashi bundles Lucide's icon font (`assets/fonts/lucide.ttf`) and names its glyphs in
+`desk/app/src/icons.blood`. Lucide is Copyright (c) 2026 Lucide Icons and Contributors and is
+licensed under the ISC License; some icons derive from Feather (Copyright (c) 2013-present Cole
+Bemis, MIT License). The full text is in [LUCIDE-LICENSE](LUCIDE-LICENSE).
+
+- Source: <https://lucide.dev/>
+- Package: `lucide-static`
+
 ## Unicode License V3
 
 Unicode character data and property tables used by `std/unicode.blood`, `std/unicode_tests.blood`,

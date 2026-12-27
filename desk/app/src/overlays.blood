@@ -1,0 +1,248 @@
+namespace desk
+
+pub fn overlay_id() -> ui.Id { ui.key("root").child("overlay") }
+pub fn menu_id() -> ui.Id { overlay_id().child("layer").child("menu") }
+pub fn menu_item_id(i: u64) -> ui.Id { menu_id().child("item-$i") }
+pub fn dialog_id() -> ui.Id { overlay_id().child("center").child("dialog") }
+pub fn dialog_field_id(key: str) -> ui.Id { dialog_id().child("name").child(key).child("entry").child("input") }
+pub fn dialog_button_id(key: str) -> ui.Id { dialog_id().child("actions").child(key) }
+
+pub fn overlay_turn(s: S) -> ui.Transition { if s.overlay.by_key { .Snap } else { .Curve(motion.LEAD.enter) } }
+
+pub fn tip_turn(tip: TipState) -> ui.Transition { if tip.by_key { .Snap } else { .Curve(motion.LEAD.enter) } }
+
+priv fn menu_height(items: [MenuItem]) -> f32 {
+    let total: f32 = 0.0
+    for i in 0..items.len() {
+        if items[i].gap { total += 9.0 }
+        total += 32.0
+    }
+    total
+}
+
+fn next_menu_index(items: [MenuItem], from: u64, by: i64) -> u64 {
+    let n = items.len()
+    if n == 0 { return 0 }
+    let start = if from < n { from.to_i64() } else { 0 }
+    for step in 1..n + 1 {
+        let raw = start + by * step.to_i64()
+        let at = ((raw % n.to_i64()) + n.to_i64()) % n.to_i64()
+        if !items[at.to_u64()].disabled { return at.to_u64() }
+    }
+    if from < n { from } else { 0 }
+}
+
+fn place_menu(vp: ui.Size, anchor: ui.Rect, width: f32, height: f32) -> (f32, f32) {
+    let w = ui.nonneg_f32(width)
+    let h = ui.nonneg_f32(height)
+    let margin: f32 = 8.0
+    let x = if anchor.w > 0.0 && anchor.x + anchor.w * 0.5 > vp.w * 0.5 { anchor.x + anchor.w - w } else { anchor.x }
+    if x + w > vp.w - margin { x = vp.w - margin - w }
+    if x < margin { x = margin }
+    let y = if anchor.h > 0.0 { anchor.y + anchor.h + 6.0 } else { margin }
+    if y + h > vp.h - margin { y = anchor.y - 6.0 - h }
+    if y < margin { y = margin }
+    (x, y)
+}
+
+pub fn menu(s: S, mut v: ui.View<Msg>, c: Ink, width: f32, items: [MenuItem], pick: |u64| -> Msg) {
+    let n = items.len()
+    if n == 0 { return }
+    let vp = v.vp()
+    let height = menu_height(items) + 8.0
+    let (x, y) = place_menu(vp, s.overlay.anchor, width, height)
+    let root = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.clear()) })
+    v.stack("overlay", ui.Box { w: .Fill, h: .Fill, style: root }, |mut v| {
+        v.key(.Escape, ui.Mods {}, .Overlay { msg: .Close })
+        v.key(.Tab, ui.Mods {}, .Overlay { msg: .Focus { at: next_menu_index(items, s.overlay.at, 1) } })
+        v.key(.Tab, ui.Mods { shift: true }, .Overlay { msg: .Focus { at: next_menu_index(items, s.overlay.at, -1) } })
+        v.key(.Down, ui.Mods {}, .Overlay { msg: .Focus { at: next_menu_index(items, s.overlay.at, 1) } })
+        v.key(.Up, ui.Mods {}, .Overlay { msg: .Focus { at: next_menu_index(items, s.overlay.at, -1) } })
+        if s.overlay.at < n && !items[s.overlay.at].disabled {
+            v.key(.Enter, ui.Mods {}, pick(s.overlay.at))
+            v.key(.Space, ui.Mods {}, pick(s.overlay.at))
+        }
+        let back = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: back })
+        v.on_click(.Overlay { msg: .Close })
+        v.decorative()
+        v.col("layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let panel = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(c.raise), border_w: 1.0, border: .Some(c.rule), radius: 10.0, pad: ui.Insets.all(4.0),
+                shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.18, clip_children: true,
+                fade_enter: true, enter_dy: if s.overlay.by_key { 0.0 } else { 4.0 }, transition: overlay_turn(s),
+            })
+            v.col("menu", ui.Box { w: .Fixed(width), h: .Hug, style: panel }) { mut v =>
+                for i in 0..n {
+                    let one = items[i]
+                    if one.gap {
+                        let line = v.style(ui.Style { bg: .Some(c.rule) })
+                        v.col("gap-$i", ui.Box { w: .Fill, h: .Fixed(9.0), justify: .Center }) { mut v =>
+                            v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+                        }
+                    }
+                    let on = i == s.overlay.at
+                    let id = menu_item_id(i)
+                    let clear = ui.Color.clear()
+                    let focused = id == s.active_focus || id == c.focused
+                    let look = v.style(ui.Style {
+                        radius: 6.0, border_w: 1.5, border: .Some(if s.overlay.by_key && focused { c.focus } else { clear }),
+                        bg: .Some(if on { c.press } else { clear }),
+                        hover_bg: .Some(if one.disabled { clear } else { c.press }),
+                        pressed_bg: .Some(c.press), opacity: if one.disabled { 0.45 } else { 1.0 },
+                        pad: ui.Insets.xy(8.0, 0.0), transition: turn(c),
+                    })
+                    let fg = if one.bad { c.bad } else { c.ink }
+                    v.row("item-$i", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 10.0, align: .Center, style: look }) { mut v =>
+                        if !one.disabled { v.on_click(pick(i)) }
+                        v.describe(if one.disabled { ui.DISABLED } else if one.checked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        if !one.glyph.is_empty() {
+                            let icon = v.style(icon_look(c, 16.0, if one.bad { c.bad } else { c.soft }))
+                            v.text_box("icon", one.glyph, .Fixed(16.0), .Hug, icon)
+                            v.decorative()
+                        }
+                        let said = v.style(fitting(one.text, words(13.5, if on { MEDIUM } else { REGULAR }, fg)))
+                        v.text_box("text", one.text, .Fill, .Fixed(18.0), said)
+                        if !one.hint.is_empty() { key_hint(mut v, c, "hint", one.hint) }
+                        if one.checked {
+                            let icon = v.style(icon_look(c, 16.0, c.ink))
+                            v.text_box("check", ic_check(), .Fixed(16.0), .Hug, icon)
+                            v.decorative()
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+pub fn choice_menu(s: S, mut v: ui.View<Msg>, c: Ink, width: f32, options: [str], chosen: u64, pick: |u64| -> Msg) {
+    let items: Vec<MenuItem> = []
+    for i in 0..options.len() { items.push(MenuItem { key: options[i].clone(), text: options[i].clone(), checked: i == chosen }) }
+    menu(s, mut v, c, width, items.view_of(), pick)
+}
+
+pub fn dialog_frame(s: S, mut v: ui.View<Msg>, c: Ink, title: str, width: f32, body: |mut ui.View<Msg>| -> ()) {
+    let vp = v.vp()
+    let w = std.num.min(width, std.num.max(vp.w - 32.0, 280.0))
+    let x = std.num.max(8.0, (vp.w - w) * 0.5)
+    let y: f32 = if vp.h < 520.0 { 24.0 } else { 130.0 }
+    let root = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(shade_color(s.dark())) })
+    v.stack("overlay", ui.Box { w: .Fill, h: .Fill, style: root }, |mut v| {
+        v.key(.Escape, ui.Mods {}, .Overlay { msg: .Close })
+        v.key(.Tab, ui.Mods {}, .Overlay { msg: .Cycle { by: 1 } })
+        v.key(.Tab, ui.Mods { shift: true }, .Overlay { msg: .Cycle { by: -1 } })
+        v.key(.Down, ui.Mods {}, .Overlay { msg: .Cycle { by: 1 } })
+        v.key(.Up, ui.Mods {}, .Overlay { msg: .Cycle { by: -1 } })
+        let back = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: back })
+        v.on_click(.Overlay { msg: .Close })
+        v.decorative()
+        v.col("center", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let panel = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(c.raise), border_w: 1.0, border: .Some(c.rule), radius: 14.0,
+                pad: ui.Insets.all(22.0), shadow_blur: 64.0, shadow_dy: 24.0, shadow_alpha: 0.28,
+                fade_enter: true, enter_dy: if s.overlay.by_key { 0.0 } else { 8.0 }, transition: overlay_turn(s),
+            })
+            v.col("dialog", ui.Box { w: .Fixed(w), h: .Hug, style: panel }) { mut v =>
+                v.describe_dialog()
+                if !title.is_empty() {
+                    let name = v.style(fitting(title, ui.Style { font: ui.Font.sized(16.0, SEMIBOLD), color: .Some(c.ink) }))
+                    v.text_box("title", title, .Fill, .Hug, name)
+                    v.describe_heading()
+                }
+                body(mut v)
+            }
+        }
+    })
+}
+
+pub fn confirm_dialog(s: S, mut v: ui.View<Msg>, c: Ink, title: str, text: str, detail: str, safe: str, action_label: str, move action: Msg) {
+    dialog_frame(s, mut v, c, title, 460.0) { mut v =>
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+        let said = v.style(fitting(text, ui.Style { font: ui.Font.sized(13.5, REGULAR), color: .Some(c.soft) }))
+        v.text_box("text", text, .Fill, .Hug, said)
+        if !detail.is_empty() {
+            v.spacer("detail-gap", .Fixed(1.0), .Fixed(12.0))
+            let path = v.style(fitting(detail, words(12.5, MONO, c.soft)))
+            v.text_box("detail", detail, .Fill, .Hug, path)
+        }
+        v.spacer("acts-gap", .Fixed(1.0), .Fixed(20.0))
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            button(mut v, c, "safe", safe, .Outlined, .Regular, "", .Overlay { msg: .Close })
+            button(mut v, c, "confirm", action_label, .Destructive, .Regular, "", action.clone())
+        }
+    }
+}
+
+pub fn new_collection_dialog(s: S, mut v: ui.View<Msg>, c: Ink) {
+    dialog_frame(s, mut v, c, "New collection", 460.0) { mut v =>
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+        let said = v.style(ui.Style { font: ui.Font.sized(13.5, REGULAR), color: .Some(c.soft) })
+        v.text_box("text", "Give it a name. Add games from a game's Collections screen.", .Fill, .Hug, said)
+        v.spacer("field-gap", .Fixed(1.0), .Fixed(14.0))
+        v.col("name", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let label_style = v.style(words(13.5, MEDIUM, c.ink))
+            v.text_box("label", "Name", .Fill, .Hug, label_style)
+            text_field(mut v, c, s, "field", "Collection name", "Name", s.new_collection, "", REGULAR, .Fill, 36.0, |move text| .Overlay { msg: .TypeCollection { text: move text } }, .Some(.Overlay { msg: .CreateCollection }))
+        }
+        if !s.collection_trouble.is_empty() {
+            v.spacer("trouble-gap", .Fixed(1.0), .Fixed(8.0))
+            let bad = v.style(words(13.0, REGULAR, c.bad))
+            v.text_box("trouble", s.collection_trouble, .Fill, .Hug, bad)
+        }
+        v.spacer("acts-gap", .Fixed(1.0), .Fixed(20.0))
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            button(mut v, c, "safe", "Cancel", .Outlined, .Regular, "", .Overlay { msg: .Close })
+            button(mut v, c, "confirm", "Create collection", .Main, .Regular, "", .Overlay { msg: .CreateCollection })
+        }
+    }
+}
+
+pub fn tooltip_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let .Some(tip) = s.tip else { return }
+    if tip.text.is_empty() { return }
+    let vp = v.vp()
+    let font = ui.Font.sized(12.0, MEDIUM)
+    let w = v.measure_text(tip.text, font) + 16.0
+    let h: f32 = 28.0
+    let x = tip.at.x + tip.at.w * 0.5 - w * 0.5
+    if x + w > vp.w - 8.0 { x = vp.w - 8.0 - w }
+    if x < 8.0 { x = 8.0 }
+    let y = tip.at.y + tip.at.h + 6.0
+    if y + h > vp.h - 8.0 { y = tip.at.y - 6.0 - h }
+    if y < 8.0 { y = 8.0 }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("tip-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }, style: layer }) { mut v =>
+        let look = v.style(ui.Style {
+            overlay: true, blocks_input: false, bg: .Some(c.ink), radius: 6.0, pad: ui.Insets.xy(8.0, 4.0),
+            shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.20,
+            fade_enter: true, enter_dy: if tip.by_key { 0.0 } else { 4.0 }, transition: tip_turn(tip),
+        })
+        v.row("tip", ui.Box { w: .Hug, h: .Hug, max_w: 280.0, style: look }) { mut v =>
+            let said = v.style(ui.Style { font, color: .Some(c.paper) })
+            v.text_box("text", tip.text, .Hug, .Hug, said)
+        }
+        v.decorative()
+    }
+}
+
+pub fn toast(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if s.toast.is_empty() { return }
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("toast-layer", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .End, pad: ui.Insets.all(20.0), style: layer }) { mut v =>
+        let look = v.style(ui.Style {
+            overlay: true, blocks_input: false, bg: .Some(c.raise), border_w: 1.0, border: .Some(c.rule), radius: 10.0,
+            pad: ui.Insets.xy(14.0, 12.0), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.18,
+            fade_enter: true, enter_dy: 8.0, transition: .Curve(motion.LEAD.enter),
+        })
+        v.row("toast", ui.Box { w: .Hug, max_w: 460.0, gap: 10.0, align: .Center, style: look }) { mut v =>
+            let glyph = if s.toast_bad { ic_triangle_alert() } else { ic_info() }
+            let icon = v.style(icon_look(c, 16.0, if s.toast_bad { c.bad } else { c.ink }))
+            v.text_box("icon", glyph, .Fixed(16.0), .Hug, icon)
+            v.decorative()
+            let said = v.style(fitting(s.toast, words(13.5, MEDIUM, c.ink)))
+            v.text_box("said", s.toast, .Hug, .Hug, said)
+        }
+    }
+}

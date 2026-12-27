@@ -41,6 +41,7 @@ const IS_SEEN: u64 = IS_ENABLED | IS_SENSITIVE | IS_SHOWING | IS_VISIBLE
 pub const SAYS_HEADING: str = "heading"
 pub const SAYS_RADIO: str = "radio"
 pub const SAYS_SWITCH: str = "switch"
+pub const SAYS_CHECKBOX: str = "checkbox"
 
 @derive(Eq)
 pub struct Spoken {
@@ -121,11 +122,12 @@ pub fn spoken_nodes(tree: ui.engine.Access) -> Vec<Spoken> {
         } else if control {
             let toggles = n.role == 9 || value == SAYS_SWITCH
             let radio = value == SAYS_RADIO
-            one.role = if toggles { ROLE_CHECK } else if radio { ROLE_RADIO } else { ROLE_BUTTON }
+            let checkbox = value == SAYS_CHECKBOX
+            one.role = if toggles || checkbox { ROLE_CHECK } else if radio { ROLE_RADIO } else { ROLE_BUTTON }
             one.states = one.states | IS_FOCUSABLE
-            if toggles || radio { one.states = one.states | IS_CHECKABLE }
+            if toggles || radio || checkbox { one.states = one.states | IS_CHECKABLE }
             if (n.flags & ui.CHECKED) != 0 { one.states = one.states | IS_CHECKED }
-            one.name = if toggles || radio || value.is_empty() { name } else { value }
+            one.name = if toggles || radio || checkbox || value.is_empty() { name } else { value }
             if one.name.is_empty() { let _ = unnamed.insert(out.len() + 1) }
         } else {
             one.role = if n.role == 5 || value == SAYS_HEADING { ROLE_HEADING } else if n.role == 6 { ROLE_LABEL } else { ROLE_PANEL }

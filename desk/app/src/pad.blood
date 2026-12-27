@@ -322,61 +322,62 @@ priv fn arrow(press: Press) -> i32 {
     }
 }
 
-priv fn panel_top(s: S) -> f32 { if s.beside { INSET } else { TOP } }
+priv fn panel_top(s: S) -> f32 { INSET }
 
-priv fn panel_left(s: S) -> f32 { if s.beside { SIDEBAR } else { 0.0 } }
+priv fn panel_left(s: S) -> f32 { if s.beside { SIDEBAR } else { INSET } }
+
+priv fn content_top(s: S) -> f32 { panel_top(s) + BAR }
 
 priv fn aim_at(mut s: S, stop: Stop) {
     s.aim = .Some(stop.id)
     if stop.at.x < panel_left(s) { return }
-    let top = panel_top(s)
+    let top = content_top(s)
     if stop.at.y >= top && stop.at.y + stop.at.h <= top + s.tall { return }
     s.scroll_to = .Some(std.num.max(0.0, s.place + stop.at.y + stop.at.h / 2.0 - top - s.tall / 2.0))
 }
 
 priv fn first_stop(s: S, stops: Vec<Stop>) -> Option<Stop> {
-    let play = ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("page").child("lead").child("words").child("acts").child("play")
+    let play = ui.key("root").child("frame").child("space").child("panel").child("page").child("body").child("hero").child("head-outer").child("gamehead").child("titles").child("acts").child("play")
     let best: Option<Stop> = .None
     for one in stops {
         if one.id == play { return .Some(one) }
-        if one.at.x < panel_left(s) || one.at.y < panel_top(s) { continue }
+        if one.at.x < panel_left(s) || one.at.y < content_top(s) { continue }
         if best is .Some(b) && (b.at.y < one.at.y || (b.at.y == one.at.y && b.at.x <= one.at.x)) { continue }
         best = .Some(one)
     }
-    best
-}
-
-priv fn on_first_row(s: S) -> bool {
-    for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { return i < s.columns } }
-    true
+    if best.is_some() { return best }
+    for one in stops { if one.at.x >= panel_left(s) && one.at.y >= panel_top(s) { return .Some(one) } }
+    .None
 }
 
 pub fn pad_steer(mut s: S, stops: Vec<Stop>, press: Press) -> bool {
     let from: Option<Stop> = .None
     for one in stops { if one.id == s.focused { from = .Some(one) } }
-    let shelf = s.tab == .Library && !s.order.is_empty()
-    let grid = panel_top(s) + LEAD + shelf_tall(s) - s.place
-    if from is .Some(here) {
-        let near = [one for one in stops if !shelf || one.at.x < panel_left(s) || one.at.y < grid]
-        let aside = here.at.x < panel_left(s)
-        let beside = [one for one in near if (one.at.x < panel_left(s)) == aside]
-        let across = press == .Left || press == .Right
-        let found = nearest(here.at, beside, press)
-        if found.is_none() && across { found = nearest(here.at, near, press) }
-        if found is .Some(to) { aim_at(mut s, to) }
-        else if shelf && press == .Down { s.aim = .Some(ui.Id.none()) }
+    let overlay = !(s.overlay.kind is .None)
+    if overlay {
+        if from is .Some(here) {
+            if nearest(here.at, stops, press) is .Some(to) { s.aim = .Some(to.id) }
+            return true
+        }
+        if first_stop(s, stops) is .Some(to) { s.aim = .Some(to.id) }
         return true
     }
-    if shelf {
-        if press != .Up || !on_first_row(s) { return false }
-        for one in stops { if one.id == shelf_first(s) { aim_at(mut s, one) } }
+    if from is .Some(here) {
+        let aside = s.beside && here.at.x < panel_left(s)
+        let across = press == .Left || press == .Right
+        let pool = if across {
+            stops
+        } else if aside {
+            [one for one in stops if one.at.x < panel_left(s)]
+        } else {
+            [one for one in stops if one.at.x >= panel_left(s)]
+        }
+        if nearest(here.at, pool, press) is .Some(to) { aim_at(mut s, to) }
         return true
     }
     if first_stop(s, stops) is .Some(to) { aim_at(mut s, to) }
     true
 }
-
-priv fn shelf_first(s: S) -> ui.Id { ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("library").child("head").child("all") }
 
 priv fn next_tab(tab: Tab, by: i64) -> i32 {
     let at: i64 = match tab { .Library | .Page => 0, .Install => 1, .Settings => 2 }
@@ -395,9 +396,13 @@ priv fn focus_of(mut r: ui.app.Runner<Win, Msg>) -> ui.Id {
 
 pub fn pad_press(mut s: S, mut r: ui.app.Runner<Win, Msg>, press: Press) needs { ui.WindowHost } {
     if s.focused.is_none() && s.tab != .Library { s.focused = focus_of(mut r) }
+    let in_menu = match s.overlay.kind {
+        .Menu { menu: _ } => true,
+        _ => false,
+    }
     match press {
         .Select => if s.command.open || !is_blank(s, focus_of(mut r)) { post_key(mut r, ui.engine.HOST_KEY_ENTER, 0) },
-        .Back => if s.tab == .Library && !s.focused.is_none() && !s.command.open { s.aim = .Some(ui.Id.none()) } else { post_key(mut r, ui.engine.HOST_KEY_ESCAPE, 0) },
+        .Back => if s.command.open || !(s.overlay.kind is .None) { post_key(mut r, ui.engine.HOST_KEY_ESCAPE, 0) } else if s.tab == .Library && !s.focused.is_none() { s.aim = .Some(ui.Id.none()) } else { post_key(mut r, ui.engine.HOST_KEY_ESCAPE, 0) },
         .Star => post_key(mut r, 100, CTRL),
         .Details => post_key(mut r, 105, CTRL),
         .Before => post_key(mut r, next_tab(s.tab, -1), CTRL),
@@ -406,7 +411,7 @@ pub fn pad_press(mut s: S, mut r: ui.app.Runner<Win, Msg>, press: Press) needs {
         .PageDown => post_key(mut r, ui.engine.HOST_KEY_PAGE_DOWN, 0),
         .Search => post_key(mut r, 107, CTRL),
         .Big => post_key(mut r, 98, CTRL + 2),
-        _ => if s.command.open || !pad_steer(mut s, stops_of(mut r), press) { post_key(mut r, arrow(press), 0) },
+        _ => if s.command.open || in_menu { post_key(mut r, arrow(press), 0) } else if !pad_steer(mut s, stops_of(mut r), press) { post_key(mut r, arrow(press), 0) },
     }
 }
 

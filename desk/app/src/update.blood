@@ -31,9 +31,14 @@ priv fn step(mut s: S, by: i64) {
 priv fn scroll_goal(s: S) -> f32 {
     let at: u64 = 0
     for i in 0..s.order.len() { if s.games[s.order[i]].id == s.selected { at = i } }
+    if s.view == "list" {
+        let top = library_top(s) + TABLE_HEAD + at.to_f32() * LIST_ROW
+        let to = top - (s.tall - LIST_ROW) / 2.0
+        return if to > 0.0 { to } else { 0.0 }
+    }
     if at < s.columns { return 0.0 }
     let row = row_height(fitted_width(s.wide, s.columns), s.settings.proton_ratings)
-    let top = LEAD + shelf_tall(s) + (at / s.columns).to_f32() * (row + ROW_GAP)
+    let top = library_top(s) + (at / s.columns).to_f32() * (row + ROW_GAP)
     let to = top - (s.tall - row) / 2.0
     if to > 0.0 { to } else { 0.0 }
 }
@@ -66,9 +71,175 @@ priv fn flag(mut s: S, name: str) {
     s.keep_settings()
 }
 
+priv fn top_menu_id() -> ui.Id {
+    ui.key("root").child("frame").child("space").child("panel").child("top").child("bar").child("menu")
+}
+
+priv fn trigger_anchor(s: S, trigger: ui.Id) -> ui.Rect {
+    if s.hover_id == trigger && s.hover_at.w > 0.0 { return s.hover_at }
+    if s.active_focus == trigger && s.active_focus_at.w > 0.0 { return s.active_focus_at }
+    if s.focused == trigger && s.active_focus_at.w > 0.0 { return s.active_focus_at }
+    let left = if s.beside { SIDEBAR } else { INSET }
+    let right = left + s.wide + 2.0
+    ui.Rect { x: right - 40.0, y: INSET + 10.0, w: 32.0, h: 32.0 }
+}
+
+priv fn overlay_focus_ids(s: S) -> Vec<ui.Id> {
+    let out: Vec<ui.Id> = []
+    match s.overlay.kind {
+        .Dialog { dialog } => match dialog {
+            .NewCollection => {
+                out.push(dialog_field_id("field"))
+                out.push(dialog_button_id("safe"))
+                out.push(dialog_button_id("confirm"))
+            },
+            .RemoveGame => {
+                out.push(dialog_button_id("safe"))
+                out.push(dialog_button_id("confirm"))
+            },
+            .None => {},
+        },
+        .Sidebar => {
+            for one in sidebar_focus_ids(s, true) { out.push(one) }
+        },
+        _ => {},
+    }
+    out
+}
+
+priv fn cycle_overlay_focus(mut s: S, by: i64, mut cmds: ui.Cmds<Msg>) {
+    let ids = overlay_focus_ids(s)
+    if ids.is_empty() { return }
+    s.overlay.by_key = true
+    let idx: i64 = 0 - 1
+    for i in 0..ids.len() { if ids[i] == s.active_focus { idx = i.to_i64() } }
+    if idx < 0 { idx = s.overlay.at.to_i64() }
+    let n = ids.len().to_i64()
+    let next = ((idx + by) % n + n) % n
+    s.overlay.at = next.to_u64()
+    cmds.focus(ids[next.to_u64()])
+}
+
+priv fn close_overlay(mut s: S, mut cmds: ui.Cmds<Msg>) {
+    let ret = s.overlay.return_to
+    let reopen = s.overlay.reopen_sidebar
+    let by_key = s.overlay.by_key
+    s.overlay = OpenOverlay {}
+    s.tip = .None
+    if reopen {
+        s.overlay = OpenOverlay { kind: .Sidebar, return_to: top_menu_id(), by_key }
+        s.overlay.at = 0
+    }
+    if !ret.is_none() { cmds.focus(ret) }
+}
+
+priv fn open_menu(mut s: S, menu: MenuKind, trigger: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    s.overlay = OpenOverlay {
+        kind: .Menu { menu }
+        at: 0
+        anchor: trigger_anchor(s, trigger)
+        return_to: trigger
+        by_key: !s.focused.is_none()
+    }
+    s.tip = .None
+    cmds.focus(menu_item_id(0))
+    cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
+}
+
+priv fn dialog_start(dialog: DialogKind) -> ui.Id {
+    match dialog {
+        .NewCollection => dialog_field_id("field"),
+        .RemoveGame => dialog_button_id("safe"),
+        .None => ui.NO_KEY,
+    }
+}
+
+priv fn focus_initial_overlay(s: S, mut cmds: ui.Cmds<Msg>) {
+    match s.overlay.kind {
+        .Menu { .. } => cmds.focus(menu_item_id(s.overlay.at)),
+        .Dialog { dialog } => cmds.focus(dialog_start(dialog)),
+        .Sidebar => cmds.focus(sidebar_first_id()),
+        .None => {},
+    }
+}
+
+priv fn open_dialog(mut s: S, dialog: DialogKind, trigger: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let under_sidebar = s.overlay.kind is .Sidebar
+    let by_key = !s.focused.is_none()
+    s.overlay = OpenOverlay {
+        kind: .Dialog { dialog }
+        at: 0
+        anchor: s.overlay.anchor
+        return_to: trigger
+        by_key
+        reopen_sidebar: under_sidebar
+    }
+    s.tip = .None
+    if dialog is .NewCollection {
+        s.new_collection = ""
+        s.collection_trouble = ""
+    }
+    cmds.focus(dialog_start(dialog))
+    cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
+}
+
+priv fn create_collection(mut s: S, mut cmds: ui.Cmds<Msg>) {
+    let name = s.new_collection.trim().clone()
+    let known = false
+    for one in s.collections { if fold(one) == fold(name) { known = true } }
+    s.collection_trouble = if name.is_empty() { "Enter a name." }
+        else if name.len() > 120 { "Use a shorter name." }
+        else if fold(name) == "favorites" { "Favorites is already in the sidebar." }
+        else if known { "That collection already exists." }
+        else { "" }
+    if !s.collection_trouble.is_empty() { return }
+    s.settings.collections.push(name.clone())
+    s.keep_settings()
+    s.collect()
+    s.new_collection = ""
+    close_overlay(mut s, mut cmds)
+    s.say("Created $name", false)
+}
+
+priv fn page_menu_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
+    if at == 7 {
+        s.overlay.kind = .Dialog { dialog: .RemoveGame }
+        s.overlay.at = 0
+        s.tip = .None
+        cmds.focus(dialog_button_id("safe"))
+        cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
+        return
+    }
+    close_overlay(mut s, mut cmds)
+    let msg: Msg = match at {
+        0 => .Page { msg: .Manage { msg: .Open { chore: .Edit } } },
+        1 => .Page { msg: .Manage { msg: .Open { chore: .Options } } },
+        2 => .Page { msg: .Manage { msg: .Open { chore: .Groups } } },
+        3 => .Page { msg: .Manage { msg: .Open { chore: .Saves } } },
+        4 => .Page { msg: .Manage { msg: .Open { chore: .Log } } },
+        5 => .Page { msg: .Manage { msg: .Shortcut } },
+        6 => .Page { msg: .Manage { msg: .Folder } },
+        _ => .Page { msg: .Manage { msg: .Open { chore: .Uninstall } } },
+    }
+    update(mut s, msg, mut cmds)
+}
+
+priv fn menu_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
+    match s.overlay.kind {
+        .Menu { menu: .Sort } => {
+            let name = sort_key(at).clone()
+            close_overlay(mut s, mut cmds)
+            update(mut s, .Sort { name }, mut cmds)
+        },
+        .Menu { menu: .PageMore } => page_menu_pick(mut s, at, mut cmds),
+        _ => {},
+    }
+}
+
 pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let moved = !(msg is .Pump) && !(msg is .PadsChanged) && !(msg is .Hush { .. }) && !(msg is .Leave { .. })
     if moved { s.by_key = false }
+    if moved && !(msg is .Tip { .. }) { s.tip = .None }
     match move msg {
         .Pump => {},
         .Close => s.hidden = true,
@@ -79,11 +250,20 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.grow = true
             s.keep_settings()
         },
-        .Go { tab } => go(mut s, tab),
+        .Go { tab } => {
+            if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
+            go(mut s, tab)
+        },
         .Pick { id } => pick(mut s, id),
         .Open { id } => {
+            if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
             pick(mut s, id)
             go(mut s, .Page)
+        },
+        .Launch { id } => {
+            if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
+            pick(mut s, id)
+            play(mut s)
         },
         .Visit { id } => {
             if s.tab == .Library && s.selected == id { go(mut s, .Page) } else {
@@ -106,7 +286,69 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.sort()
             } else if s.tab != .Library { s.tab = .Library } else if !s.collection.is_empty() { show_collection(mut s, "") }
         },
-        .Fold => s.folded = !s.folded,
+        .Fold => {
+            if s.roomy { s.folded = !s.folded }
+        },
+        .Sidebar { by_key } => {
+            if s.roomy {
+                s.folded = !s.folded
+            } else if s.overlay.kind is .Sidebar {
+                close_overlay(mut s, mut cmds)
+            } else {
+                s.overlay = OpenOverlay { kind: .Sidebar, at: 0, return_to: top_menu_id(), by_key }
+                s.tip = .None
+                cmds.focus(sidebar_first_id())
+                cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
+            }
+        },
+        .ViewMode { name } => {
+            s.view = move name
+            s.scroll_to = .Some(0.0)
+        },
+        .Browse { only, collection } => {
+            if s.overlay.kind is .Sidebar { close_overlay(mut s, mut cmds) }
+            s.tab = .Library
+            s.only_favorites = only
+            s.collection = move collection
+            s.query = ""
+            s.scroll_to = .Some(0.0)
+            s.sort()
+        },
+        .OpenMenu { menu, trigger } => open_menu(mut s, menu, trigger, mut cmds),
+        .OpenDialog { dialog, trigger } => open_dialog(mut s, dialog, trigger, mut cmds),
+        .Overlay { msg } => match move msg {
+            .Close => close_overlay(mut s, mut cmds),
+            .Ready => focus_initial_overlay(s, mut cmds),
+            .Focus { at } => {
+                s.overlay.by_key = true
+                s.overlay.at = at
+                cmds.focus(menu_item_id(at))
+            },
+            .Pick { at } => menu_pick(mut s, at, mut cmds),
+            .Cycle { by } => cycle_overlay_focus(mut s, by, mut cmds),
+            .TypeCollection { text } => {
+                s.new_collection = move text
+                s.collection_trouble = ""
+            },
+            .CreateCollection => create_collection(mut s, mut cmds),
+            .ConfirmRemove => {
+                let .Some(g) = s.game() else { close_overlay(mut s, mut cmds); return }
+                let id = g.id.clone()
+                let title = g.title.clone()
+                close_overlay(mut s, mut cmds)
+                s.tool(.Page { tag: .Manage { tag: .Removed { id: id.clone(), title } } }, ["engine", "remove", id])
+            },
+        },
+        .Tip { event } => {
+            if event.show {
+                let same = s.tip is .Some(t) && t.key == event.key && t.text == event.text && t.at == event.at && t.by_key == event.by_key
+                if !same {
+                    s.tip = .Some(TipState { key: event.key, text: event.text, at: event.at, by_key: event.by_key })
+                }
+            } else if s.tip is .Some(t) && t.key == event.key {
+                s.tip = .None
+            }
+        },
         .Play => play(mut s),
         .Stop => s.tool(.Quiet { why: "The game couldn't be stopped" }, ["engine", "stop", s.selected.clone()]),
         .Favorite => {

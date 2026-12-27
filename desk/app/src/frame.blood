@@ -1,0 +1,343 @@
+namespace desk
+
+pub const BAR: f32 = 52.0
+pub const GUTTER: f32 = 24.0
+pub const SIDEBAR: f32 = 232.0
+pub const INSET: f32 = 8.0
+pub const LINE: f32 = 32.0
+pub const ROOMY: f32 = 960.0
+
+pub fn sidebar_base(drawer: bool) -> ui.Id {
+    if drawer { ui.key("root").child("overlay").child("drawer").child("sheet").child("sidebar") }
+    else { ui.key("root").child("frame").child("sidebar") }
+}
+
+pub fn sidebar_first_id() -> ui.Id { sidebar_base(true).child("search") }
+
+priv fn sidebar_collections(s: S) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in s.collections { if name != "Favorites" { out.push(name.clone()) } }
+    out
+}
+
+priv fn recent_five(s: S) -> Vec<Game> {
+    let out: Vec<Game> = []
+    let most = std.num.min(s.recent.len(), 5)
+    for i in 0..most {
+        let g = s.games[s.recent[i]]
+        if g.last_played > 0 { out.push(g.clone()) }
+    }
+    out
+}
+
+pub fn sidebar_focus_ids(s: S, drawer: bool) -> Vec<ui.Id> {
+    let base = sidebar_base(drawer)
+    let shelf = base.child("shelf")
+    let out: Vec<ui.Id> = []
+    out.push(base.child("search"))
+    out.push(shelf.child("library"))
+    out.push(shelf.child("add"))
+    out.push(shelf.child("collections-head").child("new"))
+    out.push(shelf.child("fav"))
+    let names = sidebar_collections(s)
+    for i in 0..names.len() { out.push(shelf.child("collection-$i")) }
+    let recent = recent_five(s)
+    for i in 0..recent.len() { out.push(shelf.child("recent-$i")) }
+    out.push(base.child("settings"))
+    out
+}
+
+priv fn favorite_count(s: S) -> u64 {
+    let n: u64 = 0
+    for g in s.games { if g.favorite { n += 1 } }
+    n
+}
+
+priv fn group_count(s: S, name: str) -> u64 {
+    let ids = members(s.groups, name)
+    let n: u64 = 0
+    for g in s.games { if ids.contains(g.id) { n += 1 } }
+    n
+}
+
+pub fn mark(mut v: ui.View<Msg>, dark: bool) {
+    let sun = sun_color(dark)
+    let hill = hill_color(dark)
+    let round = v.style(ui.Style { bg: .Some(sun), corners: .Circle, clip_children: true })
+    v.stack("mark", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: round }) { mut v =>
+        let low = v.style(ui.Style { bg: .Some(hill) })
+        v.col("sky", ui.Box { h: .Fill }) { mut v =>
+            v.spacer("air", .Fill, .Fixed(11.16))
+            v.rect("hill", ui.Box { h: .Fixed(6.84), style: low })
+        }
+    }
+}
+
+pub fn thumb(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, size: f32, over: bool) {
+    let image = s.picture(thumb_key(g.id))
+    let look = v.style(ui.Style { radius: 4.0, clip_children: true, overlay: over, blocks_input: false, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
+    v.stack("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: look }) { mut v =>
+        let top = v.style(ui.Style { radius: 4.0, overlay: over, blocks_input: false })
+        if image.is_none() {
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()), overlay: over, blocks_input: false })
+            v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets.all(size * 0.2), style: v.style(ui.Style { overlay: over, blocks_input: false }) }) { mut v =>
+                v.rect("sun", ui.Box { w: .Fixed(size * 0.3), h: .Fixed(size * 0.3), style: sun })
+            }
+        } else { v.image_styled("art", ui.Size { w: size, h: size * 1.5 }, image, top) }
+        let edge = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(c.rule), overlay: over, blocks_input: false })
+        v.rect("edge", ui.Box { w: .Fixed(size), h: .Fixed(size), style: edge })
+    }
+}
+
+priv fn nav_row(mut v: ui.View<Msg>, c: Ink, key: str, glyph: str, text: str, count: str, on: bool, move msg: Msg) {
+    let row_id = v.scope_id().child(key)
+    let look = v.style(ui.Style {
+        border_w: 1.5, border: .Some(ui.Color.clear()),
+        pressed_border: .Some(if c.still && row_id == c.focused { c.focus } else { ui.Color.clear() }),
+        ..nav_look(c, on)
+    })
+    let fg = if on { c.ink } else { c.soft }
+    v.row(key, ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+        v.on_click(msg)
+        if on { v.describe(ui.SELECTED, "") }
+        let icon = v.style(icon_look(c, 16.0, fg))
+        v.text_box("icon", glyph, .Fixed(16.0), .Hug, icon)
+        v.decorative()
+        let said = v.style(fitting(text, ui.Style { font: ui.Font.sized(13.5, MEDIUM), color: .Some(fg) }))
+        v.text_box("text", text, .Fill, .Fixed(18.0), said)
+        if !count.is_empty() {
+            let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
+            v.text_box("count", count, .Hug, .Hug, number)
+        }
+    }
+}
+
+priv fn group_head(mut v: ui.View<Msg>, c: Ink, key: str, text: str) {
+    let said = v.style(words(12.0, MEDIUM, c.soft))
+    v.row(key, ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("text", text, .Hug, .Hug, said)
+    }
+}
+
+pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink, drawer: bool) {
+    v.col("sidebar", ui.Box { w: .Fixed(SIDEBAR), h: .Fill, pad: ui.Insets { left: 10.0, top: 12.0, right: 10.0, bottom: 12.0 } }) { mut v =>
+        v.row("brand", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            mark(mut v, s.dark())
+            let said = v.style(words(14.0, SEMIBOLD, c.ink))
+            v.text_box("name", "Nazorashi", .Hug, .Hug, said)
+        }
+        v.spacer("brand-gap", .Fixed(1.0), .Fixed(8.0))
+        let search_id = v.scope_id().child("search")
+        let seek = v.style(ui.Style {
+            bg: .Some(c.paper), border_w: 1.5, border: .Some(if c.still && search_id == c.focused { c.focus } else { c.rule }), radius: 6.0,
+            hover_bg: .Some(c.paper), pressed_bg: .Some(c.hover), transition: turn(c),
+        })
+        v.row("search", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: seek }) { mut v =>
+            v.on_click(.Command { msg: .Open { by_key: false } })
+            let icon = v.style(icon_look(c, 16.0, c.soft))
+            v.text_box("icon", ic_search(), .Fixed(16.0), .Hug, icon)
+            v.decorative()
+            let said = v.style(words(13.5, REGULAR, c.soft))
+            v.text_box("text", "Search", .Fill, .Fixed(18.0), said)
+            key_hint(mut v, c, "keys", "Ctrl K")
+        }
+        v.spacer("search-gap", .Fixed(1.0), .Fixed(10.0))
+        v.scroll("shelf", ui.Box { h: .Fill, w: .Fill }) { mut v =>
+            nav_row(mut v, c, "library", ic_library(), "Library", "${s.games.len()}", s.tab == .Library && !s.only_favorites && s.collection.is_empty(), .Browse { only: false, collection: "" })
+            v.spacer("nav-gap", .Fixed(1.0), .Fixed(2.0))
+            nav_row(mut v, c, "add", ic_plus(), "Add games", "", s.tab == .Install, .Go { tab: .Install })
+            v.spacer("collections-space", .Fixed(1.0), .Fixed(12.0))
+            v.row("collections-head", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let said = v.style(words(12.0, MEDIUM, c.soft))
+                v.text_box("text", "Collections", .Fill, .Hug, said)
+                let trigger = v.scope_id().child("new")
+                icon_button(mut v, c, "new", ic_plus(), "New collection", .Quiet, .Regular, .OpenDialog { dialog: .NewCollection, trigger })
+            }
+            nav_row(mut v, c, "fav", ic_star(), "Favorites", "${favorite_count(s)}", s.tab == .Library && s.only_favorites && s.collection.is_empty(), .Browse { only: true, collection: "" })
+            let names = sidebar_collections(s)
+            for i in 0..names.len() {
+                let name = names[i]
+                nav_row(mut v, c, "collection-$i", ic_tag(), name, "${group_count(s, name)}", s.tab == .Library && s.collection == name, .Browse { only: false, collection: name.clone() })
+            }
+            let recent = recent_five(s)
+            if !recent.is_empty() {
+                v.spacer("recent-space", .Fixed(1.0), .Fixed(12.0))
+                group_head(mut v, c, "recent-head", "Recently played")
+                for i in 0..recent.len() {
+                    let g = recent[i]
+                    let on = s.tab == .Page && s.selected == g.id
+                    let rid = v.scope_id().child("recent-$i")
+                    let look = v.style(ui.Style {
+                        border_w: 1.5, border: .Some(ui.Color.clear()),
+                        pressed_border: .Some(if c.still && rid == c.focused { c.focus } else { ui.Color.clear() }),
+                        ..nav_look(c, on)
+                    })
+                    let fg = if on { c.ink } else { c.soft }
+                    v.row("recent-$i", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+                        v.on_click(.Open { id: g.id.clone() })
+                        if on { v.describe(ui.SELECTED, "") }
+                        thumb(s, g, mut v, c, 20.0, false)
+                        let said = v.style(fitting(g.title, ui.Style { font: ui.Font.sized(13.0, if on { MEDIUM } else { REGULAR }), color: .Some(fg) }))
+                        v.text_box("text", g.title, .Fill, .Fixed(18.0), said)
+                    }
+                }
+            }
+            v.spacer("shelf-end", .Fixed(1.0), .Fixed(10.0))
+        }
+        v.spacer("settings-gap", .Fixed(1.0), .Fixed(2.0))
+        let settings_id = v.scope_id().child("settings")
+        let look = v.style(ui.Style {
+            border_w: 1.5, border: .Some(ui.Color.clear()),
+            pressed_border: .Some(if c.still && settings_id == c.focused { c.focus } else { ui.Color.clear() }),
+            ..nav_look(c, s.tab == .Settings)
+        })
+        let fg = if s.tab == .Settings { c.ink } else { c.soft }
+        v.row("settings", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+            v.on_click(.Go { tab: .Settings })
+            if s.tab == .Settings { v.describe(ui.SELECTED, "") }
+            let icon = v.style(icon_look(c, 16.0, fg))
+            v.text_box("icon", ic_settings(), .Fixed(16.0), .Hug, icon)
+            v.decorative()
+            let said = v.style(ui.Style { font: ui.Font.sized(13.5, MEDIUM), color: .Some(fg) })
+            v.text_box("text", "Settings", .Fill, .Fixed(18.0), said)
+            key_hint(mut v, c, "keys", "Ctrl ,")
+        }
+    }
+}
+
+pub fn sidebar_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let root = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(shade_color(s.dark())) })
+    v.stack("overlay", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Overlay { msg: .Close })
+        v.key(.Tab, ui.Mods {}, .Overlay { msg: .Cycle { by: 1 } })
+        v.key(.Tab, ui.Mods { shift: true }, .Overlay { msg: .Cycle { by: -1 } })
+        let back = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: back })
+        v.on_click(.Overlay { msg: .Close })
+        v.decorative()
+        v.row("drawer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let sheet = v.style(ui.Style {
+                overlay: true, blocks_input: true, bg: .Some(c.canvas), border_w: 1.0, border: .Some(c.rule),
+                shadow_blur: 32.0, shadow_dy: 0.0, shadow_alpha: 0.20,
+                fade_enter: true, transition: overlay_turn(s),
+            })
+            v.col("sheet", ui.Box { w: .Fixed(SIDEBAR), h: .Fill, style: sheet }) { mut v =>
+                v.describe_dialog()
+                sidebar(s, mut v, c, true)
+            }
+        }
+    }
+}
+
+pub fn sort_label(name: str) -> str {
+    match name {
+        "title" => "Title",
+        "played" => "Most played",
+        "rating" => "Rating",
+        _ => "Recent",
+    }
+}
+
+pub fn sort_key(at: u64) -> str {
+    match at {
+        1 => "title",
+        2 => "played",
+        3 => "rating",
+        _ => "recent",
+    }
+}
+
+pub fn screen_title(s: S) -> str {
+    match s.tab {
+        .Library => if !s.collection.is_empty() { s.collection.clone() } else if s.only_favorites { "Favorites" } else { "Library" },
+        .Page => "Game",
+        .Install => "Add games",
+        .Settings => "Settings",
+    }
+}
+
+priv fn library_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
+    if s.is_bare() { return }
+    let fw: f32 = if s.wide >= 900.0 { 200.0 } else { 140.0 }
+    text_field(mut v, c, s, "filter", "Filter games", "Filter games", s.query, ic_search(), REGULAR, .Fixed(fw), 32.0, |move text| .Search { text: move text })
+    let trigger = v.scope_id().child("sort")
+    button_trailing(mut v, c, "sort", sort_label(s.settings.sort), .Outlined, .Regular, ic_arrow_up_down(), ic_chevron_down(), .OpenMenu { menu: .Sort, trigger })
+    let grid_on = if s.view == "list" { 1 } else { 0 }
+    segmented(mut v, c, "view", [
+        Segment { key: "grid", text: "", glyph: ic_layout_grid(), label: "Covers" },
+        Segment { key: "list", text: "", glyph: ic_list(), label: "List" },
+    ], grid_on, |i| .ViewMode { name: if i == 0 { "grid" } else { "list" } })
+}
+
+priv fn page_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let favorite = s.game() is .Some(g) && g.favorite
+    icon_button(mut v, c, "favorite", ic_star(), if favorite { "Remove from favorites" } else { "Add to favorites" }, .Quiet, .Regular, .Favorite, if favorite { .Some(c.trace) } else { .None })
+    let trigger = v.scope_id().child("more")
+    icon_button(mut v, c, "more", ic_ellipsis(), "More actions", .Quiet, .Regular, .OpenMenu { menu: .PageMore, trigger })
+}
+
+priv fn install_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let at: u64 = match s.install.place { .Computer => 0, .Setup => 1, .FitGirl => 2 }
+    segmented(mut v, c, "places", [
+        Segment { key: "computer", text: "On this computer", glyph: ic_monitor() },
+        Segment { key: "setup", text: "Setup file", glyph: ic_file_down() },
+        Segment { key: "fitgirl", text: "FitGirl", glyph: ic_store() },
+    ], at, |i| .Install { msg: .From { place: if i == 0 { .Computer } else if i == 1 { .Setup } else { .FitGirl } } })
+}
+
+priv fn settings_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let target = if s.dark() { "light" } else { "dark" }
+    let label = if s.dark() { "Use the light theme" } else { "Use the dark theme" }
+    let glyph = if s.dark() { ic_sun() } else { ic_moon() }
+    icon_button(mut v, c, "theme", glyph, label, .Quiet, .Regular, .Theme { name: target })
+}
+
+pub fn top_bar(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let side_hidden = !s.beside
+    v.col("top", ui.Box { w: .Fill, h: .Fixed(BAR) }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: if side_hidden { 12.0 } else { 24.0 }, top: 0.0, right: 16.0, bottom: 0.0 }, gap: 8.0, align: .Center }) { mut v =>
+            if side_hidden {
+                icon_button(mut v, c, "menu", ic_panel_left(), if s.roomy { "Show sidebar" } else { "Open menu" }, .Quiet, .Regular, .Sidebar { by_key: false })
+            }
+            v.row("lead", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                match s.tab {
+                    .Page => {
+                        let title = if s.game() is .Some(g) { g.title } else { "Game" }
+                        breadcrumb(mut v, c, "crumb", "Library", .Browse { only: false, collection: "" }, title)
+                    },
+                    _ => {
+                        let title = screen_title(s)
+                        let said = v.style(fitting(title, ui.Style { font: ui.Font.sized(13.5, MEDIUM), color: .Some(c.ink) }))
+                        v.text_box("title", title, .Fill, .Fixed(18.0), said)
+                        v.describe_heading()
+                    },
+                }
+            }
+            v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                match s.tab {
+                    .Library => library_actions(s, mut v, c),
+                    .Page => page_actions(s, mut v, c),
+                    .Install => install_actions(s, mut v, c),
+                    .Settings => settings_actions(s, mut v, c),
+                }
+            }
+        }
+        let line = v.style(ui.Style { bg: .Some(c.rule) })
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+    }
+}
+
+pub fn frame(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.row("frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if s.beside { sidebar(s, mut v, c, false) }
+        v.col("space", ui.Box {
+            w: .Fill, h: .Fill, pad: ui.Insets { left: if s.beside { 0.0 } else { INSET }, top: INSET, right: INSET, bottom: INSET },
+        }) { mut v =>
+            let look = v.style(ui.Style { bg: .Some(c.paper), border_w: 1.0, border: .Some(c.rule), radius: 12.0, clip_children: true })
+            v.col("panel", ui.Box { w: .Fill, h: .Fill, style: look }) { mut v =>
+                top_bar(s, mut v, c)
+                screen(s, mut v, c)
+            }
+        }
+    }
+}

@@ -132,6 +132,133 @@ test "each screen has at most one main button and only Play is vermilion" {
     assert seen == SCREENS && wrong == 0
 }
 
+priv fn container_kind(k: ui.engine.Kind) -> bool {
+    match k {
+        .Row { align: _ } | .Col { align: _ } | .Stack => true,
+        _ => false,
+    }
+}
+
+priv fn bordered_group(scene: ui.Scene<Msg>, i: u64) -> bool {
+    let d = scene.slab.v.decl
+    let s = scene.slab.shown
+    if !container_kind(d.kind[i]) { return false }
+    let st = s.style[i]
+    if !(st.border_w > 0.5) { return false }
+    let .Some(col) = st.border else { return false }
+    if !(col.a > 0.01) { return false }
+    if st.bg is .Some(bg) { if bg.a > 0.01 { return false } }
+    if d.msg[i].is_some() { return false }
+    if d.end[i].to_u64() <= i + 1u64 { return false }
+    true
+}
+
+test "bordered groups never nest inside another bordered group" {
+    let seen: u64 = 0
+    let nested: u64 = 0
+    each_screen { _s, scene =>
+        seen += 1
+        let d = scene.slab.v.decl
+        let total = scene.slab.shown.style.len()
+        for i in 0..total {
+            if !bordered_group(scene, i) { continue }
+            let at = d.parent[i]
+            while at != ui.NO_NODE {
+                let p = at.to_u64()
+                if bordered_group(scene, p) { nested += 1 }
+                let up = d.parent[p]
+                if up == at { break }
+                at = up
+            }
+        }
+    }
+    assert seen == SCREENS
+    assert nested == 0
+}
+
+test "artwork keeps its text outside the picture" {
+    let seen: u64 = 0
+    let wrong: u64 = 0
+    for theme in ["dark", "light"] {
+        for (w, h) in SIZES {
+            let s = library_of(3, theme)
+            let _ = fit_window(mut s, w, h)
+            let scene = staged(s, w, h)
+            let d = scene.slab.v.decl
+            let shown = scene.slab.shown
+            let art: Vec<u64> = []
+            if showing_continue(s) {
+                let id = ui.key("root").child("frame").child("space").child("panel").child("library").child("content").child("continue").child("pic")
+                if ui.engine.Decl.find(d, id) is .Some(ix) { art.push(ix.to_u64()) }
+            }
+            for i in 0..d.len() {
+                if d.kind[i] is .Text && d.text_len[i] > 0 && shown.alpha[i] > 0.02 {
+                    let at = d.parent[i]
+                    while at != ui.NO_NODE {
+                        if art.contains(at.to_u64()) { wrong += 1; break }
+                        let up = d.parent[at.to_u64()]
+                        if up == at { break }
+                        at = up
+                    }
+                }
+            }
+            let p = library_of(3, theme)
+            let _ = fit_window(mut p, w, h)
+            send_to(mut p, .Go { tab: .Page })
+            let page = staged(p, w, h)
+            let pd = page.slab.v.decl
+            let ps = page.slab.shown
+            let banner_id = ui.key("root").child("frame").child("space").child("panel").child("page").child("body").child("hero").child("banner")
+            if ui.engine.Decl.find(pd, banner_id) is .Some(ix) {
+                let banner = ix.to_u64()
+                for i in 0..pd.len() {
+                    if pd.kind[i] is .Text && pd.text_len[i] > 0 && ps.alpha[i] > 0.02 {
+                        let at = pd.parent[i]
+                        while at != ui.NO_NODE {
+                            if at.to_u64() == banner { wrong += 1; break }
+                            let up = pd.parent[at.to_u64()]
+                            if up == at { break }
+                            at = up
+                        }
+                    }
+                }
+            }
+            seen += 1
+        }
+    }
+    assert seen == 6 && wrong == 0
+}
+
+test "a narrow window reaches the whole sidebar from the top bar and Ctrl B" {
+    let s = library_of(12, "dark")
+    let _ = fit_window(mut s, 760.0, 700.0)
+    assert !s.beside
+    let wide = staged(s, 760.0, 700.0)
+    let names = [one.name.clone() for one in spoken_nodes(wide.a11y) if (one.states & IS_FOCUSABLE) != 0]
+    assert names.contains("Open menu")
+    let cmds = ui.Cmds.new<Msg>()
+    let s2 = s
+    update(mut s2, .Sidebar { by_key: true }, mut cmds)
+    assert s2.overlay.kind is .Sidebar
+    let sheet = staged(s2, 760.0, 700.0)
+    let found = [one.name.clone() for one in spoken_nodes(sheet.a11y) if (one.states & IS_FOCUSABLE) != 0]
+    let has_search = false
+    let has_library = false
+    let has_add = false
+    let has_new = false
+    let has_fav = false
+    let has_settings = false
+    for name in found {
+        if name == "Search" { has_search = true }
+        if name.starts_with("Library") { has_library = true }
+        if name == "Add games" { has_add = true }
+        if name == "New collection" { has_new = true }
+        if name.starts_with("Favorites") { has_fav = true }
+        if name == "Settings" { has_settings = true }
+    }
+    assert has_search && has_library && has_add && has_new && has_fav && has_settings
+}
+
 test "every button has a name in sentence case" {
     let seen: u64 = 0
     let wrong: Vec<str> = []
@@ -206,6 +333,38 @@ test "a screen reader hears a name for every control and a heading on every scre
         unnamed += [one.id for one in all if (one.states & IS_FOCUSABLE) != 0 && one.name.is_empty()].len()
     }
     assert screens == SCREENS && headed == SCREENS && unnamed == 0
+}
+
+priv fn sized_library() -> S {
+    let s = library_of(3, "dark")
+    let _ = fit_window(mut s, 1280.0, 860.0)
+    s
+}
+
+test "menus and dialogs name every control for a screen reader" {
+    let menu_state = sized_library()
+    send_to(mut menu_state, .OpenMenu { menu: .Sort, trigger: ui.key("root").child("frame") })
+    let menu_names = [one.name.clone() for one in spoken_nodes(staged(menu_state, 1280.0, 860.0).a11y) if (one.states & IS_FOCUSABLE) != 0]
+    for want in ["Recent", "Title", "Most played", "Rating"] {
+        assert menu_names.contains(want)
+    }
+    let remove_state = sized_library()
+    send_to(mut remove_state, .OpenDialog { dialog: .RemoveGame, trigger: ui.key("root").child("frame") })
+    let remove_names = [one.name.clone() for one in spoken_nodes(staged(remove_state, 1280.0, 860.0).a11y) if (one.states & IS_FOCUSABLE) != 0]
+    for want in ["Cancel", "Remove from library"] {
+        assert remove_names.contains(want)
+    }
+    let create_state = sized_library()
+    send_to(mut create_state, .OpenDialog { dialog: .NewCollection, trigger: ui.key("root").child("frame") })
+    let create_names = [one.name.clone() for one in spoken_nodes(staged(create_state, 1280.0, 860.0).a11y) if (one.states & IS_FOCUSABLE) != 0]
+    for want in ["Collection name", "Cancel", "Create collection"] {
+        assert create_names.contains(want)
+    }
+    let search_state = sized_library()
+    send_to(mut search_state, .Command { msg: .Open { by_key: true } })
+    let search_names = [one.name.clone() for one in spoken_nodes(staged(search_state, 1280.0, 860.0).a11y) if (one.states & IS_FOCUSABLE) != 0]
+    assert search_names.contains("Search games and actions")
+    assert search_names.contains("Add games")
 }
 
 test "a screen reader hears whether a setting is on" {

@@ -20,6 +20,7 @@ priv fn load_fonts(mut r: ui.app.Runner<Win, Msg>, dir: str) needs { ui.WindowHo
     load_font(mut r, dir, MONO, "GeistMono-Regular", 0)
     load_font(mut r, dir, MONO_MEDIUM, "GeistMono-Medium", 1)
     load_font(mut r, dir, SERIF, "GeistSerif-Regular", 0)
+    load_font(mut r, dir, ICON, "lucide", 0)
 }
 
 priv fn east_fonts(lang: str) -> Vec<str> {
@@ -61,17 +62,19 @@ priv fn composing(mut r: ui.app.Runner<Win, Msg>) -> ui.Id needs { ui.WindowHost
 }
 
 fn draw(_w: Win, s: S, mut v: ui.View<Msg>) {
-    let c = Ink { held: if s.calm { ui.NO_KEY } else { s.held }, focused: s.focused, still: s.by_key || !s.focused.is_none(), ..ink_of(s.dark()) }
+    let c = Ink { held: if s.calm { ui.NO_KEY } else { s.held }, focused: s.focused, still: s.by_key || !s.focused.is_none(), dark: s.dark(), ..ink_of(s.dark()) }
     let root = v.style(ui.Style { bg: .Some(c.canvas) })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
         frame(s, mut v, c)
+        overlay_layer(s, mut v, c)
         command_sheet(s, mut v, c)
+        tooltip_layer(s, mut v, c)
         toast(s, mut v, c)
+        keys(s, mut v)
     }
-    keys(s, mut v)
 }
 
-priv fn screen(s: S, mut v: ui.View<Msg>, c: Ink) {
+pub fn screen(s: S, mut v: ui.View<Msg>, c: Ink) {
     match s.tab {
         .Library => library(s, mut v, c),
         .Page => page(s, mut v, c),
@@ -80,30 +83,62 @@ priv fn screen(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn panel(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let look = v.style(ui.Style { bg: .Some(c.paper), border: .Some(c.rule), border_w: 1.0, radius: 10.0, clip_children: true })
-    v.stack("panel", ui.Box { h: .Fill, style: look }) { mut v => screen(s, mut v, c) }
+pub fn sort_menu_items(s: S) -> Vec<MenuItem> {
+    let out: Vec<MenuItem> = []
+    let all: [str; 4] = ["Recent", "Title", "Most played", "Rating"]
+    let keys: [str; 4] = ["recent", "title", "played", "rating"]
+    for i in 0..4u64 {
+        if i == 3 && !s.settings.proton_ratings { continue }
+        out.push(MenuItem { key: keys[i].clone(), text: all[i].clone(), checked: keys[i] == s.settings.sort || (i == 0 && !s.settings.proton_ratings && s.settings.sort == "rating") })
+    }
+    out
 }
 
-priv fn frame(s: S, mut v: ui.View<Msg>, c: Ink) {
-    if s.beside {
-        v.row("wide", ui.Box { h: .Fill }) { mut v =>
-            sidebar(s, mut v, c)
-            v.col("inset", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: INSET, right: INSET, bottom: INSET } }) { mut v => panel(s, mut v, c) }
-        }
-    } else {
-        v.col("slim", ui.Box { h: .Fill }) { mut v =>
-            top_row(s, mut v, c)
-            v.col("inset", ui.Box { h: .Fill, pad: ui.Insets { left: INSET, top: 0.0, right: INSET, bottom: INSET } }) { mut v => panel(s, mut v, c) }
-        }
+pub fn page_menu_items(s: S) -> Vec<MenuItem> {
+    let running = s.game() is .Some(g) && s.is_running(g.id)
+    [
+        MenuItem { key: "edit", text: "Edit title and program", glyph: ic_pencil() },
+        MenuItem { key: "options", text: "Game settings", glyph: ic_sliders_horizontal() },
+        MenuItem { key: "collections", text: "Collections", glyph: ic_tag() },
+        MenuItem { key: "saves", text: "Save backups", glyph: ic_save(), disabled: running },
+        MenuItem { key: "log", text: "View log", glyph: ic_scroll_text() },
+        MenuItem { key: "pin", text: "Add to app menu", glyph: ic_pin() },
+        MenuItem { key: "folder", text: "Open folder", glyph: ic_folder() },
+        MenuItem { key: "remove", text: "Remove from library…", glyph: ic_circle_minus(), bad: true, gap: true },
+        MenuItem { key: "uninstall", text: "Uninstall…", glyph: ic_trash_2(), bad: true },
+    ]
+}
+
+priv fn overlay_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
+    match s.overlay.kind {
+        .None => {},
+        .Menu { menu: which } => match which {
+            .Sort => {
+                let items = sort_menu_items(s)
+                menu(s, mut v, c, 220.0, items.view_of(), |i| .Overlay { msg: .Pick { at: i } })
+            },
+            .PageMore => {
+                let items = page_menu_items(s)
+                menu(s, mut v, c, 252.0, items.view_of(), |i| .Overlay { msg: .Pick { at: i } })
+            },
+        },
+        .Dialog { dialog } => match dialog {
+            .None => {},
+            .NewCollection => new_collection_dialog(s, mut v, c),
+            .RemoveGame => {
+                let title = if s.game() is .Some(g) { "Remove ${g.title} from the library?" } else { "Remove this game from the library?" }
+                confirm_dialog(s, mut v, c, title, "No files are deleted. Its playtime and settings are forgotten.", "", "Cancel", "Remove from library", .Overlay { msg: .ConfirmRemove })
+            },
+        },
+        .Sidebar => sidebar_layer(s, mut v, c),
     }
 }
 
 priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'w' }, ui.Mods { cmd: true, shift: true }, .Quit)
-    if s.command.open { return }
+    if s.command.open || s.overlay.kind != .None { return }
     let ctrl = ui.Mods { cmd: true }
-    v.key(.Char { ch: 'k' }, ctrl, .Command { msg: .Toggle })
+    v.key(.Char { ch: 'k' }, ctrl, .Command { msg: .Open { by_key: true } })
     v.key(.Escape, ui.Mods {}, if s.tab == .Install && setup_shown(s) { .Install { msg: .Forget } } else { .Back })
     v.key(.PageDown, ui.Mods {}, .Scroll { pages: 0.8 })
     v.key(.PageUp, ui.Mods {}, .Scroll { pages: 0.0 - 0.8 })
@@ -111,7 +146,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '2' }, ctrl, .Go { tab: .Install })
     v.key(.Char { ch: '3' }, ctrl, .Install { msg: .From { place: .FitGirl } })
     v.key(.Char { ch: ',' }, ctrl, .Go { tab: .Settings })
-    v.key(.Char { ch: 'b' }, ctrl, .Fold)
+    v.key(.Char { ch: 'b' }, ctrl, .Sidebar { by_key: true })
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }, .Big)
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
     if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
@@ -132,7 +167,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
             v.key(.Left, ui.Mods {}, .Step { by: 0 - 1 })
             v.key(.Right, ui.Mods {}, .Step { by: 1 })
         }
-        v.key(.Enter, ui.Mods {}, .Enter)
+        if s.active_focus.is_none() { v.key(.Enter, ui.Mods {}, .Enter) }
     }
 }
 
@@ -224,7 +259,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
 }
 
 priv fn screen_id(s: S) -> ui.Id {
-    let root = ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel")
+    let root = ui.key("root").child("frame").child("space").child("panel")
     match s.tab {
         .Library => root.child("library"),
         .Page => root.child("page"),
@@ -248,11 +283,34 @@ priv fn scroll_place(mut r: ui.app.Runner<Win, Msg>, id: ui.Id) -> f32 {
     place
 }
 
-priv fn touched(mut r: ui.app.Runner<Win, Msg>) -> (ui.Id, ui.Id) {
-    let .Some(at) = r.find_slot(.Main) else { return (ui.NO_KEY, ui.NO_KEY) }
-    let out = (ui.NO_KEY, ui.NO_KEY)
+@derive(Copy)
+struct Hot {
+    held: ui.Id
+    focused: ui.Id
+    hover_id: ui.Id
+    hover_at: ui.Rect
+    active_focus: ui.Id
+    active_focus_at: ui.Rect
+}
+
+priv fn zero_rect() -> ui.Rect { ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+
+priv fn survey(mut r: ui.app.Runner<Win, Msg>) -> Hot {
+    let none = Hot { held: ui.NO_KEY, focused: ui.NO_KEY, hover_id: ui.NO_KEY, hover_at: zero_rect(), active_focus: ui.NO_KEY, active_focus_at: zero_rect() }
+    let .Some(at) = r.find_slot(.Main) else { return none }
+    let out = none
     if r.take_slot(at) is .Some(w) {
-        out = (w.session.scene.pressed(), if w.session.scene.focus_visible() { w.session.scene.focused() } else { ui.NO_KEY })
+        let hover_id = w.session.scene.hovered()
+        let hover_at = w.session.scene.rect_of(hover_id) ?? zero_rect()
+        let active = w.session.scene.focused()
+        let active_at = w.session.scene.rect_of(active) ?? zero_rect()
+        out = Hot {
+            held: w.session.scene.pressed(),
+            focused: if w.session.scene.focus_visible() { active } else { ui.NO_KEY },
+            hover_id, hover_at,
+            active_focus: active,
+            active_focus_at: active_at,
+        }
         r.restore_slot(at, move w)
     }
     out
@@ -270,14 +328,16 @@ priv fn scroll(mut r: ui.app.Runner<Win, Msg>, id: ui.Id, to: f32) {
 }
 
 fn fit_window(mut s: S, w: f32, h: f32) -> bool {
-    let beside = w >= ROOMY && !s.folded
-    let wide = w - INSET * 2.0 - 2.0 - if beside { SIDEBAR - INSET } else { 0.0 }
+    let roomy = w >= ROOMY
+    let beside = roomy && !s.folded
+    let wide = if beside { w - SIDEBAR - INSET - 2.0 } else { w - INSET * 2.0 - 2.0 }
     let columns = columns_for(wide, cover_width(s.settings.cover_size))
-    let tall = h - INSET - 2.0 - if beside { INSET } else { TOP }
-    if wide == s.wide && tall == s.tall && columns == s.columns && beside == s.beside { return false }
+    let tall = h - INSET * 2.0 - 2.0 - BAR
+    if wide == s.wide && tall == s.tall && columns == s.columns && beside == s.beside && roomy == s.roomy { return false }
     s.wide = wide
     s.tall = tall
     s.beside = beside
+    s.roomy = roomy
     s.columns = columns
     true
 }
@@ -349,19 +409,23 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
         }
         if r.window(.Main) is .Some(info) { voice.step(mut s, mut r, info.w, info.h, info.focused) }
         s.day = local_day((std.sys.Clock.wall().ns / 1000000000).to_u64(), s.zone)
-        let (held, focused) = touched(mut r)
-        if held != s.held || focused != s.focused {
-            s.held = held
-            s.focused = focused
+        let hot = survey(mut r)
+        if hot.held != s.held || hot.focused != s.focused {
+            s.held = hot.held
+            s.focused = hot.focused
             fresh = true
         }
+        s.hover_id = hot.hover_id
+        s.hover_at = hot.hover_at
+        s.active_focus = hot.active_focus
+        s.active_focus_at = hot.active_focus_at
         let typed = composing(mut r)
         if typed != s.composing {
             s.composing = typed
             fresh = true
         }
         s.place = scroll_place(mut r, screen_id(s))
-        s.list_place = if s.beside { scroll_place(mut r, ui.key("root").child("wide").child("side").child("games")) } else { 0.0 }
+        s.list_place = 0.0
         let near = ((s.place / 100.0).to_i64(), (s.list_place / LINE).to_i64())
         if near != shown {
             shown = near

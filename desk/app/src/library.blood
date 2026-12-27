@@ -1,11 +1,19 @@
 namespace desk
 
-const GAP: f32 = 22.0
-pub const LEAD: f32 = 430.0
-pub const SHELF_HEAD: f32 = 52.0
-pub const ROW_GAP: f32 = 14.0
+const GAP: f32 = 18.0
+pub const ROW_GAP: f32 = 22.0
+pub const LEAD: f32 = 212.0
+const HEADLINE: f32 = 20.0
+const HEADLINE_GAP: f32 = 14.0
+const CONTINUE_GAP: f32 = 28.0
+const THUMB_ROW: f32 = 52.0
+pub const LIST_ROW: f32 = 53.0
+pub const TABLE_HEAD: f32 = 36.0
+const BARE_TITLE: str = "Your library is empty"
+const BARE_TEXT: str = "Find the games already on this computer, or install a new one."
+const BARE_ACT: str = "Add games"
 
-pub fn row_height(cover: f32, rated: bool) -> f32 { cover * 1.5 + if rated { 56.0 } else { 38.0 } }
+pub fn row_height(cover: f32, rated: bool) -> f32 { cover * 1.5 + if rated { 46.0 } else { 30.0 } }
 
 pub fn cover_width(name: str) -> f32 { if name == "small" { 124.0 } else if name == "large" { 196.0 } else { 156.0 } }
 
@@ -41,20 +49,16 @@ test "covers fill the row whatever the window's width" {
 
 pub const COVER_RIM: f32 = 5.0
 pub const COVER_RADIUS: f32 = 9.0
-const COVER_SINK: f32 = 4.0
 
 pub fn caption_style(c: Ink, on: bool) -> ui.Style { ui.Style { hover_color: .Some(c.ink), inherit_hover: true, ..words(13.5, MEDIUM, if on { c.ink } else { c.soft }) } }
 
 pub fn cover(mut v: ui.View<Msg>, c: Ink, title: str, image: ui.ImageId, w: f32, on: bool) {
-    let card = v.scope_id()
-    let sink = if image.is_none() { 0.0 } else { v.spring("sink", if card == c.held { COVER_SINK } else { 0.0 }, motion.LEAD) }
-    let line = if card == c.focused { c.focus } else if on { c.trace } else { ui.Color.clear() }
     let ring = v.style(ui.Style {
-        radius: COVER_RADIUS + COVER_RIM, border_w: 2.5, border: .Some(line), hover_border: .Some(if on { line } else { c.rule }), inherit_hover: true,
+        radius: COVER_RADIUS + COVER_RIM, border_w: 2.5, border: .Some(if on { c.trace } else { ui.Color.clear() }),
         transition: if c.still { .Snap } else { .Curve(motion.LEAD.enter) },
     })
     v.col("ring", ui.Box { w: .Fixed(w + COVER_RIM * 2.0), h: .Fixed(w * 1.5 + COVER_RIM * 2.0), align: .Center, justify: .Center, style: ring }) { mut v =>
-        art(mut v, c, "cover", title, image, w - sink, (w - sink) * 1.5, COVER_RADIUS)
+        art(mut v, c, "cover", title, image, w, w * 1.5, COVER_RADIUS)
     }
 }
 
@@ -63,24 +67,21 @@ pub fn art(mut v: ui.View<Msg>, c: Ink, key: str, title: str, image: ui.ImageId,
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
         if image.is_none() {
             let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
-            v.col("dawn", ui.Box { h: .Fill, align: .End, pad: ui.Insets { left: 0.0, top: h * 0.16, right: w * 0.18, bottom: 0.0 } }) { mut v => v.rect("sun", ui.Box { w: .Fixed(w * 0.26), h: .Fixed(w * 0.26), style: sun }) }
+            let sun_side = std.num.min(w, h) * 0.26
+            v.col("dawn", ui.Box { h: .Fill, align: .Start, justify: .Start, pad: ui.Insets { left: w * 0.56, top: h * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("sun", ui.Box { w: .Fixed(sun_side), h: .Fixed(sun_side), style: sun })
+            }
             v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
-                label(mut v, "on", brief(title, 96), words(if title.len() > 56 { 14.0 } else if title.len() > 24 { 16.0 } else { 19.0 }, SERIF, cover_ink()))
+                let name = brief(title, 58)
+                let size: f32 = if name.len() > 42 { 13.0 } else if name.len() > 22 { 15.0 } else { 18.0 }
+                label(mut v, "on", name, words(size, SERIF, cover_ink()))
             }
         } else {
             let fade = v.style(ui.Style { fade_enter: true, radius, transition: .Curve(motion.SETTLE.enter) })
             v.image_styled("art", ui.Size { w, h }, image, fade)
         }
-        let edge = v.style(ui.Style { radius, border_w: 1.0, border: .Some(c.rule) })
-        v.rect("edge", ui.Box { w: .Fixed(w), h: .Fixed(h), style: edge })
     }
 }
-
-const REACH_MOST: f32 = 1250.0
-
-priv fn reach(wide: f32) -> f32 { std.num.min(wide, REACH_MOST) }
-
-pub fn title_room(wide: f32) -> f32 { std.num.max(reach(wide) * 0.6 - GUTTER, 400.0) }
 
 pub fn title_size(title: str, room: f32, most: f32) -> f32 {
     let longest: u64 = 0
@@ -139,42 +140,67 @@ pub fn peak(mut p: ui.canvas.Ctx, h: f32, left: f32, top: f32, right: f32, high:
     p.line(b, ui.canvas.Pt.new(b.x + (d.x - b.x) * shown, b.y + (d.y - b.y) * shown), edge)
 }
 
-priv fn landscape(mut v: ui.View<Msg>, c: Ink, g: Game, wide: f32, tall: f32) {
-    v.col("dawn", ui.Box { h: .Fill, pad: ui.Insets { left: wide * 0.70, top: tall * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
-        let sun = v.style(ui.Style { corners: .Circle, bg: .Some(c.trace) })
-        v.rect("sun", ui.Box { w: .Fixed(tall * 0.36), h: .Fixed(tall * 0.36), style: sun })
-    }
-    let far = sky_of(g.title)
-    let near = ground_of(g.title)
-    v.canvas_static("hills", ui.Size { w: wide, h: tall }) { mut p =>
-        peak(mut p, tall, wide * 0.36, wide * 0.71, wide * 0.95, tall * 0.42, 0.30, far)
-        peak(mut p, tall, wide * 0.64, wide * 0.89, wide * 1.18, tall * 0.30, 1.0, near)
-    }
+pub fn showing_continue(s: S) -> bool {
+    s.loaded && s.fail.is_empty() && !s.is_bare() && s.query.is_empty() && !s.only_favorites && s.collection.is_empty() && !s.order.is_empty() && s.game().is_some()
 }
 
-pub fn hero(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
-    let wide = s.wide
-    let clip = v.style(ui.Style { clip_children: true })
-    v.stack("hero-art", ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
-        let move_in: ui.Transition = if s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) }
-        if s.scenes.len() < 2 {
-            let sky = v.style(ui.Style { opacity: 0.55, ..wash(sky_of(g.title), ground_of(g.title), true) })
-            v.rect("sky", ui.Box { h: .Fill, style: sky })
-            if g.hero.is_empty() { landscape(mut v, c, g, wide, tall) }
+pub fn library_top(s: S) -> f32 {
+    GUTTER + if showing_continue(s) { LEAD + CONTINUE_GAP } else { 0.0 } + HEADLINE + HEADLINE_GAP
+}
+
+priv fn continue_title_size(title: str, room: f32) -> f32 {
+    let longest: u64 = 0
+    for word in title.split(" ") { longest = std.num.max(longest, word.len()) }
+    let two_lines = room * 1.45 / (title.len().to_f32() * 0.5 + 1.0)
+    let one_word = room / (longest.to_f32() * 0.56 + 1.0)
+    std.num.max(std.num.min(std.num.min(two_lines, one_word), 34.0), 16.0)
+}
+
+priv fn continue_card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
+    let right_w = std.f32.floor(w * 0.6)
+    let left_w = w - right_w
+    let card = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 12.0, clip_children: true })
+    v.row("continue", ui.Box { w: .Fixed(w), h: .Fixed(LEAD), style: card }) { mut v =>
+        v.col("say", ui.Box { w: .Fixed(left_w), h: .Fill, pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 22.0 } }) { mut v =>
+            let soft = v.style(words(13.0, REGULAR, c.soft))
+            v.text_box("kicker", "Continue playing", .Fill, .Fixed(18.0), soft)
+            v.spacer("title-gap", .Fixed(1.0), .Fixed(6.0))
+            let room = std.num.max(left_w - 48.0, 120.0)
+            let look = fitting(g.title, words(continue_title_size(g.title, room), SERIF, c.ink))
+            let width = title_width(mut v, g.title, look, room)
+            let said = v.style(look)
+            v.text_box("title", g.title, .Fixed(width), .Hug, said)
+            v.describe_heading()
+            v.spacer("meta-gap", .Fixed(1.0), .Fixed(6.0))
+            let played_text = if g.play_seconds == 0 { "Not played yet" } else { played(g.play_seconds) }
+            let meta = "${last_day(g.last_played, s.zone, s.day)} · $played_text"
+            let meta_style = v.style(fitting(meta, words(12.5, MONO, c.soft)))
+            v.text_box("meta", meta, .Fill, .Fixed(17.0), meta_style)
+            v.spacer("air", .Fixed(1.0), .Fill)
+            v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                play_button(s, g, mut v, c)
+                button(mut v, c, "details", "Details", .Outlined, .Big, "", .Open { id: g.id.clone() })
+            }
         }
-        let aspect: f32 = 516.0 / 1600.0
-        let h = if wide * aspect > tall { wide * aspect } else { tall }
-        let w = h / aspect
-        let fade = v.style(ui.Style { fade_enter: true, transition: move_in })
-        for one in s.scenes { v.image_styled("hero-${one.turn}", ui.Size { w, h }, one.image, fade) }
-        veil(mut v, "side", reach(wide) * if s.dark() { 1.0 } else { 0.9 }, 0.97, false, c, false, s.dark())
-        v.col("foot", ui.Box { h: .Fill, justify: .End }) { mut v => veil(mut v, "low", tall * 0.80, 1.0, true, c, true, s.dark()) }
+        let hero = s.picture("hero-${g.id}")
+        let frame = v.style(ui.Style { clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
+        v.stack("pic", ui.Box { w: .Fixed(right_w), h: .Fill, style: frame }) { mut v =>
+            if hero.is_none() {
+                let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
+                v.row("sky", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start, pad: ui.Insets.all(24.0) }) { mut v =>
+                    v.rect("sun", ui.Box { w: .Fixed(72.0), h: .Fixed(72.0), style: sun })
+                }
+            } else {
+                let fit = v.style(ui.Style { radius: 0.0 })
+                v.image_styled("img", ui.Size { w: right_w, h: LEAD }, hero, fit)
+            }
+        }
     }
 }
 
 pub fn play_button(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
-    if s.is_running(g.id) { button_in(mut v, c, "play", "Stop", .Fixed(128.0), 44.0, main_style(c), .Stop) }
-    else { button_in(mut v, c, "play", "Play", .Fixed(128.0), 44.0, go_style(c), .Play) }
+    if s.is_running(g.id) { button(mut v, c, "play", "Stop", .Main, .Big, ic_square(), .Stop) }
+    else { button(mut v, c, "play", "Play", .Play, .Big, ic_play(), .Play) }
 }
 
 pub fn meta_of(s: S, g: Game) -> str {
@@ -185,38 +211,21 @@ pub fn meta_of(s: S, g: Game) -> str {
     std.text.join(parts, "  ·  ")
 }
 
-priv fn rating_note(standing: Standing) -> str {
+pub fn rating_text(s: S, g: Game) -> str {
+    let standing = s.standing(g)
+    let name = standing_name(standing)
+    if name.is_empty() { "Not rated" } else { name }
+}
+
+priv fn card_rating(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let standing = s.standing(g)
     let rank = standing_rank(standing)
-    if rank == 0 { "  ·  Runs natively" } else if rank < 6 { "  ·  ${standing_name(standing)} on ProtonDB" } else { "" }
-}
-
-priv fn lead(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, tall: f32) {
-    v.stack("lead", ui.Box { h: .Fixed(tall) }) { mut v =>
-        hero(s, g, mut v, c, tall)
-        v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets { left: GUTTER, top: BAR, right: GUTTER, bottom: 26.0 } }) { mut v =>
-            let room = title_room(s.wide)
-            let look = fitting(g.title, words(title_size(g.title, room, if s.wide < 900.0 { 46.0 } else { 60.0 }), SERIF, c.ink))
-            let settle = v.style(ui.Style { fade_enter: true, enter_dy: 10.0, transition: if s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) }, ..look })
-            let width = title_width(mut v, g.title, look, room)
-            v.text_box("title-${g.id}", g.title, .Fixed(width), .Hug, settle)
-            v.describe(0, SAYS_HEADING)
-            label(mut v, "meta", "${meta_of(s, g)}${rating_note(s.standing(g))}", words(12.5, MONO, c.ink))
-            v.spacer("air", .Fill, .Fixed(6.0))
-            v.row("acts", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                play_button(s, g, mut v, c)
-                button(mut v, c, "details", "Details", 36.0, line_style(c), .Open { id: g.id.clone() })
-                star_button(mut v, c, g.favorite)
-            }
-        }
-    }
-}
-
-priv fn card_rating(standing: Standing, mut v: ui.View<Msg>, c: Ink, dark: bool) {
     v.row("rating", ui.Box { h: .Fixed(16.0), gap: 6.0, align: .Center }) { mut v =>
-        let rank = standing_rank(standing)
         if rank > 6 { return }
-        standing_mark(standing, mut v, dark, 7.0)
-        label(mut v, "tier", standing_name(standing), words(12.0, REGULAR, c.soft))
+        standing_mark(standing, mut v, s.dark(), 7.0)
+        let name = if standing_name(standing).is_empty() { "Not rated" } else { standing_name(standing) }
+        let said = v.style(words(12.0, REGULAR, c.soft))
+        v.text_box("tier", name, .Fill, .Fixed(16.0), said)
     }
 }
 
@@ -230,31 +239,60 @@ priv fn card_words(s: S, g: Game) -> str {
 
 priv fn card(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, w: f32) {
     let on = g.id == s.selected
-    v.col(g.id, ui.Box { w: .Fixed(w + COVER_RIM * 2.0), gap: 3.0 }) { mut v =>
-        v.on_click(if on { Msg.Open { id: g.id.clone() } } else { Msg.Pick { id: g.id.clone() } })
+    let h = w * 1.5
+    let id = v.scope_id().child(g.id)
+    let focused = id == c.focused
+    v.col(g.id, ui.Box { w: .Fixed(w), h: .Fixed(row_height(w, s.settings.proton_ratings)), gap: 0.0 }) { mut v =>
+        v.on_click(.Open { id: g.id.clone() })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, card_words(s, g))
-        cover(mut v, c, g.title, s.picture("cover-${g.id}"), w, on)
-        let name = v.style(fitting(g.title, caption_style(c, on)))
-        v.col("words", ui.Box { gap: 2.0, pad: ui.Insets.xy(COVER_RIM, 0.0) }) { mut v =>
-            v.text_box("name", g.title, .Fixed(w), .Fixed(20.0), name)
-            if s.settings.proton_ratings { card_rating(s.standing(g), mut v, c, s.dark()) }
+        let image = s.picture("cover-${g.id}")
+        let frame = v.style(ui.Style { radius: 8.0, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
+        v.stack("art", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+            if image.is_none() {
+                let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
+                let sun_side = w * 0.26
+                v.col("dawn", ui.Box { h: .Fill, align: .Start, pad: ui.Insets { left: w * 0.56, top: h * 0.16, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.rect("sun", ui.Box { w: .Fixed(sun_side), h: .Fixed(sun_side), style: sun })
+                }
+                v.col("blank", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(10.0) }) { mut v =>
+                    let name = brief(g.title, 46)
+                    let size: f32 = if name.len() > 34 { 12.5 } else if name.len() > 18 { 14.0 } else { 17.0 }
+                    label(mut v, "on", name, words(size, SERIF, cover_ink()))
+                }
+            } else {
+                let fade = v.style(ui.Style { fade_enter: true, radius: 8.0, transition: .Curve(motion.SETTLE.enter) })
+                v.image_styled("art", ui.Size { w, h }, image, fade)
+            }
+            let edge = v.style(ui.Style {
+                radius: 8.0, border_w: if focused || on { 2.5 } else { 1.0 },
+                border: .Some(if focused { c.focus } else if on { c.trace } else { c.rule }),
+                transition: if c.still { .Snap } else { .Curve(motion.LEAD.enter) },
+            })
+            v.rect("edge", ui.Box { w: .Fixed(w), h: .Fixed(h), style: edge })
+        }
+        v.spacer("name-gap", .Fixed(1.0), .Fixed(6.0))
+        let said = v.style(fitting(g.title, caption_style(c, on)))
+        v.text_box("name", g.title, .Fixed(w), .Fixed(20.0), said)
+        if s.settings.proton_ratings {
+            v.spacer("sub-gap", .Fixed(1.0), .Fixed(2.0))
+            card_rating(s, g, mut v, c)
         }
     }
 }
 
-priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let w = fitted_width(s.wide, s.columns)
+priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink, w: f32) {
+    let cell = fitted_width(s.wide, s.columns)
+    let tall = row_height(cell, s.settings.proton_ratings)
     let rows = (s.order.len() + s.columns - 1) / s.columns
-    let tall = row_height(w, s.settings.proton_ratings)
-    v.col("grid", ui.Box { gap: ROW_GAP, pad: ui.Insets { left: GUTTER - 5.0, top: 4.0, right: GUTTER - 5.0, bottom: 40.0 } }) { mut v =>
-        let (first, end) = seen(s.place - LEAD - shelf_tall(s), s.tall, tall + ROW_GAP, rows, 2)
+    v.col("grid", ui.Box { w: .Fixed(w), gap: ROW_GAP }) { mut v =>
+        let (first, end) = seen(s.place - library_top(s), s.tall, tall + ROW_GAP, rows, 2)
         if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (tall + ROW_GAP) - ROW_GAP)) }
         for r in first..end {
             let still = v.style(ui.Style { snap_children: true })
-            v.row_ix(r, ui.Box { h: .Fixed(tall), gap: GAP - 10.0, style: still }) { mut v =>
+            v.row_ix(r, ui.Box { h: .Fixed(tall), gap: GAP, align: .Start, style: still }) { mut v =>
                 for k in 0..s.columns {
                     let at = r * s.columns + k
-                    if at < s.order.len() { card(s, s.games[s.order[at]], mut v, c, w) }
+                    if at < s.order.len() { card(s, s.games[s.order[at]], mut v, c, cell) }
                 }
             }
         }
@@ -262,69 +300,146 @@ priv fn grid(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn shelf_head(s: S, mut v: ui.View<Msg>, c: Ink) {
-    v.row("head", ui.Box { h: .Fixed(SHELF_HEAD), gap: 6.0, align: .Center, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
-        button(mut v, c, "all", "All games", 32.0, pick_style(c, !s.only_favorites && s.collection.is_empty()), .Favorites { only: false })
-        button(mut v, c, "favorites", "Favorites", 32.0, pick_style(c, s.only_favorites), .Favorites { only: true })
-        if s.order.len() < s.games.len() && s.wide >= 900.0 { label(mut v, "count", count(s.order.len(), "game", "games"), words(12.0, MONO, c.soft)) }
-        v.space()
-        let rated = s.settings.proton_ratings
-        for (name, text) in [("recent", "Recent"), ("title", "Title"), ("played", "Most played"), ("rating", "Rating")] {
-            if name == "rating" && !rated { continue }
-            let chosen = s.settings.sort == name || (name == "recent" && s.settings.sort == "rating" && !rated)
-            button(mut v, c, "by-$name", text, 32.0, if chosen { quiet_style(c) } else { soft_style(c) }, .Sort { name: name.clone() })
+priv fn table_cell_text(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, style: ui.Style) {
+    let said = v.style(fitting(text, style))
+    v.text_box(key, text, w, .Fixed(18.0), said)
+}
+
+priv fn table_row(s: S, g: Game, at: u64, mut v: ui.View<Msg>, c: Ink, row_key: str, focused: bool) {
+    let row_id = v.scope_id().child(row_key)
+    let look = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press),
+        border_w: 1.5, border: .Some(if focused || row_id == c.focused { c.focus } else { ui.Color.clear() }),
+        transition: turn(c),
+    })
+    v.row(row_key, ui.Box { w: .Fill, h: .Fixed(THUMB_ROW), gap: 0.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: look }) { mut v =>
+        v.on_click(.Open { id: g.id.clone() })
+        v.describe(if g.id == s.selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, g.title)
+        let cover = s.picture("cover-${g.id}")
+        let thumb_style = v.style(ui.Style { radius: 4.0, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(g.title), to: ground_of(g.title), vertical: true }) })
+        v.stack("thumb", ui.Box { w: .Fixed(28.0), h: .Fixed(36.0), style: thumb_style }) { mut v =>
+            if cover.is_none() {
+                let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
+                v.col("dawn", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(5.0) }) { mut v =>
+                    v.rect("sun", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: sun })
+                }
+            } else {
+                let fade = v.style(ui.Style { radius: 4.0, fade_enter: true })
+                v.image_styled("art", ui.Size { w: 28.0, h: 36.0 }, cover, fade)
+            }
         }
-        let field = v.style(typing(v, s, "filter", s.query, field_style(c, s.query.is_empty(), REGULAR)))
-        v.field("filter", "Filter", s.query, ui.FieldSpec { w: .Fixed(if s.wide < 900.0 { 130.0 } else { 180.0 }), h: .Fixed(32.0), style: field }) { move text => .Search { text: move text } }
+        v.col("thumb-gap", ui.Box { w: .Fixed(16.0) }) { mut _v => {} }
+        v.col("name", ui.Box { w: .Fill, pad: ui.Insets { right: 12.0, top: 0.0, left: 0.0, bottom: 0.0 } }) { mut v =>
+            table_cell_text(mut v, "text", g.title, .Fill, words(13.5, MEDIUM, c.ink))
+        }
+        v.col("compat", ui.Box { w: .Fixed(118.0), pad: ui.Insets { right: 8.0, top: 0.0, left: 0.0, bottom: 0.0 } }) { mut v =>
+            let standing = s.standing(g)
+            if s.settings.proton_ratings && standing_rank(standing) <= 6 {
+                v.row("rate", ui.Box { h: .Fixed(18.0), gap: 7.0, align: .Center }) { mut v =>
+                    standing_mark(standing, mut v, s.dark(), 7.0)
+                    let name = if standing_name(standing).is_empty() { "Not rated" } else { standing_name(standing) }
+                    table_cell_text(mut v, "name", name, .Fill, words(12.5, REGULAR, c.soft))
+                }
+            } else {
+                table_cell_text(mut v, "none", if s.settings.proton_ratings { "Not rated" } else { "—" }, .Fill, words(12.5, REGULAR, c.soft))
+            }
+        }
+        v.col("played", ui.Box { w: .Fixed(92.0) }) { mut v =>
+            let said = if g.play_seconds == 0 { "—" } else { clock(g.play_seconds) }
+            table_cell_text(mut v, "text", said, .Fill, words(12.5, MONO, c.ink))
+        }
+        v.col("last", ui.Box { w: .Fixed(112.0) }) { mut v =>
+            table_cell_text(mut v, "text", last_day(g.last_played, s.zone, s.day), .Fill, words(12.5, REGULAR, c.soft))
+        }
+        v.row("acts", ui.Box { w: .Fixed(68.0), gap: 4.0, align: .Center, justify: .End }) { mut v =>
+            if s.is_running(g.id) {
+                icon_button(mut v, c, "play", ic_square(), "Stop", .Quiet, .Regular, .Stop)
+            } else {
+                icon_button(mut v, c, "play", ic_play(), "Play ${g.title}", .Quiet, .Regular, .Launch { id: g.id.clone() })
+            }
+            icon_button(mut v, c, "more", ic_ellipsis(), "Open details", .Quiet, .Regular, .Open { id: g.id.clone() })
+        }
     }
 }
 
-priv fn empty(mut v: ui.View<Msg>, c: Ink, title: str, text: str, act: str, move msg: Msg) {
-    v.col("empty", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 12.0, pad: ui.Insets.all(48.0) }) { mut v =>
-        label(mut v, "title", title, words(44.0, SERIF, c.ink))
-        if !text.is_empty() { label(mut v, "text", text, words(14.0, REGULAR, c.soft)) }
-        v.spacer("air", .Fixed(1.0), .Fixed(8.0))
-        button(mut v, c, "act", act, 36.0, main_style(c), move msg)
+priv fn list_view(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let n = s.order.len()
+    let border = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 10.0, clip_children: true })
+    v.col("table", ui.Box { w: .Fill, style: border }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed(TABLE_HEAD), gap: 0.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            let soft = words(12.0, MEDIUM, c.soft)
+            v.col("h-thumb", ui.Box { w: .Fixed(44.0) }) { mut _v => {} }
+            table_cell_text(mut v, "title", "Title", .Fill, soft)
+            table_cell_text(mut v, "compat", "Compatibility", .Fixed(118.0), soft)
+            table_cell_text(mut v, "played", "Played", .Fixed(92.0), soft)
+            table_cell_text(mut v, "last", "Last played", .Fixed(112.0), soft)
+            v.col("h-acts", ui.Box { w: .Fixed(68.0) }) { mut _v => {} }
+        }
+        let (first, end) = seen(std.num.max(s.place - library_top(s) - TABLE_HEAD, 0.0), s.tall, LIST_ROW, n, 4)
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * LIST_ROW)) }
+        for i in first..end {
+            let sep = v.style(ui.Style { bg: .Some(c.rule) })
+            v.rect("line-$i", ui.Box { w: .Fill, h: .Fixed(1.0), style: sep })
+            let g = s.games[s.order[i]]
+            let row_key = "row-${g.id}"
+            let rid = v.scope_id().child(row_key)
+            let focused = rid == c.focused
+            table_row(s, g, i, mut v, c, row_key, focused)
+        }
+        if end < n { v.spacer("below", .Fill, .Fixed((n - end).to_f32() * LIST_ROW)) }
     }
 }
 
-pub const PICTURE_WIDE: f32 = 1536.0
-pub const PICTURE_TALL: f32 = 1024.0
-const PICTURE_SKY: f32 = 0.12
-const PANEL_EDGES: f32 = 2.0
+priv fn headline_text(s: S) -> str {
+    if !s.collection.is_empty() { s.collection.clone() } else if s.only_favorites { "Favorites" } else { "All games" }
+}
 
-const BARE_TITLE: str = "Your library is empty"
-const BARE_TEXT: str = "Find the games already on this computer, or install a new one."
-const BARE_ACT: str = "Add games"
+priv fn bare_painting(s: S, mut v: ui.View<Msg>, c: Ink, image: ui.ImageId, w: f32) {
+    let aspect = PICTURE_WIDE.to_f32() / PICTURE_TALL.to_f32()
+    let by_height = w / aspect < s.tall
+    let iw = if by_height { s.tall * aspect } else { w }
+    let ih = if by_height { s.tall } else { w / aspect }
+    let clip = v.style(ui.Style { bg: .Some(c.canvas), clip_children: true })
+    v.row("scene", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, style: clip }) { mut v =>
+        if !image.is_none() {
+            let fade = v.style(ui.Style { fade_enter: true, transition: if s.calm || s.by_key { .Snap } else { .Curve(motion.SETTLE.enter) } })
+            v.image_styled("art", ui.Size { w: iw, h: ih }, image, fade)
+        }
+    }
+}
 
 priv fn bare(s: S, mut v: ui.View<Msg>, c: Ink) {
     let key = s.bare_picture()
     let found = s.pictures.lookup(key)
     if found is .Some(image) && image.is_none() {
-        empty(mut v, c, BARE_TITLE, BARE_TEXT, BARE_ACT, .Go { tab: .Install })
+        v.col("library", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(GUTTER), justify: .Center }) { mut v =>
+            empty_state(mut v, c, "empty", ic_library(), BARE_TITLE, BARE_TEXT, BARE_ACT, .Some(.Go { tab: .Install }))
+        }
         return
     }
-    let tall = s.tall + PANEL_EDGES
-    let w = std.num.max(s.wide + PANEL_EDGES, tall * PICTURE_WIDE / PICTURE_TALL)
-    let h = w * PICTURE_TALL / PICTURE_WIDE
-    let sky = std.num.min(h - tall, h * PICTURE_SKY)
-    v.stack("bare", ui.Box { h: .Fill }) { mut v =>
-        v.col("scene", ui.Box { h: .Fixed(h - sky), align: .End, justify: .End }) { mut v =>
-            let fade = v.style(ui.Style { fade_enter: true, transition: if s.calm || s.by_key { .Snap } else { .Curve(motion.GLIDE.enter) } })
-            if found is .Some(image) { v.image_styled(key, ui.Size { w, h }, image, fade) }
+    let image = s.picture(key)
+    let words_w = std.num.min(std.num.max(s.wide * 0.36, 280.0), 380.0)
+    v.row("library", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("words", ui.Box {
+            w: .Fixed(words_w), h: .Fill, gap: 12.0, justify: .Center,
+            pad: ui.Insets { left: if s.wide < 700.0 { 28.0 } else { 36.0 }, top: 36.0, right: 24.0, bottom: 36.0 },
+        }) { mut v =>
+            let size: f32 = if s.wide < 900.0 { 34.0 } else { 44.0 }
+            label(mut v, "title", BARE_TITLE, words(size, SERIF, c.ink))
+            let said = v.style(words(14.0, REGULAR, c.soft))
+            v.text_box("text", BARE_TEXT, .Fill, .Hug, said)
+            v.spacer("air", .Fixed(1.0), .Fixed(8.0))
+            button(mut v, c, "action", BARE_ACT, .Main, .Big, "", .Go { tab: .Install })
         }
-        v.col("words", ui.Box { h: .Fill, justify: .End, gap: 10.0, pad: ui.Insets.all(GUTTER) }) { mut v =>
-            label(mut v, "title", BARE_TITLE, words(if s.wide < 560.0 { 40.0 } else if s.wide < 900.0 { 46.0 } else { 60.0 }, SERIF, c.ink))
-            label(mut v, "text", BARE_TEXT, words(14.0, REGULAR, c.ink))
-            v.spacer("air", .Fill, .Fixed(6.0))
-            button(mut v, c, "act", BARE_ACT, 36.0, main_style(c), .Go { tab: .Install })
-        }
+        bare_painting(s, mut v, c, image, s.wide - words_w)
     }
 }
 
 pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
     if !s.fail.is_empty() {
-        empty(mut v, c, "Your library couldn't be read", s.fail, "Try again", .Go { tab: .Library })
+        v.col("library", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(GUTTER) }) { mut v =>
+            empty_state(mut v, c, "empty", ic_triangle_alert(), "Your library couldn't be read", s.fail, "Try again", .Some(.Go { tab: .Library }))
+        }
         return
     }
     if !s.loaded { return }
@@ -333,12 +448,32 @@ pub fn library(s: S, mut v: ui.View<Msg>, c: Ink) {
         return
     }
     v.scroll("library", ui.Box { h: .Fill }) { mut v =>
-        if s.game() is .Some(g) && !s.order.is_empty() { lead(s, g, mut v, c, LEAD) } else { v.spacer("under-bar", .Fill, .Fixed(BAR)) }
-        shelf_head(s, mut v, c)
-        collection_rows(s, mut v, c)
-        if s.order.is_empty() {
-            let none = if s.query.is_empty() { "No favorites yet" } else { "Nothing matches “${s.query}”" }
-            empty(mut v, c, none, "", "Show all games", .Favorites { only: false })
-        } else { grid(s, mut v, c) }
+        v.col("content", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: GUTTER, right: GUTTER, bottom: 40.0 } }) { mut v =>
+            let inside = s.wide - GUTTER * 2.0
+            if showing_continue(s) {
+                if s.game() is .Some(g) {
+                    continue_card(s, g, mut v, c, inside)
+                    v.spacer("continue-gap", .Fixed(1.0), .Fixed(CONTINUE_GAP))
+                }
+            }
+            v.row("headline", ui.Box { w: .Fill, h: .Fixed(HEADLINE), gap: 8.0, align: .Center }) { mut v =>
+                let title = headline_text(s)
+                let said = v.style(fitting(title, words(14.0, SEMIBOLD, c.ink)))
+                v.text_box("title", title, .Hug, .Fixed(HEADLINE), said)
+                v.describe_heading()
+                let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Left), color: .Some(c.soft) })
+                v.text_box("count", "${s.order.len()}", .Hug, .Hug, number)
+            }
+            v.spacer("headline-gap", .Fixed(1.0), .Fixed(HEADLINE_GAP))
+            if s.order.is_empty() {
+                let none = if !s.query.is_empty() { "No games match “${s.query}”" } else if s.only_favorites { "No favorites yet" } else if !s.collection.is_empty() { "No games in ${s.collection}" } else { "No games yet" }
+                let action_label = if !s.query.is_empty() { "Clear filter" } else { "Show all games" }
+                empty_state(mut v, c, "empty", ic_search(), none, if s.query.is_empty() { "Add games to this collection from a game's Collections screen." } else { "Try a different word or clear the filter." }, action_label, .Some(if s.query.is_empty() { .Browse { only: false, collection: "" } } else { .Search { text: "" } }))
+            } else if s.view == "list" {
+                list_view(s, mut v, c)
+            } else {
+                grid(s, mut v, c, inside)
+            }
+        }
     }
 }

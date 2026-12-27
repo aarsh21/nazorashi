@@ -180,11 +180,13 @@ pub fn fit_expect_files(files: Vec<FitChoice>) -> Vec<FitFile> {
 }
 
 pub fn fit_search_id(s: S) -> ui.Id {
-    ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("install").child("search").child("query")
+    let _ = s
+    ui.key("root").child("frame").child("space").child("panel").child("install").child("search").child("query").child("entry").child("input")
 }
 
 pub fn fit_keep_id(s: S) -> ui.Id {
-    ui.key("root").child(if s.beside { "wide" } else { "slim" }).child("inset").child("panel").child("install").child("fit").child("body").child("choices").child("keep")
+    let _ = s
+    ui.key("root").child("frame").child("space").child("panel").child("install").child("fit").child("body").child("choices-box").child("choices").child("keep")
 }
 
 priv fn fit_local(path: str) -> bool {

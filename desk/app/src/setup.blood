@@ -138,9 +138,9 @@ priv fn stopped_step(r: SetupRun) -> str {
     }
 }
 
-priv fn fact(mut v: ui.View<Msg>, c: Ink, key: str, name: str, value: str, face: u8) {
-    v.row(key, ui.Box { gap: 16.0, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
-        let left = v.style(words(13.5, REGULAR, c.soft))
+priv fn fact(mut v: ui.View<Msg>, c: Ink, key: str, name: str, value: str, face: u8, first: bool) {
+    group_row(mut v, c, key, first) { mut v =>
+        let left = v.style(words(13.0, REGULAR, c.soft))
         v.text_box("name", name, .Fixed(NAMES_WIDE), .Hug, left)
         let right = v.style(fitting(value, words(if face == MONO { 12.5 } else { 13.5 }, face, c.ink)))
         v.text_box("value", value, .Fill, .Hug, right)
@@ -152,17 +152,16 @@ priv fn kind_words(f: SetupFacts) -> str {
     if f.store.is_empty() { "$system installer" } else { "${f.store} installer for $system" }
 }
 
-priv fn folder_row(s: S, mut v: ui.View<Msg>, c: Ink) {
+priv fn folder_row(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
     let r = s.install.setup
     if r.facts.kind != "linux" {
-        fact(mut v, c, "to", "Install to", short(s, r.facts.folder), MONO)
+        fact(mut v, c, "to", "Install to", short(s, r.facts.folder), MONO, first)
         return
     }
-    v.row("to", ui.Box { gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
-        let left = v.style(words(13.5, REGULAR, c.soft))
+    group_row(mut v, c, "to", first) { mut v =>
+        let left = v.style(words(13.0, REGULAR, c.soft))
         v.text_box("name", "Install to", .Fixed(NAMES_WIDE), .Hug, left)
-        let field = v.style(typing(v, s, "folder", "${r.folder}${short(s, r.facts.folder)}", field_style(c, r.folder.is_empty(), MONO)))
-        v.field("folder", short(s, r.facts.folder), r.folder, ui.FieldSpec { h: .Fixed(36.0), style: field }) { move text => .Install { msg: .Folder { text: move text } } }
+        text_field(mut v, c, s, "folder", "Install folder", short(s, r.facts.folder), r.folder, "", MONO, .Fill, 36.0, |move text| .Install { msg: .Folder { text: move text } })
     }
 }
 
@@ -170,66 +169,82 @@ pub fn setup_review(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = s.install.setup
     if !r.known { return }
     let f = r.facts
-    fact(mut v, c, "kind", "From", kind_words(f), REGULAR)
-    fact(mut v, c, "file", "Setup file", short(s, r.path), MONO)
-    fact(mut v, c, "bytes", "Setup size", "${size_words(f.bytes)}${if f.bins > 0 { " in ${f.bins + 1} files" } else { "" }}", MONO)
-    if f.exact || f.need > f.bytes { fact(mut v, c, "need", "Installed size", "${if f.exact { "" } else { "At least " }}${size_words(f.need)}", MONO) }
-    folder_row(s, mut v, c)
-    fact(mut v, c, "free", "Free space", if f.free == FREE_UNKNOWN { "Unknown" } else { size_words(f.free) }, MONO)
-    let wall = setup_wall(f)
-    let doubt = setup_doubt(f)
-    let proton = wall.starts_with("Proton needs umu-launcher")
-    let wine = wall.starts_with("Wine is not installed. Install Wine or choose") && s.doctor.runners.is_empty() && s.doctor.idle.is_empty()
-    if proton || wine {
-        v.spacer("air", .Fill, .Fixed(6.0))
-        let note = if s.prefs.build.on { "Preparing Windows support…" } else if wine { "This setup needs Wine or Proton." } else { "This setup needs umu-launcher to run with Proton." }
-        setup_note(mut v, "wall", note, REGULAR, c.soft)
-        if !s.prefs.unbuilt.is_empty() { setup_note(mut v, "unbuilt", s.prefs.unbuilt, REGULAR, c.bad) }
-    } else if !wall.is_empty() || !doubt.is_empty() {
-        v.spacer("air", .Fill, .Fixed(6.0))
-        setup_note(mut v, "wall", if wall.is_empty() { doubt } else { wall }, REGULAR, c.bad)
-    }
-    let silent = f.kind == "linux" && f.quiet && wall.is_empty()
-    if silent {
-        v.spacer("gap", .Fill, .Fixed(6.0))
-        setup_note(mut v, "terms", "Install accepts the license terms in this setup file.", REGULAR, c.soft)
-    }
-    v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
-        if wall.is_empty() { act(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { main_style(c) } else { line_style(c) }, .Run) }
-        else if proton || wine { runner_action(s, mut v, c, wine) }
-        else if !f.occupied && f.trouble.is_empty() { act(mut v, c, "check", "Check again", line_style(c), .Again) }
-        if silent { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
-        act(mut v, c, "forget", "Cancel", soft_style(c), .Forget)
+    v.col("review", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+        group(mut v, c, "facts") { mut v =>
+            let first = true
+            fact(mut v, c, "kind", "From", kind_words(f), REGULAR, first)
+            first = false
+            fact(mut v, c, "file", "Setup file", short(s, r.path), MONO, first)
+            first = false
+            fact(mut v, c, "bytes", "Setup size", "${size_words(f.bytes)}${if f.bins > 0 { " in ${f.bins + 1} files" } else { "" }}", MONO, first)
+            first = false
+            if f.exact || f.need > f.bytes {
+                fact(mut v, c, "need", "Installed size", "${if f.exact { "" } else { "At least " }}${size_words(f.need)}", MONO, first)
+                first = false
+            }
+            folder_row(s, mut v, c, first)
+            first = false
+            fact(mut v, c, "free", "Free space", if f.free == FREE_UNKNOWN { "Unknown" } else { size_words(f.free) }, MONO, first)
+        }
+        let wall = setup_wall(f)
+        let doubt = setup_doubt(f)
+        let proton = wall.starts_with("Proton needs umu-launcher")
+        let wine = wall.starts_with("Wine is not installed. Install Wine or choose") && s.doctor.runners.is_empty() && s.doctor.idle.is_empty()
+        if proton || wine {
+            let note = if s.prefs.build.on { "Preparing Windows support…" } else if wine { "This setup needs Wine or Proton." } else { "This setup needs umu-launcher to run with Proton." }
+            setup_note(mut v, "wall", note, REGULAR, c.soft)
+            if !s.prefs.unbuilt.is_empty() { setup_note(mut v, "unbuilt", s.prefs.unbuilt, REGULAR, c.bad) }
+        } else if !wall.is_empty() || !doubt.is_empty() {
+            setup_note(mut v, "wall", if wall.is_empty() { doubt } else { wall }, REGULAR, c.bad)
+        }
+        let silent = f.kind == "linux" && f.quiet && wall.is_empty()
+        if silent { setup_note(mut v, "terms", "Install accepts the license terms in this setup file.", REGULAR, c.soft) }
+        v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            if wall.is_empty() {
+                button(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { .Main } else { .Outlined }, .Regular, "", .Install { msg: .Run })
+            } else if proton || wine {
+                runner_action(s, mut v, c, wine)
+            } else if !f.occupied && f.trouble.is_empty() {
+                button(mut v, c, "check", "Check again", .Outlined, .Regular, "", .Install { msg: .Again })
+            }
+            if silent { button(mut v, c, "own", "Use its own window", .Outlined, .Regular, "", .Install { msg: .Own }) }
+            button(mut v, c, "forget", "Cancel", .Quiet, .Regular, "", .Install { msg: .Forget })
+        }
     }
 }
 
 pub fn setup_going(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = s.install.setup
     let p = r.progress
-    setup_note(mut v, "stage", if s.install.stopping { "Waiting for the installer to close" } else { stage(r) }, REGULAR, c.soft)
-    if p.total > 0 && p.step == "setup" {
-        v.row("bar", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => meter(mut v, c, std.num.min(add_width(s), FORM_W), done_part(p).to_f32() / 100.0) }
+    v.col("going", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        setup_note(mut v, "stage", if s.install.stopping { "Waiting for the installer to close" } else { stage(r) }, REGULAR, c.soft)
+        if p.total > 0 && p.step == "setup" { progress_bar(mut v, c, "bar", done_part(p).to_f32() / 100.0, .Fill) }
+        if !p.step.is_empty() { setup_note(mut v, "figures", figures(p), MONO, c.soft) }
+        if s.install.stopping || !s.install.landing.is_empty() { return }
+        v.row("stop", ui.Box { w: .Fill, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            button(mut v, c, "halt", "Stop", .Outlined, .Regular, "", .Install { msg: .Halt })
+        }
     }
-    if !p.step.is_empty() { setup_note(mut v, "figures", figures(p), MONO, c.soft) }
-    if s.install.stopping || !s.install.landing.is_empty() { return }
-    v.row("stop", ui.Box { pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v => act(mut v, c, "halt", "Stop", line_style(c), .Halt) }
 }
 
 pub fn setup_ending(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = s.install.setup
-    setup_note(mut v, "why", if r.stopped { stopped_step(r) } else { "${failed_step(r)} ${if r.wrong.starts_with("The installer ") { "It ${r.wrong[14..r.wrong.len()]}" } else { r.wrong.clone() }}" }, REGULAR, if r.stopped { c.soft } else { c.bad })
-    if r.end.left > 0 { setup_note(mut v, "left", "${size_words(r.end.left)} was left in ${short(s, r.end.folder)}", REGULAR, c.soft) }
-    else if !r.end.folder.is_empty() || r.stopped { setup_note(mut v, "left", "It left no new files behind.", REGULAR, c.soft) }
-    setup_note(mut v, "path", short(s, r.path), MONO, c.soft)
-    v.row("acts", ui.Box { gap: 8.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 8.0 } }) { mut v =>
-        act(mut v, c, "again", "Try again", main_style(c), .Again)
-        if !r.end.log.is_empty() && !r.stopped { act(mut v, c, "log", "Open log", line_style(c), .Show { path: r.end.log.clone() }) }
-        if r.end.left > 0 { act(mut v, c, "folder", "Open folder", line_style(c), .Show { path: r.end.folder.clone() }) }
-        if r.facts.kind == "linux" && !r.window && !r.stopped { act(mut v, c, "own", "Use its own window", line_style(c), .Own) }
-        act(mut v, c, "forget", "Choose another", soft_style(c), .Forget)
+    v.col("ending", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        setup_note(mut v, "why", if r.stopped { stopped_step(r) } else { "${failed_step(r)} ${if r.wrong.starts_with("The installer ") { "It ${r.wrong[14..r.wrong.len()]}" } else { r.wrong.clone() }}" }, REGULAR, if r.stopped { c.soft } else { c.bad })
+        if r.end.left > 0 { setup_note(mut v, "left", "${size_words(r.end.left)} was left in ${short(s, r.end.folder)}", REGULAR, c.soft) }
+        else if !r.end.folder.is_empty() || r.stopped { setup_note(mut v, "left", "It left no new files behind.", REGULAR, c.soft) }
+        setup_note(mut v, "path", short(s, r.path), MONO, c.soft)
+        v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if r.facts.kind == "linux" && !r.window && !r.stopped {
+                button(mut v, c, "own", "Use its own window", .Outlined, .Regular, "", .Install { msg: .Own })
+            }
+            if r.end.left > 0 { button(mut v, c, "folder", "Open folder", .Outlined, .Regular, "", .Install { msg: .Show { path: r.end.folder.clone() } }) }
+            if !r.end.log.is_empty() && !r.stopped { button(mut v, c, "log", "Open log", .Outlined, .Regular, "", .Install { msg: .Show { path: r.end.log.clone() } }) }
+            button(mut v, c, "forget", "Choose another", .Quiet, .Regular, "", .Install { msg: .Forget })
+            button(mut v, c, "again", "Try again", .Main, .Regular, "", .Install { msg: .Again })
+        }
     }
 }
-
 test "a setup is held back for the first thing that stops it" {
     let f = SetupFacts { missing: "setup_tide-2.bin", blocked: "Wine is not installed.", need: 900, free: 100 }
     assert setup_wall(f).starts_with("setup_tide-2.bin is missing")

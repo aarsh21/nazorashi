@@ -33,6 +33,7 @@ pub struct Settings {
     pub own_prefix: bool = true
     pub big_screen: bool = false
     pub sort: str = "recent"
+    pub collections: Vec<str> = []
     pub download_limit: std.json.Value = std.json.Value.Null
 }
 

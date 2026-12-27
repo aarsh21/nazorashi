@@ -1,7 +1,40 @@
 namespace desk
 
+pub const PICTURE_WIDE: u64 = 1536
+pub const PICTURE_TALL: u64 = 1024
+
 @derive(Copy, Eq)
 pub enum Tab { Library, Page, Install, Settings }
+
+@derive(Copy, Eq)
+pub enum MenuKind { Sort, PageMore }
+
+@derive(Copy, Eq)
+pub enum DialogKind { None, NewCollection, RemoveGame }
+
+@derive(Copy, Eq)
+pub enum OverlayKind { None, Menu { menu: MenuKind }, Dialog { dialog: DialogKind }, Sidebar }
+
+@derive(Copy)
+pub struct OpenOverlay {
+    pub kind: OverlayKind = .None,
+    pub at: u64 = 0,
+    pub anchor: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+    pub return_to: ui.Id = ui.NO_KEY,
+    pub by_key: bool = false,
+    pub reopen_sidebar: bool = false,
+}
+
+pub enum OverlayMsg {
+    Close,
+    Ready,
+    Focus { at: u64 },
+    Pick { at: u64 },
+    Cycle { by: i64 },
+    TypeCollection { text: str },
+    CreateCollection,
+    ConfirmRemove,
+}
 
 pub enum Msg {
     Pump
@@ -13,11 +46,15 @@ pub enum Msg {
     Pick { id: str }
     Open { id: str }
     Visit { id: str }
+    Launch { id: str }
     Step { by: i64 }
     Scroll { pages: f32 }
     Enter
     Back
     Fold
+    Sidebar { by_key: bool }
+    ViewMode { name: str }
+    Browse { only: bool, collection: str }
     Play
     Stop
     Favorite
@@ -37,6 +74,10 @@ pub enum Msg {
     Fit { msg: FitMsg }
     Settings { msg: SetMsg }
     Command { msg: CommandMsg }
+    OpenMenu { menu: MenuKind, trigger: ui.Id }
+    OpenDialog { dialog: DialogKind, trigger: ui.Id }
+    Overlay { msg: OverlayMsg }
+    Tip { event: TipEvent }
 }
 
 pub enum Tag {
@@ -138,6 +179,17 @@ pub struct S {
     pub tall: f32 = 842.0
     pub beside: bool = true
     pub folded: bool = false
+    pub roomy: bool = true
+    pub view: str = "grid"
+    pub overlay: OpenOverlay = OpenOverlay {}
+    pub command_return: ui.Id = ui.NO_KEY
+    pub new_collection: str = ""
+    pub collection_trouble: str = ""
+    pub hover_id: ui.Id = ui.NO_KEY
+    pub hover_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub active_focus: ui.Id = ui.NO_KEY
+    pub active_focus_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub tip: Option<TipState> = .None
     pub scroll_to: Option<f32> = .None
     pub place: f32 = 0.0
     pub list_place: f32 = 0.0

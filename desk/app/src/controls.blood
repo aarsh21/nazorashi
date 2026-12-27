@@ -1,0 +1,408 @@
+namespace desk
+
+pub fn label(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style) {
+    let id = v.style(fitting(text, style))
+    v.text(key, text, id)
+    if style.font.face == SERIF { v.describe(0, SAYS_HEADING) }
+}
+
+pub fn typing(v: ui.View<Msg>, s: S, key: str, text: str, style: ui.Style) -> ui.Style {
+    if v.scope_id().child(key) == s.composing { eastward(style) } else { fitting(text, style) }
+}
+
+priv fn button_fg(c: Ink, kind: ButtonKind) -> ui.Color {
+    match kind {
+        .Play => c.on_trace,
+        .Main => c.paper,
+        .Outlined | .Quiet => c.ink,
+        .Destructive => c.bad,
+    }
+}
+
+priv fn button_font(big: bool) -> ui.Font {
+    ui.Font.aligned(if big { 14.0 } else { 13.5 }, if big { SEMIBOLD } else { MEDIUM }, .Center)
+}
+
+pub fn button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, size: ButtonSize, glyph: str, move msg: Msg) {
+    button_row(mut v, c, key, text, .Hug, kind, size, glyph, "", move msg)
+}
+
+pub fn button_trailing(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, size: ButtonSize, glyph: str, trail: str, move msg: Msg) {
+    button_row(mut v, c, key, text, .Hug, kind, size, glyph, trail, move msg)
+}
+
+priv fn button_row(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, kind: ButtonKind, size: ButtonSize, glyph: str, trail: str, move msg: Msg) {
+    let big = size is .Big
+    let h: f32 = if big { 40.0 } else { 32.0 }
+    let side: f32 = if big { 18.0 } else { 16.0 }
+    let id = v.scope_id().child(key)
+    let look = v.style(button_look(c, kind, big, id == c.focused))
+    let fg = button_fg(c, kind)
+    let font = button_font(big)
+    let gap: f32 = if glyph.is_empty() && trail.is_empty() { 0.0 } else { 8.0 }
+    v.row(key, ui.Box { w, h: .Fixed(h), align: .Center, justify: .Center, gap, style: look }) { mut v =>
+        v.on_click(msg)
+        if !glyph.is_empty() {
+            let icon = v.style(icon_look(c, side, fg))
+            v.text_box("icon", glyph, .Fixed(side), .Hug, icon)
+            v.decorative()
+        }
+        if !text.is_empty() {
+            let said = v.style(fitting(text, ui.Style { font, color: .Some(fg) }))
+            v.text_box("text", text, .Hug, .Hug, said)
+        }
+        if !trail.is_empty() {
+            let icon = v.style(icon_look(c, 14.0, c.soft))
+            v.text_box("trail", trail, .Fixed(14.0), .Hug, icon)
+            v.decorative()
+        }
+    }
+}
+
+pub fn icon_button(mut v: ui.View<Msg>, c: Ink, key: str, glyph: str, label: str, kind: ButtonKind, size: ButtonSize, move msg: Msg, tint: Option<ui.Color> = .None) {
+    let big = size is .Big
+    let side: f32 = if big { 40.0 } else { 32.0 }
+    let id = v.scope_id().child(key)
+    let look = button_look(c, kind, big, id == c.focused)
+    look.pad = ui.Insets.zero()
+    let look_id = v.style(look)
+    let fg = match tint {
+        .Some(color) => color,
+        .None => button_fg(c, kind),
+    }
+    v.row(key, ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: look_id }) { mut v =>
+        v.on_click(msg)
+        v.describe(0, label)
+        let icon = v.style(icon_look(c, if big { 18.0 } else { 16.0 }, fg))
+        v.text_box("icon", glyph, .Fixed(if big { 18.0 } else { 16.0 }), .Hug, icon)
+        v.decorative()
+    }
+    let tip_key = key.clone()
+    let tip_text = label.clone()
+    v.on_input(|move e| {
+        let at = e.rect
+        match e.kind {
+            .Move => ui.Reply.Send(.Tip { event: TipEvent { key: tip_key.clone(), text: tip_text.clone(), at, show: true, by_key: false } }),
+            .Focus => ui.Reply.Send(.Tip { event: TipEvent { key: tip_key.clone(), text: tip_text.clone(), at, show: true, by_key: true } }),
+            .Leave | .Blur => ui.Reply.Send(.Tip { event: TipEvent { key: tip_key.clone(), text: tip_text.clone(), at, show: false, by_key: false } }),
+            _ => .Pass,
+        }
+    })
+}
+
+pub fn key_hint(mut v: ui.View<Msg>, c: Ink, key: str, text: str) {
+    let look = v.style(ui.Style {
+        bg: .Some(c.hover), border_w: 1.0, border: .Some(c.rule), radius: 4.0, pad: ui.Insets.xy(5.0, 0.0),
+    })
+    let said = v.style(ui.Style { font: ui.Font.aligned(11.0, MONO, .Center), color: .Some(c.soft) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(17.0), align: .Center, style: look }) { mut v =>
+        v.text_box("keys", text, .Hug, .Hug, said)
+    }
+    v.decorative()
+}
+
+pub fn badge(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: BadgeKind) {
+    let look = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+    let said = v.style(ui.Style { font: ui.Font.aligned(12.0, MEDIUM, .Center), color: .Some(if kind is .Bad { c.bad } else { c.ink }) })
+    v.row(key, ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, style: look }) { mut v =>
+        if kind is .Platform || kind is .Native {
+            let color = if kind is .Platform { tier_color(.Platinum, c.dark) } else { native_color(c.dark) }
+            let dot = v.style(ui.Style { bg: .Some(color), corners: .Circle })
+            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: dot })
+            v.decorative()
+        }
+        if !text.is_empty() { v.text_box("label", text, .Hug, .Hug, said) }
+    }
+}
+
+pub fn text_field(mut v: ui.View<Msg>, c: Ink, s: S, key: str, label: str, hint: str, value: str, glyph: str, face: u8, w: ui.Sizing, h: f32, send: |move str| -> Msg, enter: Option<Msg> = .None) {
+    let outer_id = v.scope_id().child(key)
+    let field_id = outer_id.child("entry").child("input")
+    let look = v.style(input_look(c, field_id == c.focused, h))
+    let line_h: f32 = if face == MONO { 18.0 } else { 20.0 }
+    v.row(key, ui.Box { w, h: .Fixed(h), align: .Center, gap: 8.0, style: look }) { mut v =>
+        if !glyph.is_empty() {
+            let icon = v.style(icon_look(c, 16.0, c.soft))
+            v.text_box("icon", glyph, .Fixed(16.0), .Hug, icon)
+            v.decorative()
+        }
+        v.stack("entry", ui.Box { w: .Fill, h: .Fixed(line_h) }) { mut v =>
+            if value.is_empty() && !hint.is_empty() {
+                v.row("hint-row", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                    let style = fitting(hint, words(if face == MONO { 12.5 } else { 13.5 }, face, c.soft))
+                    let said = v.style(style)
+                    v.text_box("hint", hint, .Fill, .Hug, said)
+                }
+                v.decorative()
+            }
+            let base = typing(v, s, "input", value, field_look(c, face))
+            let base = if value.is_empty() { ui.Style { color: .Some(ui.Color.clear()), ..base } } else { base }
+            let said = v.style(base)
+            v.field("input", label, value, ui.FieldSpec { w: .Fill, h: .Fixed(line_h), style: said }) { move text => send(move text) }
+            if enter is .Some(key_msg) { v.on_key(.Enter, ui.Mods {}, key_msg.clone()) }
+        }
+    }
+}
+
+pub fn checkbox(mut v: ui.View<Msg>, c: Ink, key: str, on: bool) {
+    let look = v.style(ui.Style {
+        radius: 5.0, bg: .Some(if on { c.trace } else { ui.Color.clear() }), border_w: 1.5,
+        border: .Some(if on { c.trace } else { c.soft }), transition: turn(c),
+    })
+    v.stack(key, ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: look }) { mut v =>
+        if on {
+            let check = v.style(icon_look(c, 12.0, c.on_trace))
+            v.col("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.text_box("check", ic_check(), .Fixed(12.0), .Hug, check)
+            }
+        }
+    }
+    v.decorative()
+}
+
+pub fn radio_mark(mut v: ui.View<Msg>, c: Ink, key: str, on: bool) {
+    let look = v.style(ui.Style {
+        corners: .Circle, border_w: if on { 5.0 } else { 1.5 }, border: .Some(if on { c.trace } else { c.soft }),
+        bg: .Some(if on { c.on_trace } else { ui.Color.clear() }),
+    })
+    v.rect(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: look })
+    v.decorative()
+}
+
+priv fn spot_rect(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.Style) {
+    let look = v.style(style)
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("it", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look })
+    }
+}
+
+pub fn switch_mark(mut v: ui.View<Msg>, c: Ink, key: str, on: bool) {
+    let to: f32 = if on { 1.0 } else { 0.0 }
+    let at = if c.still { to } else { v.spring("knob", to, motion.LEAD) }
+    let off = c.track_off
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { c.trace } else { off }), transition: turn(c) })
+    v.stack(key, ui.Box { w: .Fixed(34.0), h: .Fixed(20.0), style: track }) { mut v =>
+        spot_rect(mut v, "knob", 2.0 + at * 14.0, 2.0, 16.0, 16.0, ui.Style { corners: .Circle, bg: .Some(c.on_trace) })
+    }
+    v.decorative()
+}
+
+pub fn group(mut v: ui.View<Msg>, c: Ink, key: str, body: |mut ui.View<Msg>| -> ()) {
+    let look = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 10.0, clip_children: true })
+    v.col(key, ui.Box { w: .Fill, style: look }) { mut v => body(mut v) }
+}
+
+pub fn group_row_marked(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, marked: bool, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        if !first {
+            let line = v.style(ui.Style { bg: .Some(c.rule) })
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+        }
+        let body_id = v.scope_id().child("body")
+        let ring = marked || (c.still && body_id == c.focused)
+        let look = v.style(ui.Style {
+            bg: .Some(if marked { c.hover } else { ui.Color.clear() }), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press),
+            border_w: 1.5, border: .Some(if ring { c.focus } else { ui.Color.clear() }),
+            pressed_border: .Some(if c.still && body_id == c.focused { c.focus } else { ui.Color.clear() }),
+            transition: turn(c),
+        })
+        v.row("body", ui.Box { min_h: 56.0, w: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: look }) { mut v => body(mut v) }
+    }
+}
+
+pub fn group_row(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, body: |mut ui.View<Msg>| -> ()) {
+    group_row_marked(mut v, c, key, first, false, body)
+}
+
+enum RowMark { Switch, Radio, Check }
+
+pub fn switch_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str = "") {
+    marker_row(mut v, c, key, title, note, on, first, move msg, glyph, REGULAR, .Switch)
+}
+
+pub fn choice_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str = "", face: u8 = REGULAR) {
+    marker_row(mut v, c, key, title, note, on, first, move msg, glyph, face, .Radio)
+}
+
+pub fn check_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg) {
+    marker_row(mut v, c, key, title, note, on, first, move msg, "", REGULAR, .Check)
+}
+
+priv fn marker_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str, face: u8, mark: RowMark) {
+    group_row(mut v, c, key, first) { mut v =>
+        v.on_click(msg.clone())
+        match mark {
+            .Switch => v.describe(if on { ui.CHECKED } else { 0 }, SAYS_SWITCH),
+            .Radio => v.describe(if on { ui.CHECKED } else { 0 }, SAYS_RADIO),
+            .Check => v.describe(if on { ui.CHECKED } else { 0 }, SAYS_CHECKBOX),
+        }
+        if mark is .Check { checkbox(mut v, c, "check", on) }
+        if !glyph.is_empty() {
+            let icon = v.style(icon_look(c, 18.0, if on { c.ink } else { c.soft }))
+            v.text_box("icon", glyph, .Fixed(18.0), .Hug, icon)
+            v.decorative()
+        }
+        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+            v.text_box("title", title, .Fill, .Hug, name)
+            if !note.is_empty() {
+                let hint = v.style(fitting(note, words(if face == MONO { 12.5 } else { 13.0 }, face, c.soft)))
+                v.text_box("note", note, .Fill, .Hug, hint)
+            }
+        }
+        match mark {
+            .Switch => switch_mark(mut v, c, "switch", on),
+            .Radio => radio_mark(mut v, c, "radio", on),
+            .Check => {},
+        }
+    }
+}
+
+pub fn stat_strip(mut v: ui.View<Msg>, c: Ink, key: str, stats: [Stat]) {
+    let look = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 10.0, clip_children: true })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(60.0), style: look }) { mut v =>
+        for i in 0..stats.len() {
+            if i > 0 {
+                let sep = v.style(ui.Style { bg: .Some(c.rule) })
+                v.rect("sep-$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: sep })
+            }
+            let one = stats[i]
+            v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("cell", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 1.0 }) { mut v =>
+                    let label_style = v.style(words(12.0, REGULAR, c.soft))
+                    v.text_box("label", one.label, .Fill, .Hug, label_style)
+                    let value_style = v.style(if one.mono { words(12.5, MONO, c.ink) } else { words(13.5, MEDIUM, c.ink) })
+                    v.text_box("value", one.value, .Fill, .Hug, value_style)
+                }
+            }
+        }
+    }
+}
+
+pub fn progress_bar(mut v: ui.View<Msg>, c: Ink, key: str, part: f32, w: ui.Sizing) {
+    let clamped = ui.clamp01(if part == part { part } else { 0.0 })
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(c.press), clip_children: true })
+    let cols: [ui.GridTrack; 2] = if clamped <= 0.0 {
+        [.Fixed { pt: 0.0 }, .Fr { n: 1.0 }]
+    } else if clamped >= 1.0 {
+        [.Fr { n: 1.0 }, .Fixed { pt: 0.0 }]
+    } else {
+        [.Fr { n: clamped }, .Fr { n: 1.0 - clamped }]
+    }
+    v.grid(key, ui.Box { w, h: .Fixed(4.0), style: track }, cols) { mut v =>
+        let fill = v.style(ui.Style { bg: .Some(c.ink), corners: .Capsule })
+        v.col("fill", ui.Box { w: .Fill, h: .Fill, style: fill }) { mut _v => {} }
+        v.spacer("rest", .Fill, .Fixed(4.0))
+    }
+}
+
+pub fn empty_state(mut v: ui.View<Msg>, c: Ink, key: str, glyph: str, title: str, text: str, action_label: str, move action: Option<Msg>) {
+    let pending = move action
+    let frame = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 12.0, pad: ui.Insets.xy(24.0, 48.0) })
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, style: frame }) { mut v =>
+        let icon = v.style(icon_look(c, 22.0, c.soft))
+        v.text_box("icon", glyph, .Fixed(22.0), .Hug, icon)
+        v.decorative()
+        let name = v.style(ui.Style { font: ui.Font.aligned(14.0, SEMIBOLD, .Center), color: .Some(c.ink) })
+        v.text_box("title", title, .Fill, .Hug, name)
+        v.describe_heading()
+        if !text.is_empty() {
+            let said = v.style(ui.Style { font: ui.Font.aligned(13.5, REGULAR, .Center), color: .Some(c.soft) })
+            v.text_box("text", text, .Fill, .Hug, said)
+        }
+        let go = move pending
+        pending = .None
+        if go is .Some(msg) {
+            v.spacer("air", .Fixed(1.0), .Fixed(10.0))
+            button(mut v, c, "action", action_label, .Outlined, .Regular, "", move msg)
+        }
+    }
+}
+
+pub fn tabs(mut v: ui.View<Msg>, c: Ink, key: str, labels: [str], active: u64, pick: |u64| -> Msg) {
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Fixed(38.0), gap: 20.0, align: .End }) { mut v =>
+            for i in 0..labels.len() {
+                let on = i == active
+                let base = ui.Style {
+                    font: ui.Font.sized(13.5, MEDIUM), color: .Some(if on { c.ink } else { c.soft }),
+                    hover_color: .Some(c.ink), inherit_hover: true,
+                }
+                let font = fitting(labels[i], base).font
+                let w = std.f32.ceil(v.measure_text(labels[i], font)) + 1.0
+                let tab_id = v.scope_id().index(i).child("tab")
+                let look = v.style(ui.Style {
+                    radius: 4.0, border_w: 1.5, border: .Some(ui.Color.clear()),
+                    pressed_border: .Some(if c.still && tab_id == c.focused { c.focus } else { ui.Color.clear() }),
+                    transition: turn(c),
+                })
+                v.col_ix(i, ui.Box { w: .Fixed(w), h: .Fixed(38.0), align: .Start, justify: .End }) { mut v =>
+                    v.row("tab", ui.Box { w: .Fixed(w), h: .Fixed(36.0), align: .Center, justify: .Center, style: look }) { mut v =>
+                        v.on_click(pick(i))
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        let said = v.style(fitting(labels[i], base))
+                        v.text_box("text", labels[i], .Hug, .Hug, said)
+                    }
+                    let bar = v.style(ui.Style { bg: .Some(if on { c.ink } else { ui.Color.clear() }) })
+                    v.rect("bar", ui.Box { w: .Fill, h: .Fixed(2.0), style: bar })
+                }
+            }
+        }
+        let line = v.style(ui.Style { bg: .Some(c.rule) })
+        v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+    }
+}
+
+pub fn segmented(mut v: ui.View<Msg>, c: Ink, key: str, options: [Segment], chosen: u64, pick: |u64| -> Msg) {
+    let ground = v.style(ui.Style { bg: .Some(c.press), radius: 8.0 })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 0.0, pad: ui.Insets.all(2.0), style: ground }) { mut v =>
+        for i in 0..options.len() {
+            let one = options[i]
+            let on = i == chosen
+            let opt_id = v.scope_id().child(one.key)
+            let look = v.style(ui.Style {
+                radius: 6.0, pad: ui.Insets.xy(10.0, 0.0),
+                bg: .Some(if on { c.raise } else { ui.Color.clear() }), hover_bg: .Some(if on { c.raise } else { c.hover }),
+                pressed_bg: .Some(if on { c.raise } else { c.press }),
+                border_w: 1.5, border: .Some(ui.Color.clear()),
+                pressed_border: .Some(if c.still && opt_id == c.focused { c.focus } else { ui.Color.clear() }),
+                shadow_blur: if on { 2.0 } else { 0.0 }, shadow_dy: if on { 1.0 } else { 0.0 }, shadow_alpha: if on { 0.12 } else { 0.0 },
+                transition: turn(c),
+            })
+            v.row(one.key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 6.0, style: look }) { mut v =>
+                v.on_click(pick(i))
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if one.text.is_empty() { one.label } else { "" })
+                let fg = if on { c.ink } else { c.soft }
+                if !one.glyph.is_empty() {
+                    let icon = v.style(icon_look(c, 16.0, fg))
+                    v.text_box("icon", one.glyph, .Fixed(16.0), .Hug, icon)
+                    v.decorative()
+                }
+                if !one.text.is_empty() {
+                    let said = v.style(fitting(one.text, ui.Style { font: ui.Font.aligned(13.5, MEDIUM, .Center), color: .Some(fg) }))
+                    v.text_box("text", one.text, .Hug, .Hug, said)
+                }
+            }
+        }
+    }
+}
+
+pub fn breadcrumb(mut v: ui.View<Msg>, c: Ink, key: str, parent: str, move parent_msg: Msg, current: str) {
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        let crumb = v.style(ui.Style { radius: 4.0, hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), transition: turn(c) })
+        v.row("parent", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: crumb }) { mut v =>
+            v.on_click(parent_msg)
+            let said = v.style(ui.Style {
+                font: ui.Font.sized(13.5, MEDIUM), color: .Some(c.soft), hover_color: .Some(c.ink), inherit_hover: true,
+            })
+            v.text_box("text", parent, .Hug, .Hug, said)
+        }
+        let chevron = v.style(icon_look(c, 14.0, c.soft))
+        v.text_box("chevron", ic_chevron_right(), .Fixed(14.0), .Hug, chevron)
+        v.decorative()
+        let font = ui.Font.sized(13.5, MEDIUM)
+        let name = v.style(fitting(current, ui.Style { font, color: .Some(c.ink) }))
+        let width = std.num.min(std.f32.ceil(v.measure_text(current, font)) + 1.0, 420.0)
+        v.text_box("current", current, .Fixed(width), .Fixed(18.0), name)
+    }
+}

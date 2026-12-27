@@ -9,7 +9,58 @@ pub const MONO_MEDIUM: u8 = 21
 pub const SERIF: u8 = 22
 pub const EAST: u8 = 23
 pub const EAST_BOLD: u8 = 24
-pub const HANG: f32 = 12.0
+pub const ICON: u8 = 25
+
+@derive(Copy, Eq)
+pub enum ButtonKind { Play, Main, Outlined, Quiet, Destructive }
+
+@derive(Copy, Eq)
+pub enum ButtonSize { Regular, Big }
+
+@derive(Copy, Eq)
+pub enum BadgeKind { Neutral, Platform, Native, Bad }
+
+@derive(Eq)
+pub struct Segment {
+    pub key: str
+    pub text: str
+    pub glyph: str = ""
+    pub label: str = ""
+}
+
+@derive(Eq)
+pub struct Stat {
+    pub label: str
+    pub value: str
+    pub mono: bool = false
+}
+
+@derive(Eq)
+pub struct MenuItem {
+    pub key: str
+    pub text: str
+    pub glyph: str = ""
+    pub hint: str = ""
+    pub checked: bool = false
+    pub bad: bool = false
+    pub disabled: bool = false
+    pub gap: bool = false
+}
+
+pub struct TipEvent {
+    pub key: str
+    pub text: str
+    pub at: ui.Rect
+    pub show: bool
+    pub by_key: bool
+}
+
+pub struct TipState {
+    pub key: str
+    pub text: str
+    pub at: ui.Rect
+    pub by_key: bool
+}
 
 @derive(Copy)
 pub struct Ink {
@@ -27,11 +78,13 @@ pub struct Ink {
     pub on_trace: ui.Color
     pub hover: ui.Color
     pub press: ui.Color
+    pub track_off: ui.Color
     pub focus: ui.Color
     pub bad: ui.Color
     pub held: ui.Id = ui.NO_KEY
     pub focused: ui.Id = ui.NO_KEY
     pub still: bool = false
+    pub dark: bool = false
 }
 
 priv fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
@@ -43,23 +96,22 @@ pub fn ink_of(dark: bool) -> Ink {
     if dark {
         return Ink {
             canvas: rgb(0x0A0A0A), paper: rgb(0x141414), raise: rgb(0x1C1C1C), ink: rgb(0xEDEDED), ink_near: rgb(0xFFFFFF), ink_low: rgb(0xCFCFCF), soft: rgb(0xA0A0A0),
-            rule: white(0.020), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
-            hover: white(0.010), press: white(0.020), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78),
+            rule: rgb(0x2A2A2A), trace: rgb(0xD13A27), trace_near: rgb(0xDE4733), trace_low: rgb(0xB92E1E), on_trace: rgb(0xFFFFFF),
+            hover: rgb(0x1C1C1C), press: rgb(0x282828), track_off: rgb(0x434343), focus: rgb(0x8FB4F0), bad: rgb(0xFF8A78), dark: true,
         }
     }
     Ink {
         canvas: rgb(0xF5F5F5), paper: rgb(0xFFFFFF), raise: rgb(0xFFFFFF), ink: rgb(0x171717), ink_near: rgb(0x333333), ink_low: rgb(0x000000), soft: rgb(0x666666),
-        rule: black(0.20), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
-        hover: black(0.08), press: black(0.14), focus: rgb(0x2F5288), bad: rgb(0xB3261A),
+        rule: rgb(0xE5E5E5), trace: rgb(0xCC3220), trace_near: rgb(0xD93E2A), trace_low: rgb(0xB3291A), on_trace: rgb(0xFFFFFF),
+        hover: rgb(0xF0F0F0), press: rgb(0xE8E8E8), track_off: rgb(0xCCCCCC), focus: rgb(0x2F5288), bad: rgb(0xB3261A), dark: false,
     }
 }
 
 pub fn sun_color(dark: bool) -> ui.Color { rgb(if dark { 0xE5452F } else { 0xD63A26 }) }
 pub fn hill_color(dark: bool) -> ui.Color { rgb(if dark { 0xF4ECDF } else { 0x1D2F50 }) }
-pub fn far_hill_color(dark: bool) -> ui.Color { rgb(if dark { 0x57534C } else { 0xA9B4C6 }) }
 pub fn cover_sun() -> ui.Color { ui.Color.from_rgb(0xE5452F, 0.88) }
 pub fn cover_ink() -> ui.Color { white(0.94) }
-pub fn shade_color(dark: bool) -> ui.Color { black(if dark { 0.50 } else { 0.18 }) }
+pub fn shade_color(dark: bool) -> ui.Color { black(if dark { 0.60 } else { 0.25 }) }
 
 pub fn tier_color(tier: Tier, dark: bool) -> ui.Color {
     match tier {
@@ -85,11 +137,6 @@ pub fn ground_of(title: str) -> ui.Color {
 
 pub fn wash(from: ui.Color, to: ui.Color, vertical: bool) -> ui.Style {
     ui.Style { gradient: .Some(ui.Gradient { from, to, vertical }) }
-}
-
-pub fn veiled(paper: ui.Color, part: f32, dark: bool) -> ui.Color {
-    let clear = 1.0 - part
-    ui.Color.with_alpha(paper, if dark { 1.0 - clear * clear } else { part * part })
 }
 
 pub fn words(size: f32, face: u8, color: ui.Color) -> ui.Style {
@@ -120,41 +167,52 @@ test "Chinese, Japanese and Korean words use a font that has them" {
     assert fitting("Ōkami, Ведьмак… ★", words(14.0, SERIF, cover_ink())).font.face == SERIF
 }
 
-priv fn ease(c: Ink) -> ui.Transition { if c.still { .Snap } else { .Curve(motion.LEAD.enter) } }
+pub fn turn(c: Ink) -> ui.Transition { if c.still { .Snap } else { .Curve(motion.LEAD.enter) } }
 
-pub fn go_style(c: Ink) -> ui.Style {
+pub fn button_look(c: Ink, kind: ButtonKind, big: bool, focused: bool) -> ui.Style {
+    let radius: f32 = 8.0
+    let pad_x: f32 = if big { 20.0 } else { 12.0 }
+    let font = ui.Font.aligned(if big { 14.0 } else { 13.5 }, if big { SEMIBOLD } else { MEDIUM }, .Center)
+    let clear = ui.Color.clear()
+    let (bg, hover_bg, pressed_bg, fg, edge) = match kind {
+        .Play => (c.trace, c.trace_near, c.trace_low, c.on_trace, if focused { c.focus } else { clear }),
+        .Main => (c.ink, c.ink_near, c.ink_low, c.paper, if focused { c.focus } else { clear }),
+        .Outlined => (c.raise, c.press, c.press, c.ink, if focused { c.focus } else { c.rule }),
+        .Quiet => (clear, c.hover, c.press, c.ink, if focused { c.focus } else { clear }),
+        .Destructive => (c.raise, c.press, c.press, c.bad, if focused { c.focus } else { c.rule }),
+    }
+    let hover_color: Option<ui.Color> = match kind {
+        .Destructive => .Some(c.bad),
+        _ => .None,
+    }
     ui.Style {
-        bg: .Some(c.trace), hover_bg: .Some(c.trace_near), pressed_bg: .Some(c.trace_low), color: .Some(c.on_trace),
-        radius: 8.0, pad: ui.Insets.xy(16.0, 0.0), font: ui.Font.aligned(14.0, SEMIBOLD, .Center), transition: ease(c),
+        bg: .Some(bg), hover_bg: .Some(hover_bg), pressed_bg: .Some(pressed_bg), color: .Some(fg), hover_color, pressed_color: hover_color,
+        border_w: 1.5, border: .Some(edge), radius, pad: ui.Insets.xy(pad_x, 0.0), font, transition: turn(c),
     }
 }
 
-pub fn main_style(c: Ink) -> ui.Style {
-    ui.Style { bg: .Some(c.ink), hover_bg: .Some(c.ink_near), pressed_bg: .Some(c.ink_low), color: .Some(c.paper), ..go_style(c) }
+pub fn icon_look(c: Ink, size: f32, color: ui.Color) -> ui.Style {
+    ui.Style { font: ui.Font.aligned(size, ICON, .Center), color: .Some(color) }
 }
 
-pub fn quiet_style(c: Ink) -> ui.Style {
+pub fn field_look(c: Ink, face: u8) -> ui.Style {
     ui.Style {
-        bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press), color: .Some(c.ink),
-        radius: 8.0, pad: ui.Insets.xy(HANG, 0.0), font: ui.Font.aligned(13.5, MEDIUM, .Center), transition: ease(c),
+        bg: .Some(ui.Color.clear()), color: .Some(c.ink), caret_ink: .Some(c.ink), radius: 8.0, border_w: 0.0,
+        pad: ui.Insets.zero(), font: ui.Font.sized(if face == MONO { 12.5 } else { 13.5 }, face),
     }
 }
 
-pub fn soft_style(c: Ink) -> ui.Style { ui.Style { color: .Some(c.soft), hover_color: .Some(c.ink), ..quiet_style(c) } }
-
-pub fn line_style(c: Ink) -> ui.Style { ui.Style { bg: .Some(c.press), hover_bg: .Some(c.rule), pressed_bg: .Some(c.rule), pad: ui.Insets.xy(16.0, 0.0), ..quiet_style(c) } }
-
-pub fn field_style(c: Ink, empty: bool, face: u8) -> ui.Style {
+pub fn input_look(c: Ink, focused: bool, h: f32) -> ui.Style {
     ui.Style {
-        bg: .Some(c.hover), color: .Some(if empty { c.soft } else { c.ink }), caret_ink: .Some(c.ink), radius: 8.0,
-        border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(c.focus),
-        pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(if face == MONO { 12.5 } else { 13.5 }, face),
+        bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(if focused { c.focus } else { c.rule }), radius: 8.0,
+        pad: ui.Insets.xy(10.0, 0.0), transition: turn(c),
     }
 }
 
-pub fn row_style(c: Ink) -> ui.Style {
+pub fn nav_look(c: Ink, on: bool) -> ui.Style {
     ui.Style {
-        radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.press),
-        border_w: 1.5, border: .Some(ui.Color.clear()), pressed_border: .Some(if c.still { c.focus } else { ui.Color.clear() }),
+        radius: 6.0, bg: .Some(if on { c.press } else { ui.Color.clear() }), hover_bg: .Some(if on { c.press } else { c.hover }),
+        pressed_bg: .Some(c.press), transition: turn(c),
     }
 }
+
