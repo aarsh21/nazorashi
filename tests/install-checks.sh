@@ -78,7 +78,14 @@ sh "$(dirname "$0")/linux-setup.sh" "$gog/tide_pool_1_2.sh" 'Tide Pool (GOG.com)
 "$engine" scan "$gog" | jq -e --arg a "$gog/tide_pool_1_2.sh" --arg b "$part.exe" 'sort == ([$a, $b] | sort)' >/dev/null
 "$engine" inspect "$gog/tide_pool_1_2.sh" '' | jq -e --arg d "$HOME/Games/Tide Pool" '.title == "Tide Pool" and .kind == "linux" and .store == "GOG" and .quiet and .exact and .need > 200000 and .folder == $d and .free > 0 and .trouble == "" and .blocked == "" and .missing == ""' >/dev/null
 "$engine" inspect "$gog/tide_pool_1_2.sh" 'Games' | jq -e '.trouble != ""' >/dev/null
-"$engine" inspect "$gog/tide_pool_1_2.sh" "$gog" | jq -e '.occupied' >/dev/null
+"$engine" inspect "$gog/tide_pool_1_2.sh" "$gog" | jq -e --arg d "$gog/Tide Pool" '.folder == $d and .trouble == "" and (.occupied | not)' >/dev/null
+mkdir -p "$gog/Tide Pool"
+printf 'old' > "$gog/Tide Pool/old.dat"
+"$engine" inspect "$gog/tide_pool_1_2.sh" "$gog" | jq -e --arg d "$gog/Tide Pool 2" '.folder == $d and .trouble == "" and (.occupied | not)' >/dev/null
+mkdir -p "$HOME/Named/Tide Pool"
+"$engine" inspect "$gog/tide_pool_1_2.sh" "$HOME/Named/Tide Pool" | jq -e --arg d "$HOME/Named/Tide Pool" '.folder == $d and .trouble == "" and (.occupied | not)' >/dev/null
+"$engine" inspect "$gog/tide_pool_1_2.sh" "$gog/Tide Pool 2" | jq -e --arg d "$gog/Tide Pool 2" '.folder == $d' >/dev/null
+rm -rf "$gog/Tide Pool"
 head -c 900 "$gog/tide_pool_1_2.sh" > "$gog/cut.sh"
 "$engine" inspect "$gog/cut.sh" | jq -e '.short and .missing == "cut.sh"' >/dev/null
 printf '#!/bin/sh\nrm -rf /\n' > "$gog/plain.sh"

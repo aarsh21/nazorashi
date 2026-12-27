@@ -404,21 +404,56 @@ priv fn folder_name(title: str) -> str {
     if kept.is_empty() { "Game" } else { kept }
 }
 
+priv fn game_folder_names(setup: str, title: str) -> (str, str) needs { std.sys.Fs } {
+    let safe = if shell_header(setup) is .Some(shell) { forwards_quoted(setup, shell) } else { false }
+    if safe { (folder_name(title), " ") } else { (title_slug(title), "-") }
+}
+
+priv fn named_for_game(folder: str, first: str, gap: str) -> bool {
+    let name = base_name(folder)
+    if name == first { return true }
+    let prefix = "$first$gap"
+    if !name.starts_with(prefix) { return false }
+    let rest = name[prefix.len()..name.len()]
+    if rest.is_empty() { return false }
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn free_game_folder(base: str, first: str, gap: str) -> str needs { std.sys.Fs } {
+    for n in 1u64..100u64 {
+        let path = std.path.join(base, "$first${if n == 1 { "" } else { "$gap$n" }}")
+        if !(std.sys.Fs.exists(path) ?? false) || (is_directory(path) && !is_occupied(path)) { return path }
+    }
+    std.path.join(base, first)
+}
+
+priv fn chosen_folder(raw: str, home: str) -> str fails { EngineError } {
+    let given = raw.trim().clone()
+    let full = if given == "~" { home.clone() } else if given.starts_with("~/") { "$home${given[1..]}" } else { given }
+    if !std.path.is_abs(full) { fail EngineError { text: "Enter the folder's full path." } }
+    std.path.normalize(full)
+}
+
 priv fn game_folder(raw: str, setup: str, title: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     if raw.trim().is_empty() {
-        let safe = if shell_header(setup) is .Some(shell) { forwards_quoted(setup, shell) } else { false }
-        let (first, gap) = if safe { (folder_name(title), " ") } else { (title_slug(title), "-") }
-        for n in 1u64..100u64 {
-            let path = std.path.join(home, "Games/$first${if n == 1 { "" } else { "$gap$n" }}")
-            if !(std.sys.Fs.exists(path) ?? false) || (is_directory(path) && !is_occupied(path)) { return path }
-        }
-        return std.path.join(home, "Games/$first")
+        let (first, gap) = game_folder_names(setup, title)
+        return free_game_folder(std.path.join(home, "Games"), first, gap)
     }
-    let given = raw.trim().clone()
-    let full = if given.starts_with("~/") { "$home${given[1..]}" } else { given }
-    if !std.path.is_abs(full) { fail EngineError { text: "Enter the folder's full path." } }
-    std.path.normalize(full)
+    chosen_folder(raw, home)?
+}
+
+priv fn picked_game_folder(raw: str, setup: str, title: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    if raw.trim().is_empty() { return game_folder(raw, setup, title)? }
+    let folder = chosen_folder(raw, home)?
+    let (first, gap) = game_folder_names(setup, title)
+    if named_for_game(folder, first, gap) { return folder }
+    free_game_folder(folder, first, gap)
 }
 
 priv fn folder_trouble(folder: str, setup: str) -> str needs { std.sys.Fs } {
@@ -436,7 +471,7 @@ priv fn plan_setup(raw: str, folder: str) -> Inspect needs { std.sys.Env, std.sy
     let info = inspect_setup(setup)?
     let storage = storage_paths()?
     if info.kind == "linux" {
-        let chosen: Result<str, EngineError> = try { game_folder(folder, setup, info.title)? }
+        let chosen: Result<str, EngineError> = try { picked_game_folder(folder, setup, info.title)? }
         match chosen {
             .Ok(path) => info.folder = path,
             .Err(EngineError { text }) => {

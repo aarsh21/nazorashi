@@ -600,3 +600,32 @@ test "old and new app names are kept out of game sources" {
         assert source_skip_exe_name(name)
     }
 }
+
+priv fn plain_installer() -> str {
+    "#!/bin/sh\n# This script was generated using Makeself 2.2.0\noffset=$$(head -n 6 \"$$0\" | wc -c)\nlabel=\"Tide Pool (GOG.com)\"\nscript=\"./startmojo.sh\"\nfilesizes=\"0\"\n"
+}
+
+test "a chosen install folder gets one named folder for the game" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Fs.make_dir_all("/home/me")?
+        let setup = "/home/me/setup_tide.sh"
+        std.sys.Fs.write(setup, std.bytes.of_str(plain_installer()))?
+        assert game_folder("", setup, "Tide Pool")? == "/home/me/Games/tide-pool"
+        std.sys.Fs.make_dir_all("/home/me/Games/tide-pool")?
+        std.sys.Fs.write("/home/me/Games/tide-pool/old.dat", std.bytes.of_str("old"))?
+        assert game_folder("", setup, "Tide Pool")? == "/home/me/Games/tide-pool-2"
+        std.sys.Fs.make_dir_all("/home/me/Picked/tide-pool")?
+        std.sys.Fs.write("/home/me/Picked/tide-pool/old.dat", std.bytes.of_str("old"))?
+        let picked = picked_game_folder("/home/me/Picked", setup, "Tide Pool")?
+        assert picked == "/home/me/Picked/tide-pool-2"
+        assert picked_game_folder("/home/me/Picked", setup, "Tide Pool")? == picked
+        assert picked_game_folder(picked, setup, "Tide Pool")? == picked
+        assert game_folder(picked, setup, "Tide Pool Deluxe")? == picked
+        std.sys.Fs.make_dir_all("/home/me/Named/tide-pool")?
+        assert picked_game_folder("/home/me/Named/tide-pool", setup, "Tide Pool")? == "/home/me/Named/tide-pool"
+        let reused = picked_game_folder("/home/me/Named", setup, "Tide Pool")?
+        assert reused == "/home/me/Named/tide-pool"
+        assert picked_game_folder(reused, setup, "Tide Pool")? == reused
+    }
+}

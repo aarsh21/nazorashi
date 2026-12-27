@@ -1,5 +1,8 @@
 namespace desk
 
+pub const FIT_GAP: f32 = 18.0;
+pub const FIT_FILE_ROW: f32 = 60.0;
+
 @derive(Copy, Eq)
 pub enum FitScreen { Browse, Detail, Peer, Files }
 
@@ -57,6 +60,11 @@ pub struct FitProgress {
     pub rate: u64 = 0
     pub peers: u32 = 0
     pub ppm: u32 = 0
+}
+
+@derive(std.Json)
+pub struct FitSpace {
+    pub bytes: u64
 }
 
 @derive(std.Json, Eq)
@@ -147,6 +155,11 @@ pub struct FitState {
     pub files_serial: u64 = 0
     pub finding_stop: str = ""
     pub contact_wait: bool = false
+    pub required_open: bool = false
+    pub space_serial: u64 = 0
+    pub space_path: str = ""
+    pub space_checking: bool = false
+    pub free_bytes: Option<u64> = .None
     pub job: FitJobState = .None
     pub job_token: u64 = 0
     pub job_data: FitJobData = FitJobData {}
@@ -172,6 +185,7 @@ pub enum FitMsg {
     FileStep { by: i64 }
     FileHere
     Destination { text: str }
+    ChangeFolder { opener: ui.Id }
     AutoInstall
     Start
     Pause
@@ -179,6 +193,7 @@ pub enum FitMsg {
     Retry
     Cancel
     Install
+    ToggleDetails
 }
 
 pub enum FitTag {
@@ -187,6 +202,7 @@ pub enum FitTag {
     Detail { serial: u64, url: str }
     Resolve { serial: u64, url: str }
     Files { serial: u64, url: str }
+    Space { serial: u64, path: str }
     Stop { token: u64, path: str }
     Saved
 }

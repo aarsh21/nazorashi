@@ -1,7 +1,6 @@
 namespace desk
 
 const SECTION_W: f32 = 720.0
-const FORM_W: f32 = 640.0
 const CORE_CHOICES: [u64; 5] = [0, 8, 4, 2, 1]
 const LOG_LINE: f32 = 17.0
 pub const BACKUP_CONFLICT: str = "The backup has saves that this computer didn't copy. Choose which to keep."
@@ -438,10 +437,7 @@ pub fn long_path(s: S, raw: str) -> str {
     if text.starts_with("~/") { "${s.install.home}${text[1..text.len()]}" } else { text }
 }
 
-pub fn short_path(s: S, path: str) -> str {
-    let home = s.install.home
-    if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else if path == home && !home.is_empty() { "~" } else { path.clone() }
-}
+pub fn short_path(s: S, path: str) -> str { home_short(s.install.home, path) }
 
 pub fn backup_problem(m: SaveFolders) -> str {
     if m.saves.is_empty() { return "Choose the folder that holds the saves." }
@@ -778,7 +774,7 @@ pub fn manage_picked(mut s: S, what: PickWhat, path: str) {
             s.page.manage.busy = ""
             open_modal(mut s, .EditGame, dialog_button_id("save"))
         },
-        .SetupFile => {},
+        .SetupFile | .FitFolder | .SetupFolder => {},
     }
 }
 

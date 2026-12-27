@@ -2,13 +2,13 @@ namespace desk
 
 const FIND_ROW: f32 = 56.0
 const HEAD_TALL: f32 = 164.0
-const COLUMN: f32 = 960.0
+const COLUMN: f32 = 820.0
+const FIND_FOOT: f32 = 56.0
 
 @derive(Copy, Eq)
 pub enum AddFrom { Computer, Setup, FitGirl }
 
 pub enum InstallMsg {
-    Path { text: str }
     From { place: AddFrom }
     Tick { path: str }
     TickHere
@@ -19,15 +19,19 @@ pub enum InstallMsg {
     Look
     Add
     Setup { path: str }
+    ChooseSetup { opener: ui.Id }
     Halt
     Choose { path: str }
     Forget
     Downloads
     Folder { text: str }
+    ChangeFolder { opener: ui.Id }
     Run
     Own
     Again
     Show { path: str }
+    ToggleDetails
+    Separate
 }
 
 pub enum InstallTag {
@@ -69,7 +73,6 @@ struct PendingSetup {
 pub struct Finds { pub games: Vec<Find> }
 
 pub struct InstallState {
-    pub path: str = ""
     pub home: str = ""
     pub place: AddFrom = .Computer
     pub scanning: bool = false
@@ -85,6 +88,7 @@ pub struct InstallState {
     pub missed: str = ""
     pub last: str = ""
     pub setups: Vec<str> = []
+    pub setups_loading: bool = false
     pub seen: Map<str, SetupFacts> = Map.new()
     pub setup: SetupRun = SetupRun {}
     pub running: str = ""
@@ -122,13 +126,20 @@ pub fn setup_title(path: str) -> str {
     let tail: u64 = if fold(name).ends_with(".exe") { 4 } else if fold(name).ends_with(".sh") { 3 } else { 0 }
     let stem = if name.len() > tail { "${name[0..name.len() - tail]}" } else { name }
     let low = fold(stem)
-    if low == "setup" || low == "install" || low == "installer" { base_name(parent_of(path)) } else { stem }
+    if low == "setup" || low == "install" || low == "installer" {
+        let parent = base_name(parent_of(path))
+        let place = fold(parent.clone())
+        if parent.is_empty() || place == "downloads" || place == "desktop" || place == "home" || place == "tmp" || place == "temp" { "Setup file" } else { parent }
+    } else { stem }
 }
 
-priv fn short(s: S, path: str) -> str {
-    let home = s.install.home
-    if !home.is_empty() && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+priv fn setup_plain_title(title: str, path: str) -> str {
+    let parent = base_name(parent_of(path))
+    let place = fold(parent.clone())
+    if title == parent && (place == "downloads" || place == "desktop" || place == "home" || place == "tmp" || place == "temp") { "Setup file" } else { title.clone() }
 }
+
+priv fn short(s: S, path: str) -> str { short_path(s, path) }
 
 priv fn where_found(s: S, f: Find) -> str {
     if f.source != "Folder" && !f.source.is_empty() { return f.source.clone() }
@@ -142,7 +153,12 @@ priv fn look(mut s: S) {
     s.tool(.Install { tag: .Scan }, ["engine", "discovery", "scan"])
 }
 
-priv fn look_downloads(mut s: S) { if !s.install.home.is_empty() { s.tool(.Install { tag: .Setups }, ["engine", "scan", "${s.install.home}/Downloads"]) } }
+priv fn look_downloads(mut s: S) {
+    if !s.install.home.is_empty() {
+        s.install.setups_loading = true
+        s.tool(.Install { tag: .Setups }, ["engine", "scan", "${s.install.home}/Downloads"])
+    }
+}
 
 pub fn watch_setup(mut s: S) {
     if s.install.running.is_empty() || !s.install.landing.is_empty() || s.install.watching || (s.tab != .Install && s.tab != .Downloads) { return }
@@ -247,14 +263,14 @@ priv fn start_setup(mut s: S, path: str) {
 
 priv fn read_setup(mut s: S) {
     let r = s.install.setup
-    let folder = if r.typed { r.folder.clone() } else { "" }
+    let folder = if r.changed { r.folder.clone() } else { "" }
     s.tool(.Install { tag: .Read { path: r.path.clone(), folder: folder.clone() } }, ["engine", "inspect", r.path.clone(), folder.clone()])
 }
 
 priv fn look_again(mut s: S) {
     let r = s.install.setup
     if r.path.is_empty() || !s.install.running.is_empty() { return }
-    s.install.setup = SetupRun { path: r.path.clone(), title: r.title.clone(), folder: r.folder.clone(), typed: r.typed }
+    s.install.setup = SetupRun { path: r.path.clone(), title: r.title.clone(), folder: r.folder.clone(), changed: r.changed, details_open: r.details_open }
     read_setup(mut s)
 }
 
@@ -306,7 +322,6 @@ priv fn find_goal(s: S) -> f32 {
 pub fn install_update(mut s: S, move msg: InstallMsg) {
     let by_key = false
     match move msg {
-        .Path { text } => s.install.path = move text,
         .From { place } => s.install.place = place,
         .Tick { path } => flip(mut s, path),
         .TickHere => if s.install.at < s.install.found.len() {
@@ -334,7 +349,7 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
             else if s.install.by_key && s.install.row < rows.len() {
                 let path = rows[s.install.row].clone()
                 if s.install.programs.is_empty() { start_setup(mut s, path) } else { add_program(mut s, path) }
-            } else if s.install.programs.is_empty() { start_setup(mut s, s.install.path.clone()) }
+            }
         },
         .Look => look(mut s),
         .Add => if s.install.total == 0 {
@@ -343,6 +358,10 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
             begin(mut s, move queue)
         },
         .Setup { path } => start_setup(mut s, path),
+        .ChooseSetup { opener } => {
+            let start = if s.install.home.is_empty() { "" } else { "${s.install.home}/Downloads" }
+            folder_open(mut s, .SetupFile, "", start, true, [".exe", ".sh"], opener)
+        },
         .Halt => if !s.install.running.is_empty() && !s.install.stopping && s.install.landing.is_empty() {
             s.install.stopping = true
             s.tool(.Install { tag: .Halted }, ["engine", "stop", "installer"])
@@ -355,15 +374,28 @@ pub fn install_update(mut s: S, move msg: InstallMsg) {
         },
         .Downloads => look_downloads(mut s),
         .Folder { text } => if s.install.setup.known && s.install.running.is_empty() {
-            s.install.setup.typed = !text.trim().is_empty()
+            s.install.setup.changed = !text.trim().is_empty()
             s.install.setup.folder = move text
             s.install.setup.checking_folder = true
             read_setup(mut s)
+        },
+        .ChangeFolder { opener } => if s.install.setup.known && s.install.running.is_empty() {
+            let r = s.install.setup
+            let start = long_path(s, if !r.facts.folder.is_empty() { r.facts.folder.clone() } else { r.folder.clone() })
+            folder_open(mut s, .SetupFolder, "", start, false, [], opener)
         },
         .Run => run_setup(mut s, false),
         .Own => run_setup(mut s, true),
         .Again => look_again(mut s),
         .Show { path } => s.ask(.Open { tag: .Quiet { why: "That couldn't be opened" }, args: ["xdg-open", path] }),
+        .ToggleDetails => if s.install.setup.known && s.install.running.is_empty() {
+            s.install.setup.details_open = !s.install.setup.details_open
+        },
+        .Separate => if s.install.setup.known && s.install.running.is_empty() && !s.settings.own_prefix {
+            s.settings.own_prefix = true
+            s.keep_settings()
+            s.install.setup.await_save = true
+        },
     }
     s.install.by_key = by_key
 }
@@ -422,27 +454,29 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             take_finds(mut s, s.install.found.clone())
             if here { s.tab = .Library }
         },
-        .Setups => if ok {
-            s.install.setups = (try std.json.decode<Vec<str>>(out)).ok() ?? []
-            s.install.row = 0
-            for i in 0..std.num.min(s.install.setups.len(), 24) {
-                let path = s.install.setups[i].clone()
-                s.tool(.Install { tag: .Sized { path: path.clone() } }, ["engine", "inspect", path.clone()])
+        .Setups => {
+            s.install.setups_loading = false
+            if ok {
+                s.install.setups = (try std.json.decode<Vec<str>>(out)).ok() ?? []
+                s.install.row = 0
+                for i in 0..std.num.min(s.install.setups.len(), 24) {
+                    let path = s.install.setups[i].clone()
+                    s.tool(.Install { tag: .Sized { path: path.clone() } }, ["engine", "inspect", path.clone()])
+                }
             }
         },
         .Sized { path } => if ok { if (try std.json.decode<SetupFacts>(out)).ok() is .Some(f) { s.install.seen.insert(path.clone(), f) } },
         .Read { path, folder } => {
             let r = s.install.setup
-            if r.path != path || r.ended || !s.install.running.is_empty() || folder != (if r.typed { r.folder.clone() } else { "" }) { return }
-            let fill = !r.typed && !r.known
+            if r.path != path || r.ended || !s.install.running.is_empty() || folder != (if r.changed { r.folder.clone() } else { "" }) { return }
+            let fill = !r.changed && !r.known
             let facts = if ok { (try std.json.decode<SetupFacts>(out)).ok() } else { Option<SetupFacts>.None }
             let .Some(f) = move facts else {
                 let why = last_line(wrong)
                 s.install.setup = SetupRun { refused: if why.is_empty() { "The setup file couldn't be read." } else { why } }
-                s.install.path = short(s, path)
                 return
             }
-            if path != s.fit.job_data.setup && !f.title.is_empty() && fold(f.title) != "setup" { s.install.setup.title = f.title.clone() }
+            if path != s.fit.job_data.setup && !f.title.is_empty() && fold(f.title) != "setup" { s.install.setup.title = setup_plain_title(f.title.clone(), path) }
             if fill { s.install.setup.folder = short(s, f.folder) }
             s.install.setup.facts = f
             s.install.setup.known = true
@@ -540,11 +574,11 @@ priv fn find_row(s: S, f: Find, at: u64, mut v: ui.View<Msg>, c: Ink, first: boo
     }
 }
 
-priv fn add_width(s: S) -> f32 { std.num.min(s.wide - GUTTER * 2.0, COLUMN) }
+pub fn add_width(s: S) -> f32 { std.num.min(s.wide - GUTTER * 2.0, COLUMN) }
 
 priv fn find_list(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("finds", ui.Box { h: .Fill }) { mut v =>
-        v.col("list", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 32.0 } }) { mut v =>
+        v.col("list", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 16.0 } }) { mut v =>
             v.col("found-wrap", ui.Box { w: .Fixed(add_width(s)) }) { mut v =>
                 group(mut v, c, "found") { mut v =>
                     for i in 0..s.install.found.len() { find_row(s, s.install.found[i], i, mut v, c, i == 0) }
@@ -554,20 +588,38 @@ priv fn find_list(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
+priv fn find_footer(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let n = chosen(s)
+    v.col("find-foot", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 12.0 } }) { mut v =>
+        let line = v.style(ui.Style { bg: .Some(c.rule) })
+        v.rect("line", ui.Box { w: .Fixed(add_width(s)), h: .Fixed(1.0), style: line })
+        v.row("foot-row", ui.Box { w: .Fixed(add_width(s)), h: .Fixed(FIND_FOOT), gap: 12.0, align: .Center }) { mut v =>
+            let said = v.style(words(13.0, REGULAR, c.soft))
+            v.text_box("selected", "${n} selected", .Fill, .Hug, said)
+            act(mut v, c, "all", if n == 0 { "Select all" } else { "Clear selection" }, .Quiet, "", .TickAll)
+            if n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", .Main, ic_plus(), .Add) }
+        }
+    }
+}
+
 priv fn computer(s: S, mut v: ui.View<Msg>, c: Ink) {
     if !s.install.found.is_empty() {
-        find_list(s, mut v, c)
+        v.col("computer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            find_list(s, mut v, c)
+            if s.install.total == 0 { find_footer(s, mut v, c) }
+        }
         return
     }
-    v.col("none", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 32.0 } }) { mut v =>
-        v.col("none-wrap", ui.Box { w: .Fixed(add_width(s)) }) { mut v =>
-            if s.install.scanning {
-                let said = v.style(words(13.5, MEDIUM, c.soft))
-                v.col("scanning", ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 24.0) }) { mut v => v.text_box("text", "Looking for games…", .Fill, .Hug, said) }
-            } else {
-                let why = if s.install.fail.is_empty() { "Games already in your library are left out." } else { s.install.fail.clone() }
-                let title = if s.install.fail.is_empty() { "No new games found" } else { "Games couldn't be found" }
-                empty_state(mut v, c, "none", ic_search(), title, why, if s.install.fail.is_empty() { "Look again" } else { "Try again" }, .Some(.Install { msg: .Look }))
+    v.scroll("finds-none", ui.Box { h: .Fill }) { mut v =>
+        v.col("none", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 32.0 } }) { mut v =>
+            v.col("none-wrap", ui.Box { w: .Fixed(add_width(s)) }) { mut v =>
+                if s.install.scanning {
+                    empty_state(mut v, c, "scanning", ic_search(), "", "Nozarashi is checking Steam, GOG, Heroic, Lutris and your game folders. Games already in your library are left out.", "", .None, .Outlined, "", .None, add_width(s) - 48.0)
+                } else if s.install.fail.is_empty() {
+                    empty_state(mut v, c, "none", ic_search(), "", "Nozarashi looked in Steam, GOG, Heroic, Lutris and your game folders. Games already in your library are left out.", "Look again", .Some(.Install { msg: .Look }), .Main, "Use a setup file", .Some(.Install { msg: .From { place: .Setup } }), add_width(s) - 48.0)
+                } else {
+                    empty_state(mut v, c, "none", ic_search(), "", s.install.fail, "Try again", .Some(.Install { msg: .Look }), .Main, "Use a setup file", .Some(.Install { msg: .From { place: .Setup } }), add_width(s) - 48.0)
+                }
             }
         }
     }
@@ -595,22 +647,24 @@ priv fn setup_note(mut v: ui.View<Msg>, key: str, text: str, face: u8, color: ui
 
 pub fn setup_shown(s: S) -> bool { s.install.place == .Setup && s.install.running.is_empty() && (!s.install.setup.path.is_empty() || !s.install.programs.is_empty()) }
 
-priv fn setup_name(s: S, path: str) -> str { if s.install.seen.lookup(path) is .Some(f) && !f.title.is_empty() { f.title.clone() } else { setup_title(path) } }
+priv fn setup_name(s: S, path: str) -> str { if s.install.seen.lookup(path) is .Some(f) && !f.title.is_empty() { setup_plain_title(f.title.clone(), path) } else { setup_title(path) } }
+
+priv fn setup_file_choice(mut v: ui.View<Msg>, c: Ink) {
+    let opener = v.scope_id().child("choose")
+    button(mut v, c, "choose", "Choose a file…", .Outlined, .Regular, ic_file_down(), .Install { msg: .ChooseSetup { opener } })
+}
 
 priv fn setup_pick(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.col("pick-wrap", ui.Box { w: .Fixed(add_width(s)), gap: 14.0 }) { mut v =>
-        v.row("pick", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            text_field(mut v, c, s, "path", "Path to a setup file", "Path to a setup file", s.install.path, "", MONO, .Fill, 36.0, |move text| .Install { msg: .Path { text: move text } }, .Some(.Install { msg: .Setup { path: s.install.path.clone() } }))
-            if !s.install.path.trim().is_empty() { act(mut v, c, "go", "Choose", .Main, "", .Setup { path: s.install.path.clone() }) }
-        }
-        if !s.install.setup.refused.is_empty() { setup_note(mut v, "refused", s.install.setup.refused, REGULAR, c.bad) }
         v.row("where", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center }) { mut v =>
             let said = v.style(words(13.5, MEDIUM, if s.install.setups.is_empty() { c.soft } else { c.ink }))
-            v.text_box("text", if s.install.setups.is_empty() { "In Downloads" } else { "In Downloads" }, .Fill, .Hug, said)
+            v.text_box("text", "In Downloads", .Fill, .Hug, said)
             act(mut v, c, "again", "Look again", .Quiet, "", .Downloads)
         }
-        if s.install.setups.is_empty() {
-            empty_state(mut v, c, "empty", ic_file_down(), "No setup files in Downloads", "Choose an installer from GOG or a Windows setup program, or enter a path above.", "", .None)
+        if s.install.setups_loading {
+            empty_state(mut v, c, "loading", ic_file_down(), "", "Looking in Downloads for setup files…", "", .None, .Outlined, "", .None, add_width(s) - 48.0)
+        } else if s.install.setups.is_empty() {
+            empty_state(mut v, c, "empty", ic_file_down(), "No setup files in Downloads", "Nozarashi looked in your Downloads folder for game setup files. Choose a file kept somewhere else below.", "", .None, .Outlined, "", .None, add_width(s) - 48.0)
         } else {
             group(mut v, c, "setups") { mut v =>
                 for i in 0..s.install.setups.len() {
@@ -619,13 +673,21 @@ priv fn setup_pick(s: S, mut v: ui.View<Msg>, c: Ink) {
                 }
             }
         }
+        let line = v.style(ui.Style { bg: .Some(c.rule) })
+        v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+        v.col("elsewhere", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let said = v.style(words(13.0, MEDIUM, c.soft))
+            v.text_box("label", "A setup file somewhere else", .Fill, .Hug, said)
+            setup_file_choice(mut v, c)
+            if !s.install.setup.refused.is_empty() { setup_note(mut v, "refused", s.install.setup.refused, REGULAR, c.bad) }
+        }
     }
 }
 
 priv fn setup(s: S, mut v: ui.View<Msg>, c: Ink) {
     v.scroll("setup", ui.Box { h: .Fill }) { mut v =>
         v.col("body", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 32.0 } }) { mut v =>
-            v.col("inner", ui.Box { w: .Fixed(std.num.min(add_width(s), FORM_W)), gap: 12.0 }) { mut v =>
+            v.col("inner", ui.Box { w: .Fixed(add_width(s)), gap: 12.0 }) { mut v =>
                 if !s.install.running.is_empty() { setup_going(s, mut v, c) }
                 else if s.install.setup.ended { setup_ending(s, mut v, c) }
                 else if !s.install.programs.is_empty() {
@@ -650,10 +712,10 @@ priv fn step_title(s: S) -> str {
     if s.install.place == .Setup {
         if s.install.stopping { return "Stopping the setup" }
         let r = s.install.setup
-        if !s.install.running.is_empty() { return "Installing ${r.title}" }
-        if r.ended { return if r.stopped { "Setup stopped" } else { "${r.title} wasn't installed" } }
+        if !s.install.running.is_empty() { return if r.title == "Setup file" { "Installing the game" } else { "Installing ${r.title}" } }
+        if r.ended { return if r.stopped { "Setup stopped" } else if r.title == "Setup file" { "The game wasn't installed" } else { "${r.title} wasn't installed" } }
         if !s.install.programs.is_empty() { return "Which one starts the game?" }
-        if !r.path.is_empty() { return "Install ${r.title}" }
+        if !r.path.is_empty() { return if r.title == "Setup file" { "Review setup" } else { "Install ${r.title}" } }
         return "Choose a setup file"
     }
     if s.install.total > 0 { return "Adding ${s.install.done + 1} of ${s.install.total}" }
@@ -664,8 +726,7 @@ priv fn step_title(s: S) -> str {
 }
 
 priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let n = chosen(s)
-    let here = s.install.place == .Computer
+    if s.install.place == .FitGirl { return }
     let title = step_title(s)
     v.row("head", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 20.0, right: GUTTER, bottom: 14.0 } }) { mut v =>
         v.row("head-row", ui.Box { w: .Fixed(add_width(s)), gap: 12.0, align: .Center }) { mut v =>
@@ -676,9 +737,8 @@ priv fn head(s: S, mut v: ui.View<Msg>, c: Ink) {
                 let count_style = v.style(words(12.0, MONO, c.soft))
                 v.text_box("count", "${s.install.done} of ${s.install.total}", .Hug, .Hug, count_style)
                 progress_bar(mut v, c, "progress", s.install.done.to_f32() / s.install.total.to_f32(), .Fixed(160.0))
-            } else if here && !s.install.found.is_empty() {
-                act(mut v, c, "all", if n == 0 { "Select all" } else { "Clear selection" }, .Outlined, "", .TickAll)
-                if n > 0 { act(mut v, c, "add", "Add ${count(n, "game", "games")}", .Main, ic_plus(), .Add) }
+            } else if s.install.place == .Computer && !s.install.found.is_empty() {
+                act(mut v, c, "again", "Look again", .Quiet, "", .Look)
             }
         }
     }
@@ -699,15 +759,17 @@ pub fn install_keys(s: S, mut v: ui.View<Msg>) {
         }
         v.key(.Up, ui.Mods {}, .Install { msg: .Row { by: 0 - 1 } })
         v.key(.Down, ui.Mods {}, .Install { msg: .Row { by: 1 } })
-        v.key(.Enter, ui.Mods {}, .Install { msg: .RowHere })
+        if s.active_focus.is_none() { v.key(.Enter, ui.Mods {}, .Install { msg: .RowHere }) }
         return
     }
     v.key(.Left, ui.Mods {}, .Install { msg: .Move { by: 0 - 1 } })
     v.key(.Right, ui.Mods {}, .Install { msg: .Move { by: 1 } })
     v.key(.Up, ui.Mods {}, .Install { msg: .Move { by: 0 - 1 } })
     v.key(.Down, ui.Mods {}, .Install { msg: .Move { by: 1 } })
-    v.key(.Space, ui.Mods {}, .Install { msg: .TickHere })
-    v.key(.Enter, ui.Mods {}, .Install { msg: .Add })
+    if s.active_focus.is_none() {
+        v.key(.Space, ui.Mods {}, .Install { msg: .TickHere })
+        v.key(.Enter, ui.Mods {}, .Install { msg: .Add })
+    }
 }
 
 pub fn install(s: S, mut v: ui.View<Msg>, c: Ink) {
@@ -722,6 +784,16 @@ pub fn install(s: S, mut v: ui.View<Msg>, c: Ink) {
         }
     }
 }
+test "setup review details open and close" {
+    let s = S { tab: .Install }
+    s.install.place = .Setup
+    s.install.setup = SetupRun { path: "/d/setup.exe", title: "Tide", known: true, facts: SetupFacts { bytes: 100, need: 200, free: 300 } }
+    install_update(mut s, .ToggleDetails)
+    assert s.install.setup.details_open
+    install_update(mut s, .ToggleDetails)
+    assert !s.install.setup.details_open
+}
+
 test "Linux install waits for inspection of the latest folder" {
     let s = S { tab: .Install }
     install_update(mut s, .Setup { path: "/d/setup.sh" })
@@ -772,4 +844,77 @@ test "an installed game that can't be added says why and can be tried again" {
     assert s.install.problem == "Tide Pool wasn't added. The disk is full." && step_title(s) == "Which one starts the game?"
     install_update(mut s, .Choose { path: "/g/start.sh" })
     assert step_title(s) == "Installing Tide Pool" && s.install.total == 1
+}
+
+test "choosing a setup file opens its review" {
+    let s = S { tab: .Install }
+    s.install.place = .Setup
+    s.install.home = "/home/u"
+    s.install.setups = ["/home/u/Downloads/setup.exe"]
+    let opener = ui.key("choose")
+    install_update(mut s, .ChooseSetup { opener })
+    assert s.overlay.kind is .Dialog { dialog: .Picker }
+    assert s.picker.what == .SetupFile && s.picker.files
+    assert s.picker.extensions.len() == 2 && s.picker.extensions[0] == ".exe" && s.picker.extensions[1] == ".sh"
+    assert s.picker.at == "/home/u/Downloads" && s.overlay.return_to == opener
+    picker_answer(mut s, s.picker.serial, PickerResult {
+        path: "/home/u/Downloads",
+        entries: [PickEntry { name: "setup.exe", path: "/home/u/Downloads/setup.exe", dir: false }],
+        total: 1,
+    })
+    picker_update(mut s, .Choose { path: "/home/u/Downloads/setup.exe" })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Picker { msg: .Use }, mut cmds)
+    assert s.overlay.kind is .None && picker_focus_of(mut cmds) == opener
+    assert s.install.setup.path == "/home/u/Downloads/setup.exe" && !s.install.setup.known
+    let inspected = false
+    for req in s.out {
+        if req is .Tool { tag: .Install { tag: .Read { path, folder } }, .. } {
+            assert path == "/home/u/Downloads/setup.exe" && folder.is_empty()
+            inspected = true
+        }
+    }
+    assert inspected
+    install_answer(mut s, .Read { path: "/home/u/Downloads/setup.exe", folder: "" }, true, "{\"kind\":\"linux\",\"title\":\"Tide\",\"bytes\":1000,\"need\":2000,\"free\":3000,\"folder\":\"/home/u/Games\"}", "")
+    assert s.install.setup.known && s.install.setup.title == "Tide" && step_title(s) == "Install Tide"
+}
+
+test "cancelling the setup file picker changes nothing" {
+    let s = S { tab: .Install }
+    s.install.place = .Setup
+    s.install.home = "/home/u"
+    s.install.setup = SetupRun { path: "/d/setup.exe", title: "Tide", known: true }
+    let opener = ui.key("choose")
+    install_update(mut s, .ChooseSetup { opener })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Overlay { msg: .Close }, mut cmds)
+    assert s.overlay.kind is .None && picker_focus_of(mut cmds) == opener
+    assert s.install.setup.path == "/d/setup.exe" && s.install.setup.title == "Tide"
+}
+
+test "changing the setup install folder checks it again" {
+    let s = S { tab: .Install }
+    s.install.place = .Setup
+    s.install.home = "/home/u"
+    s.install.setup = SetupRun {
+        path: "/d/setup.sh", title: "Tide", known: true,
+        facts: SetupFacts { kind: "linux", folder: "/home/u/Games/Tide", bytes: 1000, need: 2000, free: 3000 },
+    }
+    let opener = ui.key("change")
+    install_update(mut s, .ChangeFolder { opener })
+    assert s.overlay.kind is .Dialog { dialog: .Picker }
+    assert s.picker.what == .SetupFolder && !s.picker.files && s.picker.at == "/home/u/Games/Tide"
+    picker_answer(mut s, s.picker.serial, PickerResult { path: "/home/u/Other", total: 0 })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Picker { msg: .Use }, mut cmds)
+    assert s.overlay.kind is .None && picker_focus_of(mut cmds) == opener
+    assert s.install.setup.folder == "/home/u/Other" && s.install.setup.changed && s.install.setup.checking_folder
+    let read = false
+    for req in s.out {
+        if req is .Tool { tag: .Install { tag: .Read { path, folder } }, .. } {
+            assert path == "/d/setup.sh" && folder == "/home/u/Other"
+            read = true
+        }
+    }
+    assert read
 }

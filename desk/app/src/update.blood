@@ -476,7 +476,12 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let used = picker_update(mut s, move msg)
             if move used is .Some((what, path)) {
                 close_overlay(mut s, mut cmds)
-                manage_picked(mut s, what, path)
+                match what {
+                    .SetupFile => install_update(mut s, .Setup { path }),
+                    .SetupFolder => install_update(mut s, .Folder { text: path }),
+                    .FitFolder => fit_update(mut s, .Destination { text: path }),
+                    _ => manage_picked(mut s, what, path),
+                }
             }
         },
     }

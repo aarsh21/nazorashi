@@ -478,10 +478,9 @@ priv fn visible_finds(s: S) -> Vec<u64> {
 priv fn visible_fit(s: S) -> Vec<u64> {
     let out: Vec<u64> = []
     if s.tab != .Install || s.install.place != .FitGirl || s.fit.screen != .Browse || s.fit.listings.is_empty() { return out }
-    let columns = if s.columns == 0 { 1 } else { s.columns }
+    let columns = fit_columns(s)
     let rows = (s.fit.listings.len() + columns - 1) / columns
-    let cell = fitted_width(s.wide, columns)
-    let pitch = cell * 1.5 + 74.0
+    let pitch = fit_row_pitch(s)
     let (first, end) = seen(s.place, s.tall, pitch, rows, 1)
     for r in first..end {
         for k in 0..columns {

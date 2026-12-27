@@ -443,36 +443,114 @@ test "re-resolving a different magnet discards cached files" {
 test "pick and file step keep the selected row visible" {
     let s = S {}
     s.wide = 1000.0
-    s.columns = 4
-    s.tall = 800.0
+    s.tall = 500.0
     for i in 0..8 {
         s.fit.listings.push(fit_test_listing("Game $i", "game-$i"))
     }
     s.fit.screen = .Browse
     s.fit.job = .None
     s.place = 0.0
-    fit_update(mut s, .Pick { at: 4 })
-    let row_h = fitted_width(s.wide, s.columns) * 1.5 + 70.0
-    let view = s.tall - 264.0
+    fit_update(mut s, .Pick { at: 6 })
+    let row_h = fit_row_pitch(s)
+    let view = s.tall - 120.0
     let want = if row_h * 2.0 > view { row_h * 2.0 - view } else { 0.0 }
-    assert s.fit.listing_at == 4
+    assert s.fit.listing_at == 6
     assert s.scroll_to is .Some(to) && to == want
     s.place = 200.0
     fit_update(mut s, .Pick { at: 0 })
     assert s.scroll_to is .Some(to) && to == 0.0
     s.fit.screen = .Files
-    s.fit.files = []
-    for i in 0..12 {
-        s.fit.files.push(FitChoice { index: i, path: "Summit/file-$i.bin", bytes: 1 })
+    s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }]
+    for i in 1..13 {
+        s.fit.files.push(FitChoice { index: i, path: "Summit/fg-optional-file-$i.bin", bytes: 1, optional: true, selected: true })
     }
-    s.fit.file_at = 0
+    s.fit.file_at = 1
     s.place = 0.0
     fit_update(mut s, .FileStep { by: 10 })
-    let top = FIT_FILES_TOP + 38.0 * 10.0
-    let bottom = top + 38.0
-    let file_view = s.tall - 164.0
+    let top = fit_files_top(s) + FIT_FILE_ROW * 10.0
+    let bottom = top + FIT_FILE_ROW
+    let file_view = s.tall - FIT_FILES_FOOT - 16.0
     let expect = if bottom > file_view { bottom - file_view } else { 0.0 }
-    assert s.fit.file_at == 10 && s.scroll_to is .Some(to) && to == expect
+    assert s.fit.file_at == 11 && s.scroll_to is .Some(to) && to == expect
+    fit_update(mut s, .FileStep { by: 1 })
+    assert s.fit.file_at == 12
+    fit_update(mut s, .FileStep { by: 1 })
+    assert s.fit.file_at == 12
+}
+
+test "optional files get readable names and sizes read plainly" {
+    assert fit_optional_name("Summit/fg-optional-french.bin") == "French"
+    assert fit_optional_name("Summit/fg-selective-english.bin") == "English"
+    assert fit_optional_name("Summit/fg-optional-extra.bin") == "Extra"
+    assert fit_optional_name("Summit/fg-optional-bonus-soundtrack.bin") == "Bonus soundtrack"
+    assert fit_optional_name("Summit/fg-01.bin").is_empty()
+    assert fit_size_line(25_000_000, 50_000_000) == "25 MB download · 50 MB installed"
+    assert fit_size_line(25_000_000, 0) == "25 MB download"
+    assert fit_size_line(0, 50_000_000) == "50 MB installed"
+}
+
+test "FitGirl checks free space and stops when it will not fit" {
+    let magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+    let url = "https://fitgirl-repacks.site/summit/"
+    let s = S {}
+    s.fit.screen = .Files
+    s.fit.selected = url
+    s.fit.title = "Summit"
+    s.fit.magnet = magnet
+    s.fit.agree = true
+    s.fit.store = "/data/fitgirl"
+    s.fit.home = "/home/u"
+    s.fit.destination = "/home/u/Downloads"
+    s.fit.files = [
+        FitChoice { index: 0, path: "Summit/setup.exe", bytes: 100, optional: false, selected: true },
+        FitChoice { index: 1, path: "Summit/fg-optional-french.bin", bytes: 200, optional: true, selected: true },
+    ]
+    s.fit.chosen_bytes = 300
+    fit_update(mut s, .Destination { text: "/home/u/Games" })
+    assert s.fit.space_path == "/home/u/Games/Summit"
+    let serial = s.fit.space_serial
+    fit_answer(mut s, .Space { serial, path: s.fit.space_path.clone() }, true, "{\"bytes\":200}", "")
+    assert s.fit.free_bytes is .Some(200) && fit_doubt(s).contains("This won't fit")
+    fit_update(mut s, .Start)
+    assert s.fit.job == .None && s.fit.fail.contains("This won't fit")
+    fit_answer(mut s, .Space { serial, path: s.fit.space_path.clone() }, true, "{\"bytes\":1000}", "")
+    assert fit_doubt(s).is_empty()
+    fit_update(mut s, .Start)
+    assert s.fit.job == .Starting
+}
+
+test "catalog failures are plain and search stays usable" {
+    let s = S {}
+    fit_open(mut s)
+    let serial = s.fit.browse_serial
+    fit_answer(mut s, .Browse { serial }, false, "", "Catalog unavailable. Check your connection and curl installation, then try again.")
+    assert s.fit.fail == "The FitGirl catalog couldn't be reached. Check your connection."
+    assert !s.fit.browsing
+    fit_update(mut s, .Query { text: "Summit" })
+    fit_update(mut s, .Search)
+    assert s.fit.browsing && s.fit.active == "Summit"
+}
+
+test "required files stay behind details and optional files are the choices" {
+    let s = S {}
+    s.fit.screen = .Files
+    s.fit.files = [
+        FitChoice { index: 0, path: "Summit/setup.exe", bytes: 100, optional: false, selected: true },
+        FitChoice { index: 1, path: "Summit/fg-01.bin", bytes: 200, optional: false, selected: true },
+        FitChoice { index: 2, path: "Summit/fg-optional-french.bin", bytes: 300, optional: true, selected: true },
+        FitChoice { index: 3, path: "Summit/fg-optional-extra.bin", bytes: 400, optional: true, selected: true },
+    ]
+    s.fit.chosen_bytes = 1000
+    assert fit_required_indices(s.fit.files.clone()) == [0, 1]
+    assert fit_optional_indices(s.fit.files.clone()) == [2, 3]
+    fit_update(mut s, .ToggleDetails)
+    assert s.fit.required_open
+    fit_update(mut s, .ToggleDetails)
+    assert !s.fit.required_open
+    fit_update(mut s, .File { index: 3 })
+    assert !s.fit.files[3].selected && s.fit.files[2].selected && s.fit.chosen_bytes == 600
+    fit_update(mut s, .File { index: 0 })
+    assert s.fit.files[0].selected && s.fit.chosen_bytes == 600
 }
 
 test "folder reservation refuses unrelated data and requires matching marker" {
@@ -593,3 +671,127 @@ test "an older saved FitGirl job loads with its own limit and stays paused" {
         assert !s.fit.job_data.agree && s.fit.job_data.cover.is_empty() && s.fit.fail.is_empty()
     }
 }
+
+priv fn fit_staged(s: S, w: f32, h: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(w, h)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}) { a, mut v => draw(.Main, a, mut v) }
+    scene
+}
+
+priv fn fit_spoken(scene: ui.Scene<Msg>) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in spoken_nodes(scene.a11y) {
+        if !one.name.is_empty() { out.push(one.name.clone()) }
+        if !one.text.is_empty() { out.push(one.text.clone()) }
+    }
+    out
+}
+
+test "the file step always shows the folder, size and free space" {
+    let s = S { tab: .Install }
+    s.install.place = .FitGirl
+    s.fit.screen = .Files
+    s.fit.title = "Summit"
+    s.fit.home = "/home/u"
+    s.fit.destination = "relative"
+    s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 10_000 }]
+    s.fit.chosen_bytes = 10_000
+    let _ = fit_window(mut s, 1280.0, 860.0)
+    let names = fit_spoken(fit_staged(s, 1280.0, 860.0))
+    assert names.contains("Game folder") && names.contains("—")
+    assert names.contains("Total size") && names.contains("10 kB")
+    assert names.contains("Free space") && names.contains("Unknown")
+    assert names.contains("Total size 10 kB")
+    assert names.contains("Download")
+    s.fit.destination = "~/Games"
+    s.fit.space_checking = true
+    assert fit_spoken(fit_staged(s, 1280.0, 860.0)).contains("Checking…")
+    s.fit.space_checking = false
+    s.fit.free_bytes = .Some(123_000_000)
+    assert fit_spoken(fit_staged(s, 1280.0, 860.0)).contains("123 MB")
+}
+
+test "changing the FitGirl folder checks the space again" {
+    let s = S { tab: .Install }
+    s.install.place = .FitGirl
+    s.install.home = "/home/u"
+    s.fit.screen = .Files
+    s.fit.home = "/home/u"
+    s.fit.title = "Summit"
+    s.fit.destination = "/home/u/Downloads"
+    s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1000 }]
+    s.fit.chosen_bytes = 1000
+    let opener = ui.key("change")
+    fit_update(mut s, .ChangeFolder { opener })
+    assert s.overlay.kind is .Dialog { dialog: .Picker }
+    assert s.picker.what == .FitFolder && !s.picker.files && s.picker.at == "/home/u/Downloads"
+    picker_answer(mut s, s.picker.serial, PickerResult { path: "/home/u/Games", total: 0 })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Picker { msg: .Use }, mut cmds)
+    assert s.overlay.kind is .None && picker_focus_of(mut cmds) == opener
+    assert s.fit.destination == "/home/u/Games" && s.fit.space_checking
+    let checked = false
+    for req in s.out {
+        if req is .Tool { tag: .Fit { tag: .Space { path } }, args } {
+            assert path == "/home/u/Games/Summit" && args[0] == "engine" && args[1] == "space" && args[2] == "/home/u/Games/Summit"
+            checked = true
+        }
+    }
+    assert checked
+}
+
+test "cancelling the FitGirl folder picker changes nothing" {
+    let s = S { tab: .Install }
+    s.install.place = .FitGirl
+    s.install.home = "/home/u"
+    s.fit.screen = .Files
+    s.fit.home = "/home/u"
+    s.fit.title = "Summit"
+    s.fit.destination = "/home/u/Downloads"
+    let opener = ui.key("change")
+    fit_update(mut s, .ChangeFolder { opener })
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Overlay { msg: .Close }, mut cmds)
+    assert s.overlay.kind is .None && picker_focus_of(mut cmds) == opener
+    assert s.fit.destination == "/home/u/Downloads" && !s.fit.space_checking
+}
+
+test "the wide catalog grid steps between covers and scrolls to each one" {
+    let s = S { tab: .Install }
+    s.install.place = .FitGirl
+    let _ = fit_window(mut s, 1900.0, 1000.0)
+    assert s.columns == columns_for(s.wide, cover_width(s.settings.cover_size))
+    assert fit_columns(s) == s.columns
+    assert fit_browse_width(s) == s.wide - GUTTER * 2.0
+    assert fit_cell_width(s) == fitted_width(s.wide, s.columns) - COVER_RIM * 2.0
+    for i in 0..60u64 { s.fit.listings.push(fit_test_listing("Game $i", "game-$i")) }
+    s.fit.screen = .Browse
+    s.fit.browsing = false
+    s.fit.selected = s.fit.listings[0].url.clone()
+    s.fit.title = s.fit.listings[0].title.clone()
+    s.fit.listing_at = 0
+    s.place = 0.0
+    let cols = fit_columns(s)
+    assert cols > 5
+    let scene = fit_staged(s, 1900.0, 1000.0)
+    let down = ui.Input.Key { key: ui.KeyIn.Down, mods: ui.Mods {} }
+    for _ in 0..5 {
+        scene.input_with(mut s, down, |s, mut v| draw(.Main, s, mut v), |mut s, move msg, move cmds| -> ui.Cmds<Msg> { update(mut s, move msg, mut cmds); move cmds })
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}) { a, mut v => draw(.Main, a, mut v) }
+    }
+    assert s.fit.listing_at == cols * 5 && s.fit.selected == s.fit.listings[cols * 5].url
+    let height = fit_row_pitch(s)
+    let view = s.tall - 120.0
+    let want = height * 6.0 - view
+    assert s.scroll_to is .Some(to) && to == want
+    let up = ui.Input.Key { key: ui.KeyIn.Up, mods: ui.Mods {} }
+    scene.input_with(mut s, up, |s, mut v| draw(.Main, s, mut v), |mut s, move msg, move cmds| -> ui.Cmds<Msg> { update(mut s, move msg, mut cmds); move cmds })
+    let shell_up = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell_up, ui.OutlineText {}) { a, mut v => draw(.Main, a, mut v) }
+    assert s.fit.listing_at == cols * 4 && s.fit.selected == s.fit.listings[cols * 4].url
+    let want_up = height * 5.0 - view
+    assert s.scroll_to is .Some(to) && to == want_up
+}
+

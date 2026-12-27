@@ -116,6 +116,19 @@ test "search words can span a title and its keywords" {
     assert !dark.is_empty() && dark[0].key == "theme-switch"
 }
 
+test "the Windows command says what it does when support is missing" {
+    let s = S { loaded: true, doctor_known: true }
+    s.command.query = "wine"
+    let found = false
+    for one in commands(s) {
+        if one.key == "land-windows" {
+            found = true
+            assert one.text == "Get Windows games ready"
+        }
+    }
+    assert found
+}
+
 test "theme switching is an action even before typing" {
     let s = S {}
     s.settings.theme = "light"
@@ -177,7 +190,7 @@ priv fn actions(s: S) -> Vec<Command> {
     all.push(setting("close", "Close Nozarashi's window", ic_app_window(), "close window game starts playtime after launch minimize", .Playing, "close"))
     all.push(setting("discord", "Show friends what I'm playing", ic_message_square(), "discord rich presence status friends activity share", .Playing, "discord"))
     all.push(setting("gamescope", "Give every game a screen of its own", ic_monitor(), "gamescope screen size resolution wrong display window", .Playing, "gamescope", true))
-    let win = if windows_ready(s) { WINDOWS_READY } else { "Get it ready" }
+    let win = if windows_ready(s) { WINDOWS_READY } else { "Get Windows games ready" }
     all.push(setting("windows", win, ic_app_window(), "wine proton umu runner compatibility windows games download get it ready", .Windows, "windows"))
     all.push(setting("compatibility", "Compatibility tool", ic_sliders_horizontal(), "compatibility runner default automatic tool", .Windows, "compatibility", true))
     all.push(setting("own_prefix", "Keep each game's Windows files separate", ic_folder(), "own prefix separate windows folder", .Windows, "own_prefix", true))

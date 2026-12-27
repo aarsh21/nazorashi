@@ -40,9 +40,26 @@ pub fn button_unavailable(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind
     let h: f32 = if big { 40.0 } else { 32.0 }
     let side: f32 = if big { 18.0 } else { 16.0 }
     let base = button_look(c, kind, big, false)
-    base.opacity = 0.45
-    let look = v.style(base)
-    let fg = button_fg(c, kind)
+    let fg = match kind {
+        .Play => c.on_trace,
+        .Destructive => c.bad,
+        _ => c.soft,
+    }
+    let bg = match kind {
+        .Play => c.trace_low,
+        .Outlined => c.raise,
+        .Quiet => ui.Color.clear(),
+        _ => c.rule,
+    }
+    let edge = match kind {
+        .Outlined | .Destructive => c.rule,
+        _ => ui.Color.clear(),
+    }
+    let look = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(bg), pressed_bg: .Some(bg),
+        color: .Some(fg), hover_color: .Some(fg), pressed_color: .Some(fg),
+        border: .Some(edge), ..base
+    })
     let font = button_font(big)
     let gap: f32 = if glyph.is_empty() { 0.0 } else { 8.0 }
     v.row(key, ui.Box { w: .Hug, h: .Fixed(h), align: .Center, justify: .Center, gap, style: look }) { mut v =>
@@ -347,26 +364,95 @@ pub fn progress_bar(mut v: ui.View<Msg>, c: Ink, key: str, part: f32, w: ui.Sizi
     }
 }
 
-pub fn empty_state(mut v: ui.View<Msg>, c: Ink, key: str, glyph: str, title: str, text: str, action_label: str, move action: Option<Msg>) {
+priv fn centered_text(mut v: ui.View<Msg>, key: str, text: str, width: f32, style: ui.StyleId, font: ui.Font) {
+    if width <= 0.0 {
+        v.text_box(key, text, .Fill, .Hug, style)
+        return
+    }
+    let lines: Vec<str> = []
+    let space_w = v.measure_text(" ", font)
+    for para in text.split("\n") {
+        let line = ""
+        let line_w: f32 = 0.0
+        let any = false
+        for word in para.split(" ") {
+            if word.is_empty() { continue }
+            let word_w = v.measure_text(word, font)
+            if !any {
+                line = word.clone()
+                line_w = word_w
+                any = true
+            } else if line_w + space_w + word_w <= width {
+                line = "$line $word"
+                line_w = line_w + space_w + word_w
+            } else {
+                lines.push(line.clone())
+                line = word.clone()
+                line_w = word_w
+            }
+        }
+        if any { lines.push(line.clone()) }
+    }
+    if lines.is_empty() { lines.push(text.clone()) }
+    v.col(key, ui.Box { w: .Fill, align: .Center }) { mut v =>
+        for i in 0..lines.len() {
+            v.text_box("line-$i", lines[i], .Hug, .Hug, style)
+        }
+    }
+}
+
+pub fn empty_state(mut v: ui.View<Msg>, c: Ink, key: str, glyph: str, title: str, text: str, action_label: str, move action: Option<Msg>, action_kind: ButtonKind = .Outlined, second_label: str = "", move second: Option<Msg> = .None, text_width: f32 = 0.0) {
     let pending = move action
+    let other = move second
     let frame = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 12.0, pad: ui.Insets.xy(24.0, 48.0) })
     v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, style: frame }) { mut v =>
         let icon = v.style(icon_look(c, 22.0, c.soft))
         v.text_box("icon", glyph, .Fixed(22.0), .Hug, icon)
         v.decorative()
-        let name = v.style(ui.Style { font: ui.Font.aligned(14.0, SEMIBOLD, .Center), color: .Some(c.ink) })
-        v.text_box("title", title, .Fill, .Hug, name)
-        v.describe_heading()
+        if !title.is_empty() {
+            let name = v.style(ui.Style { font: ui.Font.aligned(14.0, SEMIBOLD, .Center), color: .Some(c.ink) })
+            v.text_box("title", title, .Fill, .Hug, name)
+            v.describe_heading()
+        }
+        if title.is_empty() && !text.is_empty() { v.spacer("icon-gap", .Fixed(1.0), .Fixed(12.0)) }
         if !text.is_empty() {
-            let said = v.style(ui.Style { font: ui.Font.aligned(13.5, REGULAR, .Center), color: .Some(c.soft) })
-            v.text_box("text", text, .Fill, .Hug, said)
+            let font = ui.Font.aligned(13.5, REGULAR, .Center)
+            let said = v.style(ui.Style { font, color: .Some(c.soft) })
+            centered_text(mut v, "text", text, text_width, said, font)
         }
         let go = move pending
         pending = .None
-        if go is .Some(msg) {
+        let also = move other
+        other = .None
+        if !action_label.is_empty() || !second_label.is_empty() {
             v.spacer("air", .Fixed(1.0), .Fixed(10.0))
-            button(mut v, c, "action", action_label, .Outlined, .Regular, "", move msg)
+            v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if go is .Some(msg) {
+                    button(mut v, c, "action", action_label, action_kind, .Regular, "", move msg)
+                }
+                if also is .Some(msg2) {
+                    button(mut v, c, "second", second_label, .Outlined, .Regular, "", move msg2)
+                }
+            }
         }
+    }
+}
+
+pub fn disclosure_row(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, title: str, note: str, open: bool, move msg: Msg) {
+    group_row(mut v, c, key, first) { mut v =>
+        v.on_click(msg.clone())
+        v.describe(if open { ui.EXPANDED } else { 0 }, "")
+        v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+            v.text_box("title", title, .Fill, .Hug, name)
+            if !note.is_empty() {
+                let hint = v.style(fitting(note, words(13.0, REGULAR, c.soft)))
+                v.text_box("note", note, .Fill, .Hug, hint)
+            }
+        }
+        let chevron = v.style(icon_look(c, 16.0, c.soft))
+        v.text_box("chevron", if open { ic_chevron_down() } else { ic_chevron_right() }, .Fixed(16.0), .Hug, chevron)
+        v.decorative()
     }
 }
 

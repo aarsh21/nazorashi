@@ -384,6 +384,12 @@ priv fn dl_icon(mut v: ui.View<Msg>, c: Ink, glyph: str, color: ui.Color) {
     v.decorative()
 }
 
+priv fn dl_head_icon(mut v: ui.View<Msg>, c: Ink, glyph: str, color: ui.Color) {
+    v.row("icon-slot", ui.Box { w: .Fixed(18.0), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+        dl_icon(mut v, c, glyph, color)
+    }
+}
+
 priv fn details_toggle(s: S, mut v: ui.View<Msg>, c: Ink, key: str) -> bool {
     let open = s.downloads.open_details.contains(key)
     button_inline(mut v, c, "details", if open { "Hide details" } else { "Details" }, .Quiet, .Regular, "", if open { ic_chevron_up() } else { ic_chevron_down() }, .Downloads { msg: .ToggleDetails { key: key.clone() } })
@@ -451,12 +457,12 @@ priv fn fit_auto_block(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.text_box("auto-problem", problem, .Fill, .Hug, said)
         return
     }
-    dl_check(mut v, c, "fit-auto", j.auto_install, "Install after download and add to library", "Only choose this if you trust the installer. It runs with default options in Wine and can access your files.", .Fit { msg: .AutoInstall })
+    dl_check(mut v, c, "fit-auto", j.auto_install, "Install after download and add to library", "Only choose this if you trust the installer. It runs with default options and can access your files.", .Fit { msg: .AutoInstall })
 }
 
 priv fn fit_consent(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let note = v.style(fitting("BitTorrent peers can see your IP address, and you may upload parts of the game to others.", words(12.5, REGULAR, c.soft)))
-    v.text_box("peers-note", "BitTorrent peers can see your IP address, and you may upload parts of the game to others.", .Fill, .Hug, note)
+    let note = v.style(fitting("Other people sharing this game can see your IP address, and your computer may send parts of the game to them.", words(12.5, REGULAR, c.soft)))
+    v.text_box("peers-note", "Other people sharing this game can see your IP address, and your computer may send parts of the game to them.", .Fill, .Hug, note)
     dl_check(mut v, c, "fit-agree", s.fit.job_data.agree, "I have permission to download and share these files.", "", .Downloads { msg: .FitAgree })
 }
 
@@ -566,8 +572,6 @@ priv fn dl_fit(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
     }
 }
 
-priv fn short_fit_path(s: S, path: str) -> str { short_path(s, path) }
-
 priv fn dl_setup(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
     let r = s.install.setup
     if !s.install.running.is_empty() {
@@ -579,9 +583,9 @@ priv fn dl_setup(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
         let note = if written.is_empty() { stage.clone() } else { "$stage · $written written" }
         let p = r.progress
         dl_item(mut v, c, "setup-item", first, true) { mut v =>
-            dl_icon(mut v, c, ic_hard_drive(), c.soft)
+            dl_head_icon(mut v, c, ic_hard_drive(), c.soft)
             v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
-                v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
                     let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
                     v.text_box("title", title, .Fill, .Hug, said)
                     if stopping {
@@ -600,9 +604,9 @@ priv fn dl_setup(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
                 v.text_box("note", note, .Fill, .Hug, said)
                 let open = details_toggle(s, mut v, c, "setup")
                 dl_details(mut v, c, "details-body", open) { mut v =>
-                    detail_line(mut v, c, "file", "Setup file", short_fit_path(s, r.path))
+                    detail_line(mut v, c, "file", "Setup file", short_path(s, r.path))
                     let to = if !r.facts.folder.is_empty() { r.facts.folder.clone() } else { r.end.folder.clone() }
-                    if !to.is_empty() { detail_line(mut v, c, "to", "Install to", short_fit_path(s, to)) }
+                    if !to.is_empty() { detail_line(mut v, c, "to", "Install to", short_path(s, to)) }
                     detail_line(mut v, c, "stage", "Stage", stage)
                     if !p.step.is_empty() { detail_line(mut v, c, "progress", "Progress", setup_figures(p)) }
                 }
@@ -615,7 +619,7 @@ priv fn dl_setup(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
         let title = if r.stopped { "Setup stopped" } else { "${name} wasn't installed" }
         let why = setup_ended_text(r)
         let left_note = if r.end.left > 0 {
-            "${size_words(r.end.left)} was left in ${short_fit_path(s, r.end.folder)}"
+            "${size_words(r.end.left)} was left in ${short_path(s, r.end.folder)}"
         } else if r.stopped || !r.end.folder.is_empty() {
             "It left no new files behind."
         } else {
@@ -649,9 +653,9 @@ priv fn dl_setup(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
                 }
                 let open = details_toggle(s, mut v, c, "setup")
                 dl_details(mut v, c, "details-body", open) { mut v =>
-                    if !r.path.is_empty() { detail_line(mut v, c, "file", "Setup file", short_fit_path(s, r.path)) }
-                    if !r.end.folder.is_empty() { detail_line(mut v, c, "folder", "Folder", short_fit_path(s, r.end.folder)) }
-                    if !r.end.log.is_empty() { detail_line(mut v, c, "log", "Log", short_fit_path(s, r.end.log)) }
+                    if !r.path.is_empty() { detail_line(mut v, c, "file", "Setup file", short_path(s, r.path)) }
+                    if !r.end.folder.is_empty() { detail_line(mut v, c, "folder", "Folder", short_path(s, r.end.folder)) }
+                    if !r.end.log.is_empty() { detail_line(mut v, c, "log", "Log", short_path(s, r.end.log)) }
                 }
             }
         }
@@ -701,9 +705,9 @@ priv fn dl_runner(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
         let time = if fetch { fetch_time_left(now) } else { "" }
         let right = if !speed.is_empty() && !time.is_empty() { "$speed · $time" } else { speed.clone() }
         dl_item(mut v, c, "runner-item", first, true) { mut v =>
-            dl_icon(mut v, c, ic_download(), c.soft)
+            dl_head_icon(mut v, c, ic_download(), c.soft)
             v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
-                v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
                     let said = v.style(fitting(WINDOWS_GETTING, words(13.5, MEDIUM, c.ink)))
                     v.text_box("title", WINDOWS_GETTING, .Fill, .Hug, said)
                     if !pct.is_empty() {
@@ -815,9 +819,9 @@ priv fn dl_update(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
         let time = if fetch { fetch_time_left(now) } else { "" }
         let right = if !speed.is_empty() && !time.is_empty() { "$speed · $time" } else { speed.clone() }
         dl_item(mut v, c, "update-item", first, true) { mut v =>
-            dl_icon(mut v, c, ic_refresh_cw(), c.soft)
+            dl_head_icon(mut v, c, ic_refresh_cw(), c.soft)
             v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
-                v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
                     let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
                     v.text_box("title", title, .Fill, .Hug, said)
                     if !pct.is_empty() {
@@ -883,7 +887,7 @@ priv fn game_by_id(s: S, id: str) -> Option<Game> {
 }
 
 priv fn dl_done_setup(s: S, title: str, game: str, mut v: ui.View<Msg>, c: Ink, first: bool) {
-    dl_item(mut v, c, "done-setup-$game-$title", first, false) { mut v =>
+    dl_item(mut v, c, "done-setup-$game-$title", first, true) { mut v =>
         dl_icon(mut v, c, ic_check(), c.soft)
         v.col("main", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
@@ -914,7 +918,7 @@ pub fn dl_tool_note(s: S, name: str) -> str {
 priv fn dl_done_tool(s: S, name: str, mut v: ui.View<Msg>, c: Ink, first: bool) {
     let title = dl_tool_title(s, name)
     let note = dl_tool_note(s, name)
-    dl_item(mut v, c, "done-tool-$name", first, false) { mut v =>
+    dl_item(mut v, c, "done-tool-$name", first, true) { mut v =>
         dl_icon(mut v, c, ic_check(), c.soft)
         v.col("main", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
@@ -929,7 +933,7 @@ priv fn dl_done_tool(s: S, name: str, mut v: ui.View<Msg>, c: Ink, first: bool) 
 priv fn dl_fit_done(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
     let j = s.fit.job_data
     let note = if j.chosen_bytes > 0 { "Download complete · ${size_words(j.chosen_bytes)}" } else { "Download complete" }
-    dl_item(mut v, c, "done-fit", first, false) { mut v =>
+    dl_item(mut v, c, "done-fit", first, true) { mut v =>
         dl_icon(mut v, c, ic_check(), c.soft)
         v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
             let said = v.style(fitting(j.title, words(13.5, MEDIUM, c.ink)))
@@ -943,8 +947,8 @@ priv fn dl_fit_done(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
                 v.text_box("fail", j.fail, .Fill, .Hug, bad)
             }
             v.spacer("trust-gap", .Fixed(1.0), .Fixed(6.0))
-            let trust = v.style(fitting("Only install files you trust. This setup can access your files through Wine.", words(12.5, REGULAR, c.soft)))
-            v.text_box("trust", "Only install files you trust. This setup can access your files through Wine.", .Fill, .Hug, trust)
+            let trust = v.style(fitting("Only install files you trust. This setup can access your files.", words(12.5, REGULAR, c.soft)))
+            v.text_box("trust", "Only install files you trust. This setup can access your files.", .Fill, .Hug, trust)
         }
         v.col("acts", ui.Box { w: .Hug, gap: 6.0, align: .End }) { mut v =>
             button(mut v, c, "review", "Review setup", .Outlined, .Regular, "", .Fit { msg: .Install })
@@ -959,7 +963,7 @@ priv fn dl_update_done(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
     let title = if r.latest.is_empty() { "Update ready" } else { "Nozarashi ${r.latest} is ready" }
     let wait = update_wait(s)
     let note = if wait.is_empty() { "The update is downloaded and ready to install" } else { wait.clone() }
-    dl_item(mut v, c, "done-update", first, false) { mut v =>
+    dl_item(mut v, c, "done-update", first, true) { mut v =>
         dl_icon(mut v, c, ic_check(), c.soft)
         v.col("main", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))

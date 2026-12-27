@@ -659,6 +659,21 @@ test "build failures are explained in plain words" {
     assert build_trouble("GitHub said no") == "GitHub said no."
 }
 
+priv fn resume_setup_after_windows(mut s: S) {
+    let r = s.install.setup
+    if !r.path.is_empty() && !r.ended && s.install.running.is_empty() && !r.facts.blocked.is_empty() {
+        install_update(mut s, .Again)
+    }
+}
+
+pub fn settings_saved(mut s: S, ok: bool) {
+    if !ok { s.say("Your settings couldn't be saved", true) }
+    if s.install.setup.await_save {
+        s.install.setup.await_save = false
+        if ok { install_update(mut s, .Again) }
+    }
+}
+
 pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: str) {
     match move tag {
         .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nozarashi and open it again." },
@@ -687,7 +702,7 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
                     s.prefs.ready_stopped = false
                     if !proton { s.say("umu-launcher is ready", false) }
                     renew_page_options(mut s)
-                    if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
+                    resume_setup_after_windows(mut s)
                 }
             } else if stopped {
                 s.prefs.unbuilt = ""
@@ -719,7 +734,7 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
                 s.prefs.unbuilt = build_trouble(wrong)
                 s.prefs.ready_stopped = false
             }
-            if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
+            resume_setup_after_windows(mut s)
         },
         .Halted { kind } => if !ok {
             if kind == "runner" { s.prefs.build.stopping = false } else { s.prefs.fetch.stopping = false }
@@ -969,18 +984,6 @@ priv fn themes(s: S, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn how_button(mut v: ui.View<Msg>, c: Ink, key: str) {
     button(mut v, c, "how", "How to get it", .Outlined, .Regular, "", .HowTo { key: key.clone() })
-}
-
-pub fn runner_action(s: S, mut v: ui.View<Msg>, c: Ink, proton: bool) {
-    if s.prefs.build.stopping {
-        let said = v.style(words(13.0, REGULAR, c.soft))
-        v.text_box("stopping", "Stopping", .Hug, .Hug, said)
-    } else if s.prefs.build.on {
-        button(mut v, c, "stop", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "runner" } })
-    } else {
-        let word = if proton { "Install GE-Proton" } else { "Install umu-launcher" }
-        button(mut v, c, "build", word, .Outlined, .Regular, "", .Settings { msg: .Build { proton } })
-    }
 }
 
 pub fn runner_label(s: S) -> str {

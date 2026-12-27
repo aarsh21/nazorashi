@@ -116,6 +116,7 @@ test ! -e "$root/bad"
 if "$engine" install "$root/tide.sh" '' "$(jq -cn --arg f "$odd" '{folder: $f}')" >"$root/end" 2>"$root/wrong"; then exit 1; fi
 grep -q 'already has files' "$root/wrong"
 expect "$(cat "$root/end")" '.step == "prepare" and .left == 0'
+expect "$("$engine" install "$root/tide.sh" '' "$(jq -cn --arg f "$root/Tide Pool" '{title: "Tide Pool Deluxe", folder: $f}')")" --arg d "$root/Tide Pool" '.best == $d + "/start.sh"'
 native window 'Own Window' <<'RUN'
 test -t 0 && exit 9
 test -z "${MOJOSETUP_UI:-}" && test $# = 1 || exit 8

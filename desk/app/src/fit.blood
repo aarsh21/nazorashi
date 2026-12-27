@@ -38,13 +38,60 @@ pub fn fit_optional_path(path: str) -> bool {
     name.contains("selective") || name.contains("optional")
 }
 
+pub fn fit_optional_name(path: str) -> str {
+    let stem = fold(base_name(path)).split(".")[0].clone()
+    let rest = ""
+    for marker in ["fg-optional-", "fg-selective-", "optional-", "selective-"] {
+        if stem.starts_with(marker) {
+            rest = stem[marker.len()..stem.len()].clone()
+            break
+        }
+    }
+    if rest.is_empty() { return "" }
+    let spaced = rest.replace("-", " ").replace("_", " ").trim().clone()
+    if spaced.is_empty() { return "" }
+    let out = ""
+    let first = true
+    for c in spaced.chars() {
+        if first && c >= 'a' && c <= 'z' { out.push(std.text.from_scalar(c - 32)) } else { out.push(std.text.from_scalar(c)) }
+        first = false
+    }
+    out
+}
+
+pub fn fit_optional_indices(files: Vec<FitChoice>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..files.len() { if files[i].optional { out.push(i) } }
+    out
+}
+
+pub fn fit_required_indices(files: Vec<FitChoice>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..files.len() { if !files[i].optional { out.push(i) } }
+    out
+}
+
+pub fn fit_browse_width(s: S) -> f32 { std.num.max(1.0, s.wide - GUTTER * 2.0) }
+
+pub fn fit_columns(s: S) -> u64 { columns_for(s.wide, cover_width(s.settings.cover_size)) }
+
+pub fn fit_cell_width(s: S) -> f32 {
+    let outer = fitted_width(s.wide, fit_columns(s))
+    let inner = outer - COVER_RIM * 2.0
+    if inner < 1.0 { 1.0 } else { inner }
+}
+
+pub fn fit_card_height(s: S) -> f32 { fit_cell_width(s) * 1.5 + COVER_RIM * 2.0 + 3.0 + 39.0 }
+
+pub fn fit_row_pitch(s: S) -> f32 { fit_card_height(s) + ROW_GAP }
+
 pub fn fit_setup_path(path: str) -> bool { fold(base_name(path)) == "setup.exe" }
 
 pub fn fit_auto_problem(s: S, files: Vec<FitChoice>) -> str {
     if !s.install.running.is_empty() || s.install.total > 0 || !s.install.setup.path.is_empty() || !s.install.programs.is_empty() {
         return "Finish the current setup or import first. You can still download the files."
     }
-    if s.doctor_known && s.doctor.runners.is_empty() { return "Install Wine or set up Proton in Settings before installing this game." }
+    if s.doctor_known && !windows_ready(s) { return "Windows games aren't ready yet. Get them ready in Settings before installing this game." }
     let setups: u64 = 0
     for file in files {
         if file.selected && fit_setup_path(file.path) { setups += 1 }
@@ -53,11 +100,54 @@ pub fn fit_auto_problem(s: S, files: Vec<FitChoice>) -> str {
     ""
 }
 
+pub fn fit_size_line(packed: u64, original: u64) -> str {
+    if packed > 0 && original > 0 { return "${size_words(packed)} download · ${size_words(original)} installed" }
+    if packed > 0 { return "${size_words(packed)} download" }
+    if original > 0 { return "${size_words(original)} installed" }
+    ""
+}
+
+pub fn fit_folder(s: S) -> str {
+    let dest = fit_destination_path(s.fit.home, s.fit.destination)
+    if dest.is_empty() { return "" }
+    fit_plan_folder(dest, s.fit.title)
+}
+
+pub fn fit_doubt(s: S) -> str {
+    let dest = fit_destination_path(s.fit.home, s.fit.destination)
+    if dest.is_empty() {
+        return if s.fit.destination.trim().is_empty() { "Choose where to download the game." } else { "Choose a download folder." }
+    }
+    let folder = fit_plan_folder(dest, s.fit.title)
+    if folder.is_empty() { return "Choose another download folder." }
+    if s.fit.free_bytes is .Some(free) {
+        if free < s.fit.chosen_bytes {
+            return "This won't fit. The game needs ${size_words(s.fit.chosen_bytes)}, and ${size_words(free)} is free."
+        }
+    }
+    ""
+}
+
+priv fn fit_check_space(mut s: S) {
+    let dest = fit_destination_path(s.fit.home, s.fit.destination)
+    let folder = if dest.is_empty() { "" } else { fit_plan_folder(dest, s.fit.title) }
+    let target = if folder.is_empty() { dest } else { folder }
+    s.fit.space_serial += 1
+    let serial = s.fit.space_serial
+    s.fit.free_bytes = .None
+    s.fit.space_checking = false
+    s.fit.space_path = target.clone()
+    if !target.is_empty() {
+        s.fit.space_checking = true
+        s.tool(.Fit { tag: .Space { serial, path: target.clone() } }, ["engine", "space", target])
+    }
+}
+
 pub fn fit_has_job(s: S) -> bool { s.fit.job != .None }
 
 pub fn fit_busy_message(s: S) -> str {
     let same = !s.fit.job_data.url.is_empty() && s.fit.selected == s.fit.job_data.url
-    let name = fit_game_title(s.fit.job_data.title.clone())
+    let name = fit_game_title(s.fit.job_data.title)
     match s.fit.job {
         .Complete => if same {
             "This game is already in Downloads. Review the setup or forget it before starting another."
@@ -204,7 +294,7 @@ pub fn fit_expect_files(files: Vec<FitChoice>) -> Vec<FitFile> {
 
 pub fn fit_search_id(s: S) -> ui.Id {
     let _ = s
-    ui.key("root").child("frame").child("space").child("panel").child("install").child("search").child("query").child("entry").child("input")
+    ui.key("root").child("frame").child("space").child("panel").child("install").child("search-wrap").child("search-inner").child("search").child("query").child("entry").child("input")
 }
 
 priv fn fit_local(path: str) -> bool {
@@ -226,6 +316,17 @@ priv fn fit_catalog_url(url: str) -> bool {
 priv fn fit_why(wrong: str, fallback: str) -> str {
     let said = last_line(wrong)
     if said.is_empty() { fallback.clone() } else { said }
+}
+
+priv fn fit_catalog_reason(wrong: str, fallback: str) -> str {
+    let said = last_line(wrong).trim().clone()
+    if said.is_empty() { return fallback.clone() }
+    let low = fold(said)
+    if low.contains("no usable magnet") { return "This game has no download link. Try another game." }
+    if low.contains("catalog unavailable") || low.contains("curl") || low.contains("connection") || low.contains("timed out") || low.contains("couldn't load") || low.contains("couldn’t load") || low.contains("invalid command") || low.contains("listing address") {
+        return fallback.clone()
+    }
+    said
 }
 
 priv fn fit_keep_row(mut s: S, top: f32, height: f32, view: f32) {
@@ -257,11 +358,16 @@ priv fn fit_pick(mut s: S, at: u64) {
         s.fit.file_at = 0
         s.fit.chosen_bytes = 0
         s.fit.fail = ""
+        s.fit.required_open = false
+        s.fit.free_bytes = .None
+        s.fit.space_checking = false
+        s.fit.space_path = ""
+        s.fit.space_serial += 1
     }
-    let columns = if s.columns == 0 { 1 } else { s.columns }
+    let columns = fit_columns(s)
     let row = s.fit.listing_at / columns
-    let height = fitted_width(s.wide, columns) * 1.5 + 70.0
-    fit_keep_row(mut s, row.to_f32() * height, height, s.tall - 264.0)
+    let height = fit_row_pitch(s)
+    fit_keep_row(mut s, row.to_f32() * height, height, s.tall - 120.0)
 }
 
 priv fn fit_detail_load(mut s: S) {
@@ -526,7 +632,7 @@ pub fn fit_load(mut s: S) needs { std.sys.Fs } {
         cover: rec.cover.clone(),
         cap: rec.cap,
         files: rec.files.clone(),
-        chosen_bytes: fit_sum_selected(rec.files.clone()),
+        chosen_bytes: fit_sum_selected(rec.files),
         progress: rec.progress.clone(),
         setup: rec.setup.clone(),
         fail,
@@ -554,6 +660,11 @@ pub fn fit_load(mut s: S) needs { std.sys.Fs } {
     s.fit.auto_install = false
     s.fit.screen = .Browse
     s.fit.fail = ""
+    s.fit.required_open = false
+    s.fit.free_bytes = .None
+    s.fit.space_checking = false
+    s.fit.space_path = ""
+    s.fit.space_serial += 1
     if !rec.cover.is_empty() && !rec.url.is_empty() { s.want(fit_cover_key(rec.url), rec.cover, 300, 450) }
 }
 
@@ -562,7 +673,7 @@ pub fn fit_quit(mut s: S) needs { std.sys.Fs } {
         let _ = fit_touch(s.fit.finding_stop)
     }
     if s.fit.job == .Starting || s.fit.job == .Downloading {
-        if !s.fit.job_data.stop_path.is_empty() { let _ = fit_touch(s.fit.job_data.stop_path.clone()) }
+        if !s.fit.job_data.stop_path.is_empty() { let _ = fit_touch(s.fit.job_data.stop_path) }
         s.fit.job = .Paused
         s.fit.job_data.pausing = false
     }
@@ -624,7 +735,7 @@ priv fn fit_begin_job(mut s: S, mut job: FitJobData, resume: bool) {
 priv fn fit_start(mut s: S) {
     s.fit.fail = ""
     if !s.fit.agree {
-        s.fit.fail = "Confirm peer contact before downloading."
+        s.fit.fail = "Tick the box to confirm you have permission before downloading."
         return
     }
     if !fit_valid_magnet(s.fit.magnet) {
@@ -639,13 +750,18 @@ priv fn fit_start(mut s: S) {
         s.fit.fail = "The download folder isn't ready. Try again."
         return
     }
-    let destination = fit_destination_path(s.fit.home.clone(), s.fit.destination.clone())
-    let folder = fit_plan_folder(destination.clone(), s.fit.title.clone())
+    let destination = fit_destination_path(s.fit.home, s.fit.destination)
+    let folder = fit_plan_folder(destination, s.fit.title)
     if !fit_abs_path(folder) {
         s.fit.fail = "Choose an absolute download folder."
         return
     }
-    let expect = fit_expect_files(s.fit.files.clone())
+    let doubt = fit_doubt(s)
+    if !doubt.is_empty() {
+        s.fit.fail = doubt
+        return
+    }
+    let expect = fit_expect_files(s.fit.files)
     if expect.is_empty() {
         s.fit.fail = "Keep at least one file to download."
         return
@@ -660,7 +776,7 @@ priv fn fit_start(mut s: S) {
         cover,
         cap: 0,
         files: s.fit.files.clone(),
-        chosen_bytes: fit_sum_selected(s.fit.files.clone()),
+        chosen_bytes: fit_sum_selected(s.fit.files),
         agree: true,
         auto_install: s.fit.auto_install,
     }
@@ -671,7 +787,7 @@ priv fn fit_start(mut s: S) {
 pub fn fit_resume(mut s: S) {
     if s.fit.job != .Paused && s.fit.job != .Failed { return }
     if !s.fit.job_data.agree {
-        s.fit.job_data.fail = "Confirm peer contact before resuming."
+        s.fit.job_data.fail = "Tick the box to confirm you have permission before resuming."
         return
     }
     if !fit_valid_magnet(s.fit.job_data.magnet) {
@@ -690,7 +806,7 @@ pub fn fit_resume(mut s: S) {
         s.fit.job_data.fail = "Choose an absolute download folder."
         return
     }
-    if fit_expect_files(s.fit.job_data.files.clone()).is_empty() {
+    if fit_expect_files(s.fit.job_data.files).is_empty() {
         s.fit.job_data.fail = "Keep at least one file to download."
         return
     }
@@ -747,6 +863,11 @@ pub fn fit_clear_job(mut s: S) {
     s.fit.contact_wait = false
     s.fit.screen = .Browse
     s.fit.fail = ""
+    s.fit.required_open = false
+    s.fit.free_bytes = .None
+    s.fit.space_checking = false
+    s.fit.space_path = ""
+    s.fit.space_serial += 1
 }
 
 pub fn fit_forget(mut s: S) {
@@ -779,6 +900,7 @@ pub fn fit_back(mut s: S) {
             s.fit.screen = .Peer
             s.fit.fail = ""
             s.fit.contact_wait = false
+            s.fit.required_open = false
             s.scroll_to = .Some(0.0)
         },
     }
@@ -865,7 +987,7 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
         .Contact => {
             if s.fit.screen != .Peer { return }
             if !s.fit.agree {
-                s.fit.fail = "Confirm that BitTorrent peers can see your IP address before connecting."
+                s.fit.fail = "Tick the box to confirm you have permission before connecting."
                 return
             }
             if !s.fit.files.is_empty() {
@@ -892,18 +1014,33 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
             }
         },
         .FileStep { by } => if s.fit.screen == .Files && !s.fit.files.is_empty() {
-            let target = s.fit.file_at.to_i64() + by
-            if target >= 0 && target.to_u64() < s.fit.files.len() {
-                s.fit.file_at = target.to_u64()
-                s.by_key = true
-                let top = FIT_FILES_TOP + 38.0 * s.fit.file_at.to_f32()
-                fit_keep_row(mut s, top, 38.0, s.tall - 164.0)
+            let opts = fit_optional_indices(s.fit.files.clone())
+            if !opts.is_empty() {
+                let pos: i64 = 0 - 1
+                for k in 0..opts.len() { if opts[k] == s.fit.file_at { pos = k.to_i64() } }
+                let target = if pos < 0 { if by > 0 { 0 } else { opts.len().to_i64() - 1 } } else { pos + by }
+                if target >= 0 && target < opts.len().to_i64() {
+                    s.fit.file_at = opts[target.to_u64()]
+                    s.by_key = true
+                    let top = fit_files_top(s) + FIT_FILE_ROW * target.to_f32()
+                    fit_keep_row(mut s, top, FIT_FILE_ROW, s.tall - FIT_FILES_FOOT - 16.0)
+                }
             }
         },
         .FileHere => if s.fit.screen == .Files { fit_toggle(mut s, s.fit.file_at) },
         .Destination { text } => if s.fit.screen == .Files {
-            s.fit.destination = text
+            let changed = s.fit.destination != text
+            s.fit.destination = move text
             s.fit.fail = ""
+            if changed { fit_check_space(mut s) }
+        },
+        .ChangeFolder { opener } => if s.fit.screen == .Files {
+            let dest = fit_destination_path(s.fit.home, s.fit.destination)
+            let start = if dest.is_empty() { s.fit.home.clone() } else { dest }
+            folder_open(mut s, .FitFolder, "", start, false, [], opener)
+        },
+        .ToggleDetails => if s.fit.screen == .Files {
+            s.fit.required_open = !s.fit.required_open
         },
         .AutoInstall => {
             if s.fit.screen == .Files && !fit_has_job(s) {
@@ -944,7 +1081,7 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
                     } else if s.fit.files.is_empty() {
                         if fit_valid_magnet(s.fit.magnet) {
                             if !s.fit.agree {
-                                s.fit.fail = "Confirm peer contact before connecting."
+                                s.fit.fail = "Tick the box to confirm you have permission before connecting."
                                 return
                             }
                             fit_fetch_files(mut s)
@@ -986,13 +1123,13 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             let browsing = s.fit.screen == .Browse
             if !ok {
                 if browsing {
-                    s.fit.fail = fit_why(wrong, "The game list couldn't be loaded. Check your connection and try again.")
+                    s.fit.fail = fit_catalog_reason(wrong, "The FitGirl catalog couldn't be reached. Check your connection.")
                 }
                 return
             }
             let got = (try std.json.decode<FitSearchPage>(out)).ok()
             let .Some(page) = move got else {
-                if browsing { s.fit.fail = "The game list couldn't be read. Try again." }
+                if browsing { s.fit.fail = "The FitGirl catalog's reply couldn't be read." }
                 return
             }
             if s.fit.period.is_empty() {
@@ -1021,13 +1158,13 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             s.fit.detail_loading = false
             if !ok {
                 if s.fit.screen == .Detail {
-                    s.fit.fail = fit_why(wrong, "The game details couldn't be loaded. Try again.")
+                    s.fit.fail = fit_catalog_reason(wrong, "The game details couldn't be loaded. Check your connection.")
                 }
                 return
             }
             let got = (try std.json.decode<FitDetails>(out)).ok()
             let .Some(detail) = move got else {
-                if s.fit.screen == .Detail { s.fit.fail = "The game details couldn't be read. Try again." }
+                if s.fit.screen == .Detail { s.fit.fail = "The game details couldn't be read." }
                 return
             }
             if s.fit.screen == .Detail { s.fit.fail = "" }
@@ -1045,7 +1182,7 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             s.fit.resolving = false
             if !ok {
                 if s.fit.screen == .Peer {
-                    s.fit.fail = fit_why(wrong, "The download link couldn't be found. Check your connection and try again.")
+                    s.fit.fail = fit_catalog_reason(wrong, "The download link couldn't be found. Check your connection, then try again.")
                 }
                 s.fit.contact_wait = false
                 return
@@ -1080,13 +1217,13 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             s.fit.contact_wait = false
             if !ok {
                 if s.fit.screen == .Peer {
-                    s.fit.fail = fit_why(wrong, "The file list couldn't be loaded. Check your connection and try again.")
+                    s.fit.fail = fit_catalog_reason(wrong, "The file list couldn't be loaded. Check your connection, then try again.")
                 }
                 return
             }
             let got = (try std.json.decode<Vec<FitFile>>(out)).ok()
             let .Some(all) = move got else {
-                s.fit.fail = "The file list couldn't be read. Try again."
+                s.fit.fail = "The file list couldn't be read."
                 return
             }
             let problem = fit_file_problem(all)
@@ -1096,12 +1233,25 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             }
             let choices = fit_make_choices(all)
             s.fit.files = choices
-            s.fit.file_at = 0
+            let opts = fit_optional_indices(s.fit.files.clone())
+            s.fit.file_at = if opts.is_empty() { 0 } else { opts[0] }
             s.fit.chosen_bytes = fit_sum_selected(s.fit.files.clone())
             s.fit.fail = ""
+            s.fit.required_open = false
             s.fit.screen = .Files
             s.scroll_to = .Some(0.0)
             if s.fit.destination.is_empty() && s.fit.home.starts_with("/") { s.fit.destination = "${s.fit.home}/Downloads" }
+            fit_check_space(mut s)
+        },
+        .Space { serial, path } => {
+            if serial != s.fit.space_serial || s.fit.space_path != path { return }
+            s.fit.space_checking = false
+            if ok {
+                let got = (try std.json.decode<FitSpace>(out)).ok()
+                if move got is .Some(space) { s.fit.free_bytes = .Some(space.bytes) } else { s.fit.free_bytes = .None }
+            } else {
+                s.fit.free_bytes = .None
+            }
         },
         .Stop { token, path } => {
             if !ok {

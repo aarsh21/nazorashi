@@ -67,7 +67,7 @@ pub struct SetupRun {
     pub known: bool = false
     pub facts: SetupFacts = SetupFacts {}
     pub folder: str = ""
-    pub typed: bool = false
+    pub changed: bool = false
     pub checking_folder: bool = false
     pub refused: str = ""
     pub window: bool = false
@@ -76,19 +76,72 @@ pub struct SetupRun {
     pub stopped: bool = false
     pub end: SetupEnd = SetupEnd {}
     pub wrong: str = ""
+    pub details_open: bool = false
+    pub await_save: bool = false
+}
+
+pub fn setup_needs_windows(f: SetupFacts) -> bool {
+    if f.kind == "linux" { return false }
+    let blocked = f.blocked
+    blocked.starts_with("Proton needs umu-launcher") || blocked.starts_with("Wine is not installed")
+}
+
+pub fn setup_chosen_runner_missing(f: SetupFacts) -> bool {
+    let low = fold(f.blocked)
+    low.contains("selected runner") || low.contains("selected proton runner") || low.contains("selected wine runner")
+}
+
+pub fn setup_chosen_runner_wrong(f: SetupFacts) -> bool {
+    fold(f.blocked).contains("does not run windows programs")
+}
+
+pub fn setup_separate_reason(f: SetupFacts) -> str {
+    if f.blocked.is_empty() { return "" }
+    if setup_needs_windows(f) {
+        if f.blocked.starts_with("Wine is not installed") {
+            return "The shared Windows folder needs Wine, which isn't installed. A separate folder for this game works without it."
+        }
+        return "The shared Windows folder needs a compatibility tool that isn't available. A separate folder for this game works without it."
+    }
+    let low = fold(f.blocked)
+    if low.contains("no wine prefix") { return "This setup has no Windows folder to install into. A separate folder for this game fixes that." }
+    if low.contains("steam manages this proton prefix") { return "Steam manages this game's Windows files. A separate folder for this game keeps them apart." }
+    ""
+}
+
+pub fn setup_unknown_reason(f: SetupFacts) -> str {
+    if !f.missing.is_empty() || f.blocked.is_empty() { return "" }
+    if setup_needs_windows(f) || setup_chosen_runner_missing(f) || setup_chosen_runner_wrong(f) { return "" }
+    if !setup_separate_reason(f).is_empty() { return "" }
+    f.blocked.clone()
+}
+
+pub fn setup_windows_missing(s: S, f: SetupFacts) -> bool {
+    setup_needs_windows(f) && !windows_ready(s)
 }
 
 pub fn setup_wall(f: SetupFacts) -> str {
     if !f.missing.is_empty() {
-        return if f.short { "${f.missing} isn't complete. Download it again." } else { "${f.missing} is missing. Put it in the same folder as the setup file." }
+        return if f.short { "${f.missing} isn't complete. Download it again, then check again." } else { "${f.missing} is missing. Put it in the same folder as the setup file, then check again." }
     }
-    if !f.blocked.is_empty() { return f.blocked.clone() }
+    if !f.blocked.is_empty() {
+        if setup_needs_windows(f) { return WINDOWS_NOT_READY }
+        if setup_chosen_runner_wrong(f) { return "Your chosen compatibility tool can't run Windows programs. Choose another one in Settings → Windows games." }
+        if setup_chosen_runner_missing(f) { return "Your chosen compatibility tool is missing. Choose another one in Settings → Windows games." }
+        let separate = setup_separate_reason(f)
+        if !separate.is_empty() { return separate }
+        return "This setup can't start yet."
+    }
     if !f.trouble.is_empty() { return f.trouble.clone() }
-    if f.occupied { "This folder already has files in it. Choose an empty or new one." } else { "" }
+    if f.occupied { "This folder already has files in it. Choose an empty or new folder." } else { "" }
+}
+
+pub fn setup_folder_problem(f: SetupFacts) -> bool {
+    f.missing.is_empty() && f.blocked.is_empty() && (!f.trouble.is_empty() || f.occupied)
 }
 
 pub fn setup_doubt(f: SetupFacts) -> str {
-    if f.free != FREE_UNKNOWN && f.need > f.free { return "This won't fit. The game needs ${if f.exact { "" } else { "at least " }}${size_words(f.need)}, and ${size_words(f.free)} is free." }
+    if f.free != FREE_UNKNOWN && f.need > f.free { return "This won't fit. The game needs ${if f.exact { "" } else { "at least " }}${size_words(f.need)}, and ${size_words(f.free)} is free. Free some space or choose another folder." }
     if f.incomplete { "Some of the files next to this setup are still downloading, so it may fail." } else { "" }
 }
 
@@ -116,7 +169,7 @@ priv fn figures(p: SetupProgress) -> str {
 priv fn stage(r: SetupRun) -> str {
     let linux = r.facts.kind == "linux"
     match r.progress.step {
-        "setup" => if r.auto_install { "Installing with default options. If setup asks a question, answer it in the Wine window." } else if linux && !r.window { "Copying the game's files" } else { "Follow the setup window. The game joins your library when setup finishes." },
+        "setup" => if r.auto_install { "Installing with default options. If setup asks a question, answer it in the installer window." } else if linux && !r.window { "Copying the game's files" } else { "Follow the setup window. The game joins your library when setup finishes." },
         "finish" => "Finishing",
         _ => if linux { "Starting the installer" } else { "Preparing the game's Windows folder" },
     }
@@ -176,7 +229,11 @@ priv fn folder_row(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
     group_row(mut v, c, "to", first) { mut v =>
         let left = v.style(words(13.0, REGULAR, c.soft))
         v.text_box("name", "Install to", .Fixed(NAMES_WIDE), .Hug, left)
-        text_field(mut v, c, s, "folder", "Install folder", short(s, r.facts.folder), r.folder, "", MONO, .Fill, 36.0, |move text| .Install { msg: .Folder { text: move text } })
+        let folder = if !r.facts.folder.is_empty() { r.facts.folder.clone() } else { r.folder.clone() }
+        let value = v.style(fitting(short(s, folder), words(12.5, MONO, c.ink)))
+        v.text_box("value", short(s, folder), .Fill, .Hug, value)
+        let opener = v.scope_id().child("change")
+        button(mut v, c, "change", "Change", .Quiet, .Regular, "", .Install { msg: .ChangeFolder { opener } })
     }
 }
 
@@ -184,43 +241,57 @@ pub fn setup_review(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = s.install.setup
     if !r.known { return }
     let f = r.facts
+    let wall = setup_wall(f)
+    let doubt = setup_doubt(f)
+    let windows_need = setup_needs_windows(f)
+    let windows_missing = setup_windows_missing(s, f)
+    let separate = setup_separate_reason(f)
+    let engine_note = setup_unknown_reason(f)
+    let chosen_missing = setup_chosen_runner_missing(f) || setup_chosen_runner_wrong(f)
     v.col("review", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
         group(mut v, c, "facts") { mut v =>
             let first = true
-            fact(mut v, c, "kind", "From", kind_words(f), REGULAR, first)
-            first = false
-            fact(mut v, c, "file", "Setup file", short(s, r.path), MONO, first)
-            first = false
-            fact(mut v, c, "bytes", "Setup size", "${size_words(f.bytes)}${if f.bins > 0 { " in ${f.bins + 1} files" } else { "" }}", MONO, first)
-            first = false
-            if f.exact || f.need > f.bytes {
-                fact(mut v, c, "need", "Installed size", "${if f.exact { "" } else { "At least " }}${size_words(f.need)}", MONO, first)
-                first = false
-            }
             folder_row(s, mut v, c, first)
             first = false
+            let need = if f.need > 0 { f.need } else { f.bytes }
+            fact(mut v, c, "need", "Needs", "${if f.exact { "" } else { "At least " }}${size_words(need)}", MONO, first)
+            first = false
             fact(mut v, c, "free", "Free space", if f.free == FREE_UNKNOWN { "Unknown" } else { size_words(f.free) }, MONO, first)
+            first = false
+            disclosure_row(mut v, c, "details", first, "Details", "Installer, file and setup size", r.details_open, .Install { msg: .ToggleDetails })
+            if r.details_open {
+                fact(mut v, c, "kind", "Installer", kind_words(f), REGULAR, false)
+                fact(mut v, c, "file", "Setup file", short(s, r.path), MONO, false)
+                fact(mut v, c, "bytes", "Setup size", "${size_words(f.bytes)}${if f.bins > 0 { " in ${f.bins + 1} files" } else { "" }}", MONO, false)
+            }
         }
-        let wall = setup_wall(f)
-        let doubt = setup_doubt(f)
-        let proton = wall.starts_with("Proton needs umu-launcher")
-        let wine = wall.starts_with("Wine is not installed. Install Wine or choose") && s.doctor.runners.is_empty() && s.doctor.idle.is_empty()
-        if proton || wine {
-            let note = if s.prefs.build.on { "Preparing Windows support…" } else if wine { "This setup needs Wine or Proton." } else { "This setup needs umu-launcher to run with Proton." }
-            setup_note(mut v, "wall", note, REGULAR, c.soft)
-            if !s.prefs.unbuilt.is_empty() { setup_note(mut v, "unbuilt", s.prefs.unbuilt, REGULAR, c.bad) }
-        } else if !wall.is_empty() || !doubt.is_empty() {
-            setup_note(mut v, "wall", if wall.is_empty() { doubt } else { wall }, REGULAR, c.bad)
+        if windows_missing {
+            windows_strip(s, add_width(s), mut v, c)
         }
+        let shown_wall = if windows_need && !windows_missing { separate } else if windows_missing { "" } else { wall }
+        if !shown_wall.is_empty() { setup_note(mut v, "wall", shown_wall, REGULAR, c.bad) }
+        if !engine_note.is_empty() { setup_note(mut v, "engine", engine_note, REGULAR, c.soft) }
+        if !doubt.is_empty() { setup_note(mut v, "doubt", doubt, REGULAR, c.bad) }
         let silent = f.kind == "linux" && f.quiet && wall.is_empty()
         if silent { setup_note(mut v, "terms", "Install accepts the license terms in this setup file.", REGULAR, c.soft) }
         v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             if wall.is_empty() {
                 button(mut v, c, "run", if doubt.is_empty() { "Install" } else { "Install anyway" }, if doubt.is_empty() { .Main } else { .Outlined }, .Regular, "", .Install { msg: .Run })
-            } else if proton || wine {
-                runner_action(s, mut v, c, wine)
-            } else if !f.occupied && f.trouble.is_empty() {
-                button(mut v, c, "check", "Check again", .Outlined, .Regular, "", .Install { msg: .Again })
+            } else if !windows_missing {
+                if !separate.is_empty() {
+                    if !s.settings.own_prefix {
+                        button(mut v, c, "separate", "Use a separate folder", .Main, .Regular, "", .Install { msg: .Separate })
+                    } else {
+                        button(mut v, c, "check", "Check again", .Main, .Regular, "", .Install { msg: .Again })
+                    }
+                } else if chosen_missing {
+                    button(mut v, c, "settings", "Open Settings", .Main, .Regular, "", .Settings { msg: .Show { shelf: .Windows } })
+                } else if setup_folder_problem(f) {
+                    let opener = v.scope_id().child("another")
+                    button(mut v, c, "another", "Choose another folder", .Main, .Regular, "", .Install { msg: .ChangeFolder { opener } })
+                } else {
+                    button(mut v, c, "check", "Check again", .Main, .Regular, "", .Install { msg: .Again })
+                }
             }
             if silent { button(mut v, c, "own", "Use its own window", .Outlined, .Regular, "", .Install { msg: .Own }) }
             button(mut v, c, "forget", "Cancel", .Quiet, .Regular, "", .Install { msg: .Forget })
@@ -250,30 +321,96 @@ pub fn setup_ending(s: S, mut v: ui.View<Msg>, c: Ink) {
         else if !r.end.folder.is_empty() || r.stopped { setup_note(mut v, "left", "It left no new files behind.", REGULAR, c.soft) }
         setup_note(mut v, "path", short(s, r.path), MONO, c.soft)
         v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            button(mut v, c, "again", "Try again", .Main, .Regular, "", .Install { msg: .Again })
+            button(mut v, c, "forget", "Choose another", .Quiet, .Regular, "", .Install { msg: .Forget })
             if r.facts.kind == "linux" && !r.window && !r.stopped {
                 button(mut v, c, "own", "Use its own window", .Outlined, .Regular, "", .Install { msg: .Own })
             }
             if r.end.left > 0 { button(mut v, c, "folder", "Open folder", .Outlined, .Regular, "", .Install { msg: .Show { path: r.end.folder.clone() } }) }
             if !r.end.log.is_empty() && !r.stopped { button(mut v, c, "log", "Open log", .Outlined, .Regular, "", .Install { msg: .Show { path: r.end.log.clone() } }) }
-            button(mut v, c, "forget", "Choose another", .Quiet, .Regular, "", .Install { msg: .Forget })
-            button(mut v, c, "again", "Try again", .Main, .Regular, "", .Install { msg: .Again })
         }
     }
 }
 test "a setup is held back for the first thing that stops it" {
     let f = SetupFacts { missing: "setup_tide-2.bin", blocked: "Wine is not installed.", need: 900, free: 100 }
-    assert setup_wall(f).starts_with("setup_tide-2.bin is missing")
+    assert setup_wall(f).starts_with("setup_tide-2.bin is missing") && setup_wall(f).contains("check again")
     f.short = true
-    assert setup_wall(f).starts_with("setup_tide-2.bin isn't complete")
+    assert setup_wall(f).starts_with("setup_tide-2.bin isn't complete") && setup_wall(f).contains("check again")
     f.missing = ""
-    assert setup_wall(f) == "Wine is not installed."
+    assert setup_needs_windows(f) && setup_wall(f) == WINDOWS_NOT_READY
+    f.blocked = "Proton needs umu-launcher. Install it in Settings → Windows games."
+    assert setup_needs_windows(f)
+    f.blocked = "The selected runner \"/gone/proton\" was not found. Choose another runner or install it again."
+    assert !setup_needs_windows(f) && setup_chosen_runner_missing(f)
+    assert setup_wall(f) == "Your chosen compatibility tool is missing. Choose another one in Settings → Windows games."
+    f.blocked = "The selected runner \"Emulator\" does not run Windows programs."
+    assert setup_chosen_runner_wrong(f)
+    assert setup_wall(f) == "Your chosen compatibility tool can't run Windows programs. Choose another one in Settings → Windows games."
+    f.blocked = "Something unexpected."
+    assert setup_wall(f) == "This setup can't start yet." && setup_unknown_reason(f) == "Something unexpected."
+    f.blocked = "The game has no Wine prefix."
+    assert setup_wall(f) == "This setup has no Windows folder to install into. A separate folder for this game fixes that."
+    assert setup_separate_reason(f).contains("no Windows folder") && setup_unknown_reason(f).is_empty()
+    f.blocked = "Steam manages this Proton prefix. Choose a separate Wine prefix in the game or installer settings."
+    assert setup_wall(f) == "Steam manages this game's Windows files. A separate folder for this game keeps them apart."
+    assert setup_separate_reason(f).contains("Steam manages") && setup_unknown_reason(f).is_empty()
     f.blocked = ""
-    assert setup_wall(f) == "" && setup_doubt(f).starts_with("This won't fit")
+    assert setup_wall(f) == "" && setup_doubt(f).starts_with("This won't fit") && setup_doubt(f).contains("Free some space")
     f.free = 900
     assert setup_doubt(f) == ""
     f.need = 5
     f.free = FREE_UNKNOWN
     assert setup_doubt(f) == ""
+    f.occupied = true
+    assert setup_wall(f) == "This folder already has files in it. Choose an empty or new folder."
+}
+
+test "a setup with a shared Wine folder offers a separate folder" {
+    let s = S { tab: .Install }
+    s.install.place = .Setup
+    s.install.setup = SetupRun {
+        path: "/d/setup.exe", title: "Tide", known: true,
+        facts: SetupFacts { kind: "windows", blocked: "Wine is not installed. Install Wine or choose a compatible runner." },
+    }
+    s.doctor_known = true
+    s.doctor.umu = true
+    s.doctor.runners = [Runner { name: "GE-Proton10-25", path: "/p/GE-Proton10-25/proton", kind: "proton" }]
+    s.settings.own_prefix = false
+    assert windows_ready(s) && !setup_windows_missing(s, s.install.setup.facts)
+    assert setup_separate_reason(s.install.setup.facts).contains("shared Windows folder")
+    install_update(mut s, .Separate)
+    assert s.settings.own_prefix && s.settings_dirty && s.install.setup.await_save
+    assert s.out.is_empty()
+    settings_saved(mut s, true)
+    assert !s.install.setup.await_save
+    let inspected = false
+    for req in s.out {
+        if req is .Tool { tag: .Install { tag: .Read { .. } }, .. } { inspected = true }
+    }
+    assert inspected
+    let failed = S { tab: .Install }
+    failed.install.place = .Setup
+    failed.install.setup = SetupRun { path: "/d/setup.exe", title: "Tide", known: true, await_save: true, facts: SetupFacts { kind: "windows", blocked: "Wine is not installed." } }
+    settings_saved(mut failed, false)
+    assert !failed.install.setup.await_save && failed.out.is_empty()
+}
+
+test "a setup review continues after Windows support finishes" {
+    let s = S { tab: .Install }
+    s.install.place = .Setup
+    s.install.setup = SetupRun {
+        path: "/d/setup.exe", title: "Tide", known: true,
+        facts: SetupFacts { kind: "windows", blocked: "Proton needs umu-launcher. Install it in Settings → Windows games." },
+    }
+    s.doctor_known = true
+    s.doctor.idle = [Runner { name: "GE-Proton10-26", path: "/p/GE-Proton10-26/proton", kind: "proton" }]
+    s.prefs.build.on = true
+    settings_answer(mut s, .Umu { proton: true }, true, "", "")
+    let inspected = false
+    for req in s.out {
+        if req is .Tool { tag: .Install { tag: .Read { .. } }, .. } { inspected = true }
+    }
+    assert inspected && s.doctor.umu && !s.prefs.build.on
 }
 
 test "progress has a percentage only when the full size is known" {

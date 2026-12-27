@@ -342,9 +342,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
             s.calm = on
             s.calm_known = true
         },
-        .Saved { ok } => {
-            if !ok { s.say("Your settings couldn't be saved", true) }
-        },
+        .Saved { ok } => settings_saved(mut s, ok),
         .FitProgress { token, progress } => {
             fit_progress(mut s, token, progress)
         },
@@ -362,8 +360,9 @@ priv fn screen_id(s: S) -> ui.Id {
         .Page => root.child("page"),
         .Install => {
             let base = root.child("install")
-            if s.install.place == .FitGirl { base.child("fit") }
-            else if s.install.place == .Computer { base.child("finds") }
+            if s.install.place == .FitGirl {
+                if s.fit.screen == .Files { base.child("fit-screen").child("fit") } else { base.child("fit") }
+            } else if s.install.place == .Computer { base.child("finds") }
             else { base.child("setup") }
         },
         .Settings => root.child("settings-screen").child("settings"),
