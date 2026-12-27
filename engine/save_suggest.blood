@@ -1,0 +1,688 @@
+namespace engine
+
+const SAVE_SUGGEST_LIMIT: u64 = 3
+const SAVE_NAMED_MAX_DEPTH: u64 = 3
+const SAVE_WINDOWS_MAX_DEPTH: u64 = 2
+const SAVE_WINDOWS_FALLBACK_EXTRA_DEPTH: u64 = 2
+const SAVE_GAME_MAX_DEPTH: u64 = 2
+const SAVE_WALK_MAX_DIRS: u64 = 128
+const SAVE_GAME_WALK_MAX_DIRS: u64 = 48
+const SAVE_CHANGED_BEFORE_NS: i64 = 21600000000000
+const SAVE_CHANGED_AFTER_NS: i64 = 3600000000000
+const SAVE_CHANGED_SCAN_ENTRIES: u64 = 65536
+const SAVE_CHANGED_PER_FOLDER: u64 = 16384
+const SAVE_CHANGED_SCAN_DIRS: u64 = 128
+const SAVE_CHANGED_SCAN_DEPTH: u64 = 8
+const SAVE_STEAM_MAX_DIRS: u64 = 32
+
+@derive(std.Json, Eq)
+pub struct SaveSuggestion {
+    pub path: str
+    pub changed: bool
+}
+
+struct SaveCandidate {
+    path: str
+    match_rank: u64
+    in_game: bool
+    depth: u64
+}
+
+struct SaveRanked {
+    path: str
+    changed: bool
+    score: u64
+    depth: u64
+}
+
+struct SaveWalkItem {
+    path: str
+    depth: u64
+}
+
+struct SaveRoot {
+    path: str
+    max_depth: u64
+    recent: bool
+}
+
+struct SaveNamedRoot {
+    path: str
+    linked: bool
+}
+
+struct SaveTitle {
+    strong: Vec<str>
+    weak: Vec<str>
+}
+
+struct SaveLookup {
+    title: SaveTitle
+    others: Vec<SaveTitle>
+    home: str
+    game_path: str
+}
+
+priv fn save_clean_path(raw: str) -> str {
+    if raw.is_empty() || raw.len() > 4096u64 || has_nul(raw) || source_has_control(raw) || !std.path.is_abs(raw) { return "" }
+    let norm = std.path.normalize(raw)
+    if norm.is_empty() || norm == "/" { return "" }
+    norm
+}
+
+priv fn save_is_dir(raw: str) -> bool needs { std.sys.Fs } {
+    let path = save_clean_path(raw)
+    if path.is_empty() { return false }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    st.kind is std.sys.FileKind.Dir
+}
+
+priv fn save_visible_name(name: str) -> bool {
+    !name.is_empty() && !name.starts_with(".") && !has_nul(name) && !source_has_control(name)
+}
+
+priv fn save_key(raw: str) -> str {
+    let out = ""
+    for c in std.text.lower(raw).chars() {
+        let ascii_alnum = (c >= 48u32 && c <= 57u32) || (c >= 97u32 && c <= 122u32)
+        let dropped = c == 8482u32 || c == 174u32 || c == 169u32 || c == 8480u32
+            || c == 8211u32 || c == 8212u32 || c == 8216u32 || c == 8217u32 || c == 8220u32 || c == 8221u32
+        if ascii_alnum || (c > 127u32 && !dropped) {
+            out.push(std.text.from_scalar(c))
+        }
+    }
+    out
+}
+
+priv fn save_strip_symbols(raw: str) -> str {
+    raw.replace("™", "").replace("®", "").replace("©", "").replace("’", "'").replace("‘", "'").replace("–", " - ").replace("—", " - ")
+}
+
+priv fn save_cut_separator(raw: str) -> str {
+    let lower = std.text.ascii_lower_str(raw)
+    let best = raw.len()
+    for marker in [":", " - ", " | "] {
+        let at = lower.find(marker) catch {
+            NotFound => continue,
+        }
+        if at > 0u64 && at < best { best = at }
+    }
+    if best < raw.len() { raw[0..best].trim().clone() } else { raw.clone() }
+}
+
+priv fn save_cut_version(raw: str) -> str {
+    let lower = std.text.ascii_lower_str(raw)
+    let best = raw.len()
+    let i = 1u64
+    while i < lower.len() {
+        if lower.byte(i) == 'v' {
+            let prev = lower.byte(i - 1u64)
+            let prev_ok = prev == ' ' || prev == '(' || prev == '[' || prev == '-' || prev == '_'
+            let next_ok = i + 1u64 < lower.len() && ((lower.byte(i + 1u64) >= '0' && lower.byte(i + 1u64) <= '9') || lower.byte(i + 1u64) == '.')
+            if prev_ok && next_ok && i < best { best = i }
+        }
+        i += 1u64
+    }
+    let at = lower.find(" version ") catch {
+        NotFound => 0u64,
+    }
+    if at > 0u64 && at < best { best = at }
+    if best < raw.len() { raw[0..best].trim().clone() } else { raw.clone() }
+}
+
+priv fn save_cut_edition(raw: str) -> str {
+    let lower = std.text.ascii_lower_str(raw)
+    let best = raw.len()
+    for marker in [
+        " complete edition", " goty", " game of the year", " deluxe edition", " ultimate edition",
+        " definitive edition", " enhanced edition", " gold edition", " special edition",
+        " legendary edition", " collector's edition", " collectors edition", " director's cut",
+        " directors cut", " remastered", " redux", " anniversary edition", " standard edition",
+        " digital deluxe edition", " premium edition",
+    ] {
+        let at = lower.find(marker) catch {
+            NotFound => continue,
+        }
+        if at > 0u64 && at < best { best = at }
+    }
+    if best < raw.len() { raw[0..best].trim().clone() } else { raw.clone() }
+}
+
+priv fn save_add_variant(mut out: Vec<str>, key: str) {
+    if key.is_empty() { return }
+    for item in out {
+        if item == key { return }
+    }
+    out.push(key.clone())
+}
+
+priv fn save_title_variants(raw: str) -> SaveTitle {
+    let clean = save_strip_symbols(raw)
+    let strong: Vec<str> = []
+    save_add_variant(mut strong, save_key(raw))
+    save_add_variant(mut strong, save_key(save_cut_version(save_cut_edition(clean))))
+    let weak: Vec<str> = []
+    save_add_variant(mut weak, save_key(save_cut_separator(clean)))
+    SaveTitle { strong, weak }
+}
+
+priv fn save_folder_variants(raw: str) -> Vec<str> {
+    let clean = save_strip_symbols(raw)
+    let out: Vec<str> = []
+    save_add_variant(mut out, save_key(raw))
+    save_add_variant(mut out, save_key(save_cut_version(save_cut_edition(clean))))
+    out
+}
+
+priv fn save_folder_rank(folder: str, title: SaveTitle) -> u64 {
+    let variants = save_folder_variants(folder)
+    let weak_match = false
+    for folder_variant in variants {
+        for strong in title.strong {
+            if folder_variant == strong { return 2u64 }
+        }
+        for weak in title.weak {
+            if folder_variant == weak { weak_match = true }
+        }
+    }
+    if weak_match { 1u64 } else { 0u64 }
+}
+
+priv fn save_other_better(folder: str, own_rank: u64, lookup: SaveLookup) -> bool {
+    for other in lookup.others {
+        let rank = save_folder_rank(folder, other)
+        if rank > own_rank || (rank == own_rank && rank == 1u64) { return true }
+    }
+    false
+}
+
+priv fn save_name_match(folder: str, lookup: SaveLookup) -> u64 {
+    let rank = save_folder_rank(folder, lookup.title)
+    if rank == 0u64 || save_other_better(folder, rank, lookup) { return 0u64 }
+    rank
+}
+
+priv fn save_skip_dir_name(name: str) -> bool {
+    let key = save_key(name)
+    if key.is_empty() || key.contains("cache") { return true }
+    if key.starts_with("crashreport") || key.starts_with("crashdump") || key.starts_with("crashpad") { return true }
+    if key.ends_with("logs") { return true }
+    for bad in [
+        "windows", "windowsnt", "windowsold", "windowsapps", "winsxs", "system32", "syswow64",
+        "programdata", "programfiles", "programfilesx86", "commonfiles", "microsoft", "packages",
+        "temp", "tmp", "logs", "log", "crash", "crashes", "crashdumps", "crashreports", "crashpad",
+        "crashreport", "crashdump", "crashreporter", "wer", "shaders", "shader", "shadercache",
+        "d3dscache", "dxcache", "glcache", "nvcache", "amdcache", "vkcache", "pipelines", "dumps",
+        "minidump", "minidumps", "reports", "amd", "nvidia", "intel", "radeon",
+        "steam", "steamapps", "steamlibrary", "flatpak", "trash", "applications", "icons", "fonts",
+        "themes", "mime", "dbus1", "pulse", "gvfsmetadata", "nautilus", "nazorashi", "lutris", "heroic",
+        "bottles", "wineprefixes", "downloads", "desktop", "templates", "startmenu", "recentlyusedxbel",
+        "googlechrome", "chromium", "mozilla", "dconf", "systemd", "fontconfig", "menus",
+        "recyclebin", "systemvolumeinformation", "configmsi", "msocache", "perflogs", "boot", "recovery",
+    ] {
+        if key == bad { return true }
+    }
+    false
+}
+
+priv fn save_candidate_bad_name(name: str) -> bool {
+    let key = save_key(name)
+    if key.is_empty() || save_skip_dir_name(name) { return true }
+    for bad in [
+        "documents", "mygames", "savedgames", "appdata", "roaming", "local", "locallow",
+        "applicationdata", "localsettings", "users", "user", "public", "default", "allusers",
+        "drivec", "home", "root", "share", "config", "common", "games", "unity3d", "godot", "renpy",
+        "steam", "steamlibrary", "savedgames",
+    ] {
+        if key == bad { return true }
+    }
+    false
+}
+
+priv fn save_clearly_save_folder(name: str) -> bool {
+    let key = save_key(name)
+    if key.len() < 4u64 || key.len() > 24u64 { return false }
+    if key.contains("screenshot") || key.contains("backup") || key.contains("cache") || key.contains("log") { return false }
+    key.starts_with("save") || key == "gamesave" || key == "gamesaves"
+}
+
+priv fn save_candidate_path(raw: str, lookup: SaveLookup) -> str needs { std.sys.Fs } {
+    let path = save_clean_path(raw)
+    if path.is_empty() || path == lookup.home { return "" }
+    if !save_is_dir(path) { return "" }
+    if !lookup.game_path.is_empty() && source_within(lookup.game_path, path) { return "" }
+    path
+}
+
+priv fn save_add_candidate(mut out: Vec<SaveCandidate>, path: str, match_rank: u64, in_game: bool, depth: u64) {
+    if path.is_empty() { return }
+    for item in out {
+        if item.path == path { return }
+    }
+    out.push(SaveCandidate { path: path.clone(), match_rank, in_game, depth })
+}
+
+priv fn save_name_conflicts(name: str, match_rank: u64, lookup: SaveLookup) -> bool {
+    let own = if match_rank > 0u64 { match_rank } else { save_folder_rank(name, lookup.title) }
+    save_other_better(name, own, lookup)
+}
+
+priv fn save_collect_named(mut out: Vec<SaveCandidate>, root_raw: str, lookup: SaveLookup, max_depth: u64)
+    needs { std.sys.Fs } {
+    if lookup.title.strong.is_empty() { return }
+    let root = save_clean_path(root_raw)
+    if root.is_empty() || !save_is_dir(root) { return }
+    let queue: Vec<SaveWalkItem> = [SaveWalkItem { path: root.clone(), depth: 0u64 }]
+    let next = 0u64
+    let dirs_seen = 0u64
+    while next < queue.len() {
+        if dirs_seen >= SAVE_WALK_MAX_DIRS { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        dirs_seen += 1u64
+        if !save_is_dir(current) { continue }
+        let entries = std.sys.Fs.list(current) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        for e in entries {
+            if !(e.kind is std.sys.FileKind.Dir) { continue }
+            if !save_visible_name(e.name) { continue }
+            let full = std.path.normalize(std.path.join(current, e.name))
+            if !source_within(full, root) || full == root { continue }
+            let next_depth = depth + 1u64
+            let key = save_key(e.name)
+            if key.is_empty() { continue }
+            let match_rank = if save_candidate_bad_name(e.name) { 0u64 } else { save_name_match(e.name, lookup) }
+            if match_rank > 0u64 {
+                let candidate = save_candidate_path(full, lookup)
+                if !candidate.is_empty() {
+                    save_add_candidate(mut out, candidate, match_rank, false, next_depth)
+                }
+                continue
+            }
+            if next_depth < max_depth && !save_skip_dir_name(e.name) && queue.len() < SAVE_WALK_MAX_DIRS {
+                queue.push(SaveWalkItem { path: full, depth: next_depth })
+            }
+        }
+    }
+}
+
+priv fn save_collect_game_saves(mut out: Vec<SaveCandidate>, install_raw: str, lookup: SaveLookup)
+    needs { std.sys.Fs } {
+    let install = save_clean_path(install_raw)
+    if install.is_empty() || install == lookup.home || !save_is_dir(install) { return }
+    if source_protected(install) || save_candidate_bad_name(base_name(install)) || save_skip_dir_name(base_name(install)) { return }
+    let queue: Vec<SaveWalkItem> = [SaveWalkItem { path: install.clone(), depth: 0u64 }]
+    let next = 0u64
+    let dirs_seen = 0u64
+    while next < queue.len() {
+        if dirs_seen >= SAVE_GAME_WALK_MAX_DIRS { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        dirs_seen += 1u64
+        if !save_is_dir(current) { continue }
+        let entries = std.sys.Fs.list(current) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        for e in entries {
+            if !(e.kind is std.sys.FileKind.Dir) { continue }
+            if !save_visible_name(e.name) { continue }
+            let full = std.path.normalize(std.path.join(current, e.name))
+            if !source_within(full, install) || full == install { continue }
+            let next_depth = depth + 1u64
+            if save_clearly_save_folder(e.name) {
+                if !save_name_conflicts(e.name, 0u64, lookup) {
+                    let candidate = save_candidate_path(full, lookup)
+                    if !candidate.is_empty() {
+                        save_add_candidate(mut out, candidate, 0u64, true, next_depth)
+                    }
+                }
+                continue
+            }
+            if next_depth < SAVE_GAME_MAX_DEPTH && !save_skip_dir_name(e.name) && queue.len() < SAVE_GAME_WALK_MAX_DIRS {
+                queue.push(SaveWalkItem { path: full, depth: next_depth })
+            }
+        }
+    }
+}
+
+priv fn save_push_unique_dir(mut out: Vec<str>, raw: str, limit: u64) needs { std.sys.Fs } {
+    if out.len() >= limit { return }
+    let path = save_clean_path(raw)
+    if path.is_empty() || out.contains(path) || !save_is_dir(path) { return }
+    out.push(path)
+}
+
+priv fn save_safe_file(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || path.len() > 4096u64 || has_nul(path) || source_has_control(path) || !std.path.is_abs(path) { return false }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    st.kind is std.sys.FileKind.File && st.len <= 4194304u64
+}
+
+priv fn save_steam_prefixes(appid: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    if !source_is_digits(appid) { return out }
+    let roots: Vec<str> = []
+    let home = source_home()
+    if !home.is_empty() {
+        for root in source_steam_homes(home) {
+            let clean = save_clean_path(root)
+            if !clean.is_empty() && !roots.contains(clean) { roots.push(clean) }
+        }
+    }
+    let data = source_xdg_data()
+    if !data.is_empty() {
+        let clean = save_clean_path(std.path.join(data, "Steam"))
+        if !clean.is_empty() && !roots.contains(clean) { roots.push(clean) }
+    }
+    let apps_dirs: Vec<str> = []
+    for root in roots {
+        if !save_is_dir(root) { continue }
+        let apps = save_clean_path(std.path.join(root, "steamapps"))
+        if !apps.is_empty() && save_is_dir(apps) && !apps_dirs.contains(apps) { apps_dirs.push(apps) }
+    }
+    let index = 0u64
+    while index < apps_dirs.len() && apps_dirs.len() < SAVE_STEAM_MAX_DIRS {
+        let apps = apps_dirs[index].clone()
+        index += 1u64
+        let compat = save_clean_path(std.path.join(std.path.join(std.path.join(apps, "compatdata"), appid), "pfx"))
+        if !compat.is_empty() && save_is_dir(compat) && !out.contains(compat) { out.push(compat) }
+        let libraries = std.path.join(apps, "libraryfolders.vdf")
+        if !save_safe_file(libraries) { continue }
+        let text = source_read_text(libraries)
+        if text.is_empty() { continue }
+        for raw in source_vdf_paths(text) {
+            let library = save_clean_path(raw)
+            if library.is_empty() { continue }
+            let next_apps = save_clean_path(std.path.join(library, "steamapps"))
+            if !next_apps.is_empty() && save_is_dir(next_apps) && !apps_dirs.contains(next_apps) && apps_dirs.len() < SAVE_STEAM_MAX_DIRS {
+                apps_dirs.push(next_apps)
+            }
+        }
+    }
+    out
+}
+
+priv fn save_add_root(mut out: Vec<SaveRoot>, raw: str, max_depth: u64, recent: bool) {
+    let path = save_clean_path(raw)
+    if path.is_empty() { return }
+    for item in out {
+        if item.path == path { return }
+    }
+    out.push(SaveRoot { path, max_depth, recent })
+}
+
+priv fn save_named_root(raw: str, home: str) -> SaveNamedRoot needs { std.sys.Fs } {
+    let path = save_clean_path(raw)
+    if path.is_empty() || home.is_empty() { return SaveNamedRoot { path: "", linked: true } }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return SaveNamedRoot { path: "", linked: true },
+    }
+    if st.kind is std.sys.FileKind.Dir {
+        let resolved = std.sys.Fs.resolve(path) catch {
+            std.sys.IoError { .. } => return SaveNamedRoot { path: "", linked: true },
+        }
+        let real = save_clean_path(resolved)
+        if real == path { return SaveNamedRoot { path, linked: false } }
+        return SaveNamedRoot { path: "", linked: true }
+    }
+    if !(st.kind is std.sys.FileKind.Symlink) { return SaveNamedRoot { path: "", linked: true } }
+    let resolved = std.sys.Fs.resolve(path) catch {
+        std.sys.IoError { .. } => return SaveNamedRoot { path: "", linked: true },
+    }
+    let real = save_clean_path(resolved)
+    if real.is_empty() { return SaveNamedRoot { path: "", linked: true } }
+    let home_resolved = std.sys.Fs.resolve(home) catch {
+        std.sys.IoError { .. } => home.clone(),
+    }
+    let real_home = save_clean_path(home_resolved)
+    if real_home.is_empty() || real == real_home || !source_within(real, real_home) { return SaveNamedRoot { path: "", linked: true } }
+    let rst = std.sys.Fs.lstat(real) catch {
+        std.sys.IoError { .. } => return SaveNamedRoot { path: "", linked: true },
+    }
+    if !(rst.kind is std.sys.FileKind.Dir) { return SaveNamedRoot { path: "", linked: true } }
+    SaveNamedRoot { path: real, linked: true }
+}
+
+priv fn save_prefix_roots(prefix_raw: str, home: str) -> Vec<SaveRoot> needs { std.sys.Fs } {
+    let out: Vec<SaveRoot> = []
+    let prefix = save_clean_path(prefix_raw)
+    if prefix.is_empty() || !save_is_dir(prefix) { return out }
+    let drive = save_clean_path(std.path.join(prefix, "drive_c"))
+    if drive.is_empty() || !save_is_dir(drive) { return out }
+    let users = save_clean_path(std.path.join(drive, "users"))
+    if users.is_empty() || !save_is_dir(users) { return out }
+    let entries = std.sys.Fs.list(users) catch {
+        std.sys.IoError { .. } => return out,
+    }
+    for e in entries {
+        if !(e.kind is std.sys.FileKind.Dir) { continue }
+        if !save_visible_name(e.name) { continue }
+        let user_key = save_key(e.name)
+        if user_key == "public" || user_key == "default" || user_key == "defaultuser" || user_key == "allusers" { continue }
+        let user = save_clean_path(std.path.join(users, e.name))
+        if user.is_empty() || !save_is_dir(user) { continue }
+        for rel in ["Documents", "Saved Games", "AppData/Roaming", "AppData/Local", "AppData/LocalLow"] {
+            let root = save_named_root(std.path.join(user, rel), home)
+            if !root.path.is_empty() { save_add_root(mut out, root.path, SAVE_WINDOWS_MAX_DEPTH, !root.linked) }
+        }
+        let my_games = save_named_root(std.path.join(std.path.join(user, "Documents"), "My Games"), home)
+        if !my_games.path.is_empty() { save_add_root(mut out, my_games.path, SAVE_WINDOWS_MAX_DEPTH, !my_games.linked) }
+    }
+    out
+}
+
+priv fn save_collect_recent(mut out: Vec<SaveCandidate>, root_raw: str, max_depth: u64, lookup: SaveLookup, last_played: u64, mut budget: u64)
+    needs { std.sys.Fs } {
+    if last_played == 0u64 || budget == 0u64 { return }
+    let root = save_clean_path(root_raw)
+    if root.is_empty() || !save_is_dir(root) { return }
+    let queue: Vec<SaveWalkItem> = [SaveWalkItem { path: root.clone(), depth: 0u64 }]
+    let next = 0u64
+    let dirs_seen = 0u64
+    while next < queue.len() {
+        if dirs_seen >= SAVE_WALK_MAX_DIRS || budget == 0u64 { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        dirs_seen += 1u64
+        if !save_is_dir(current) { continue }
+        let entries = std.sys.Fs.list(current) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        let changed = false
+        for e in entries {
+            if budget == 0u64 { break }
+            if e.kind is std.sys.FileKind.Symlink || e.kind is std.sys.FileKind.Other { continue }
+            if !save_visible_name(e.name) { continue }
+            let full = std.path.normalize(std.path.join(current, e.name))
+            if !source_within(full, root) || full == root { continue }
+            let next_depth = depth + 1u64
+            if e.kind is std.sys.FileKind.Dir {
+                if next_depth <= max_depth && !save_skip_dir_name(e.name) && queue.len() < SAVE_WALK_MAX_DIRS {
+                    queue.push(SaveWalkItem { path: full, depth: next_depth })
+                }
+            } else if e.kind is std.sys.FileKind.File && !changed {
+                let st = std.sys.Fs.lstat(full) catch {
+                    std.sys.IoError { .. } => continue,
+                }
+                budget -= 1u64
+                if st.kind is std.sys.FileKind.File && save_time_recent(st.modified.ns, last_played) { changed = true }
+            }
+        }
+        if changed && depth > 0u64 {
+            let name = base_name(current)
+            if !save_candidate_bad_name(name) && !save_name_conflicts(name, 0u64, lookup) {
+                let candidate = save_candidate_path(current, lookup)
+                if !candidate.is_empty() {
+                    save_add_candidate(mut out, candidate, 0u64, false, depth)
+                }
+            }
+        }
+    }
+}
+
+priv fn save_scan_prefix(mut out: Vec<SaveCandidate>, prefix_raw: str, lookup: SaveLookup, private: bool, last_played: u64)
+    needs { std.sys.Fs } {
+    let roots = save_prefix_roots(prefix_raw, lookup.home)
+    for root in roots {
+        save_collect_named(mut out, root.path, lookup, root.max_depth)
+    }
+    if private && last_played > 0u64 {
+        let recent_budget = SAVE_CHANGED_SCAN_ENTRIES
+        for root in roots {
+            if root.recent {
+                save_collect_recent(mut out, root.path, root.max_depth + SAVE_WINDOWS_FALLBACK_EXTRA_DEPTH, lookup, last_played, mut recent_budget)
+            }
+        }
+    }
+}
+
+priv fn save_time_recent(mtime_ns: i64, last_played: u64) -> bool {
+    if last_played == 0u64 || mtime_ns <= 0i64 { return false }
+    let seconds = std.num.min(last_played, 9000000000u64).to_i64()
+    let played_ns = seconds * 1000000000i64
+    let earliest = played_ns - SAVE_CHANGED_BEFORE_NS
+    let latest = played_ns + SAVE_CHANGED_AFTER_NS
+    mtime_ns >= earliest && mtime_ns <= latest
+}
+
+priv fn save_folder_changed(path: str, last_played: u64, mut budget: u64) -> bool needs { std.sys.Fs } {
+    if last_played == 0u64 || budget == 0u64 { return false }
+    let root_st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return false,
+    }
+    if !(root_st.kind is std.sys.FileKind.Dir) { return false }
+    let left = std.num.min(budget, SAVE_CHANGED_PER_FOLDER)
+    budget -= 1u64
+    let remaining = left - 1u64
+    let queue: Vec<SaveWalkItem> = [SaveWalkItem { path: path.clone(), depth: 0u64 }]
+    let next = 0u64
+    let dirs_seen = 1u64
+    while next < queue.len() {
+        if remaining == 0u64 || dirs_seen >= SAVE_CHANGED_SCAN_DIRS { break }
+        let current = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1u64
+        let entries = std.sys.Fs.list(current) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        for e in entries {
+            if remaining == 0u64 { break }
+            if e.kind is std.sys.FileKind.Symlink || e.kind is std.sys.FileKind.Other { continue }
+            if !save_visible_name(e.name) { continue }
+            let full = std.path.join(current, e.name)
+            let st = std.sys.Fs.lstat(full) catch {
+                std.sys.IoError { .. } => continue,
+            }
+            remaining -= 1u64
+            budget -= 1u64
+            if st.kind is std.sys.FileKind.Symlink || st.kind is std.sys.FileKind.Other { continue }
+            if st.kind is std.sys.FileKind.File && save_time_recent(st.modified.ns, last_played) { return true }
+            if st.kind is std.sys.FileKind.Dir && depth < SAVE_CHANGED_SCAN_DEPTH && dirs_seen < SAVE_CHANGED_SCAN_DIRS {
+                queue.push(SaveWalkItem { path: full, depth: depth + 1u64 })
+                dirs_seen += 1u64
+            }
+        }
+    }
+    false
+}
+
+priv fn save_prefix_is_private(storage: Storage, games: Vec<Game>, idx: u64, game: Game, prefix_raw: str) -> bool {
+    let prefix = save_clean_path(prefix_raw)
+    if prefix.is_empty() { return false }
+    let default_prefix = save_clean_path(storage.prefix)
+    if !default_prefix.is_empty() && prefix == default_prefix { return false }
+    for i in 0..games.len() {
+        if i == idx { continue }
+        let other = games[i]
+        let other_prefix = save_clean_path(other.prefix)
+        if !other_prefix.is_empty() && other_prefix == prefix { return false }
+        if ascii_equals(game.source, "Steam") && ascii_equals(other.source, "Steam") && source_is_digits(game.appid) && other.appid == game.appid { return false }
+    }
+    true
+}
+
+priv fn save_suggestions(storage: Storage, games: Vec<Game>, idx: u64) -> Vec<SaveSuggestion>
+    needs { std.sys.Env, std.sys.Fs } {
+    let game = games[idx].clone()
+    let home = source_home()
+    let title = save_title_variants(game.title)
+    let others: Vec<SaveTitle> = []
+    for i in 0..games.len() {
+        if i != idx {
+            others.push(save_title_variants(games[i].title))
+        }
+    }
+    let lookup = SaveLookup { title, others, home, game_path: game.path.clone() }
+    let candidates: Vec<SaveCandidate> = []
+    let windows = is_windows_path(game.path) || !game.prefix.is_empty()
+    if windows {
+        let prefixes: Vec<str> = []
+        if !game.prefix.is_empty() {
+            save_push_unique_dir(mut prefixes, game.prefix, SAVE_STEAM_MAX_DIRS)
+        } else {
+            save_push_unique_dir(mut prefixes, storage.prefix, SAVE_STEAM_MAX_DIRS)
+        }
+        if ascii_equals(game.source, "Steam") && source_is_digits(game.appid) {
+            for prefix in save_steam_prefixes(game.appid) {
+                if !prefixes.contains(prefix.clone()) { prefixes.push(prefix.clone()) }
+            }
+            let own = source_steam_prefix(game.appid)
+            if !own.is_empty() && !prefixes.contains(own) && save_is_dir(own) { prefixes.push(own) }
+        }
+        for prefix in prefixes {
+            let private = save_prefix_is_private(storage, games, idx, game, prefix)
+            save_scan_prefix(mut candidates, prefix, lookup, private, game.last_played)
+        }
+    } else {
+        let data = source_xdg_data()
+        let config = source_xdg_config()
+        save_collect_named(mut candidates, data, lookup, SAVE_NAMED_MAX_DEPTH)
+        save_collect_named(mut candidates, config, lookup, SAVE_NAMED_MAX_DEPTH)
+    }
+    let install = discovery_install_dir("/", parent_dir(game.path))
+    save_collect_game_saves(mut candidates, install, lookup)
+    let ranked: Vec<SaveRanked> = []
+    let budget = SAVE_CHANGED_SCAN_ENTRIES
+    for candidate in candidates {
+        let changed = save_folder_changed(candidate.path, game.last_played, mut budget)
+        if candidate.match_rank == 1u64 && !changed { continue }
+        let match_score = if candidate.match_rank == 2u64 { 100u64 } else if candidate.match_rank == 1u64 { 40u64 } else { 0u64 }
+        let score = match_score
+            + (if changed { 10u64 } else { 0u64 })
+            + (if candidate.in_game { 20u64 } else { 0u64 })
+        ranked.push(SaveRanked { path: candidate.path.clone(), changed, score, depth: candidate.depth })
+    }
+    ranked.sort_by { a, b =>
+        let order = b.score.cmp(a.score)
+        if order is .Equal {
+            let depth_order = a.depth.cmp(b.depth)
+            if depth_order is .Equal { a.path.cmp(b.path) } else { depth_order }
+        } else { order }
+    }
+    let out: Vec<SaveSuggestion> = []
+    for i in 0..ranked.len() {
+        if out.len() >= SAVE_SUGGEST_LIMIT { break }
+        out.push(SaveSuggestion { path: ranked[i].path.clone(), changed: ranked[i].changed })
+    }
+    out
+}
+
+pub fn save_suggest_cli(args: Vec<str>) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { EngineError } {
+    if args.is_empty() || args[0] != "save-suggest" { return false }
+    if args.len() != 2u64 { fail EngineError { text: "Usage: save-suggest GAME_ID" } }
+    let storage = storage_paths()?
+    let games = load_games(storage)?
+    let idx = require_game(games, args[1])?
+    let suggestions = save_suggestions(storage, games, idx)
+    write_json(suggestions)?
+    true
+}

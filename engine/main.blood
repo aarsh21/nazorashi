@@ -1110,6 +1110,7 @@ priv fn dispatch(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Proces
     if location_cli(args)? { return }
     if runtime_cli(args)? { return }
     if library_cli(args)? { return }
+    if save_suggest_cli(args)? { return }
     if recipe_cli(args)? { return }
     if setup_note_cli(args)? { return }
     if args[0] == "runner-install" {

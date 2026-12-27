@@ -1,0 +1,723 @@
+namespace engine
+
+const SS_PLAYED_SEC: u64 = 1700000000u64
+const SS_PLAYED_NS: i64 = 1700000000000000000
+const SS_OLD_NS: i64 = 1600000000000000000
+const SS_LATE_NS: i64 = 1700000300000000000
+
+priv fn ss_clear() needs { std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+}
+
+priv fn ss_write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(parent_dir(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn ss_mtime(path: str, ns: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.set_times(path, std.sys.FileTime.Omit, std.sys.FileTime.At { value: std.time.Timestamp { ns: ns } })?
+}
+
+priv fn ss_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path)?
+}
+
+priv fn ss_seed(data: str, games: Vec<Game>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.path.join(data, "nazorashi")
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write(std.path.join(root, "library.json"), std.bytes.of_str(std.json.encode(games)))?
+}
+
+priv fn ss_game(id: str, title: str, path: str, prefix: str, last_played: u64, source: str, appid: str) -> Game {
+    Game {
+        id: id.clone()
+        title: title.clone()
+        path: path.clone()
+        prefix: prefix.clone()
+        favorite: false
+        last_played
+        play_seconds: 0u64
+        cover: ""
+        source: source.clone()
+        appid: appid.clone()
+    }
+}
+
+priv fn ss_suggestion(id: str) -> Vec<SaveSuggestion>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Stdio.CaptureControl } fails { EngineError } {
+    ss_clear()
+    let code = run_cli(["save-suggest", id.clone()])
+    if code != 0u8 { fail EngineError { text: "save-suggest exited with code $code" } }
+    let text = std.sys.Stdio.Capture.stdout_text() catch {
+        std.Malformed { .. } => fail EngineError { text: "Cannot read the suggestion output." },
+    }
+    std.json.decode<Vec<SaveSuggestion>>(text) catch {
+        std.json.Bad { .. } => fail EngineError { text: "The suggestion output is not JSON." },
+    }
+}
+
+test "save suggestions rank a recent folder above an older title match and ignore another game in a shared prefix" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-windows")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let user = std.path.join(prefix, "drive_c/users/steamuser")
+        let old_dir = std.path.join(user, "Documents/My Games/Harbor Lights")
+        let old_file = std.path.join(old_dir, "old.sav")
+        ss_write(old_file, "old")?
+        ss_mtime(old_file, SS_OLD_NS)?
+        let recent_dir = std.path.join(user, "AppData/Local/Harbor Lights")
+        let recent_file = std.path.join(recent_dir, "recent.sav")
+        ss_write(recent_file, "recent")?
+        ss_mtime(recent_file, SS_PLAYED_NS)?
+        let other_file = std.path.join(user, "Documents/My Games/Other Game/recent.sav")
+        ss_write(other_file, "other")?
+        ss_mtime(other_file, SS_PLAYED_NS)?
+
+        let outside_dir = std.path.join(home, "outside/Harbor Lights")
+        let outside_file = std.path.join(outside_dir, "secret.sav")
+        ss_write(outside_file, "secret")?
+        ss_mtime(outside_file, SS_LATE_NS)?
+        let link = std.path.join(user, "Documents/Harbor Lights")
+        std.sys.Fs.make_dir_all(parent_dir(link))?
+        std.sys.Fs.symlink(outside_dir, link)?
+
+        let game_exe = std.path.join(home, "Games/Harbor Lights/HarborLights.exe")
+        ss_write(game_exe, "exe")?
+        let other_exe = std.path.join(home, "Games/Other Game/OtherGame.exe")
+        ss_write(other_exe, "exe")?
+        ss_seed(data, [
+            ss_game("harbor", "Harbor Lights", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("other", "Other Game", other_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        let got = ss_suggestion("harbor")?
+        assert got.len() == 2u64
+        assert got[0].path == recent_dir && got[0].changed
+        assert got[1].path == old_dir && !got[1].changed
+        assert !got[0].path.contains("Other Game")
+        assert !got[1].path.contains("secret")
+    }
+}
+
+test "save suggestions find a Steam game's Proton prefix through library folders" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-steam")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let library = std.path.join(home, "SteamLibrary")
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"$library\"\n\t}\n}\n"
+        ss_write(std.path.join(home, ".local/share/Steam/steamapps/libraryfolders.vdf"), vdf)?
+        let save_dir = std.path.join(library, "steamapps/compatdata/480/pfx/drive_c/users/steamuser/Documents/My Game")
+        let save_file = std.path.join(save_dir, "save.sav")
+        ss_write(save_file, "save")?
+        ss_mtime(save_file, SS_LATE_NS)?
+        let game_exe = std.path.join(library, "steamapps/common/My Game/MyGame.exe")
+        let own_prefix = std.path.join(data, "nazorashi/prefixes/steam-480")
+        ss_seed(data, [ss_game("steam", "My Game", game_exe, own_prefix, SS_PLAYED_SEC, "Steam", "480")])?
+
+        let got = ss_suggestion("steam")?
+        assert got == [SaveSuggestion { path: save_dir, changed: true }]
+    }
+}
+
+test "save suggestions cover Linux XDG folders and named save folders in the game folder" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-linux")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "custom-data")
+        let config = std.path.join(home, "custom-config")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", config)
+        let game_dir = std.path.join(home, "Games/Moon Garden")
+        let game_exe = std.path.join(game_dir, "bin/MoonGarden.x86_64")
+        ss_write(game_exe, "#!/bin/sh\n")?
+        let data_dir = std.path.join(data, "Moon Garden")
+        let data_file = std.path.join(data_dir, "save.sav")
+        ss_write(data_file, "save")?
+        ss_mtime(data_file, SS_PLAYED_NS)?
+        let config_dir = std.path.join(config, "Moon Garden")
+        let config_file = std.path.join(config_dir, "settings.ini")
+        ss_write(config_file, "settings")?
+        ss_mtime(config_file, SS_OLD_NS)?
+        let saves_dir = std.path.join(game_dir, "saves")
+        let saves_file = std.path.join(saves_dir, "autosave.sav")
+        ss_write(saves_file, "save")?
+        ss_mtime(saves_file, SS_OLD_NS)?
+        let nested_dir = std.path.join(game_dir, "data/SaveData")
+        let nested_file = std.path.join(nested_dir, "manual.sav")
+        ss_write(nested_file, "save")?
+        ss_mtime(nested_file, SS_OLD_NS)?
+        let default_dir = std.path.join(home, ".local/share/Moon Garden")
+        let default_file = std.path.join(default_dir, "ignored.sav")
+        ss_write(default_file, "ignored")?
+        ss_mtime(default_file, SS_PLAYED_NS)?
+        let cache_file = std.path.join(data, "Cache/Moon Garden/save.sav")
+        ss_write(cache_file, "cache")?
+        ss_mtime(cache_file, SS_PLAYED_NS)?
+
+        ss_seed(data, [ss_game("moon", "Moon Garden", game_exe, "", SS_PLAYED_SEC, "", "")])?
+        let got = ss_suggestion("moon")?
+        assert got.len() == 3u64
+        assert got[0] == SaveSuggestion { path: data_dir, changed: true }
+        assert got[1] == SaveSuggestion { path: config_dir, changed: false }
+        assert got[2] == SaveSuggestion { path: saves_dir, changed: false }
+        for item in got {
+            assert item.path != default_dir && item.path != nested_dir && item.path != cache_file
+        }
+    }
+}
+
+test "save suggestions ignore wrong places, links outside and an empty library result" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-wrong")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let user = std.path.join(prefix, "drive_c/users/steamuser")
+        let wrong_dirs = [
+            std.path.join(prefix, "drive_c/windows/Harbor Lights"),
+            std.path.join(user, "Documents/Cache/Harbor Lights"),
+            std.path.join(user, "Documents/Logs/Harbor Lights"),
+            std.path.join(user, "Documents/Crash Reports/Harbor Lights"),
+            std.path.join(user, "Documents/ShaderCache/Harbor Lights"),
+            std.path.join(user, "AppData/Local/Temp/Harbor Lights"),
+            std.path.join(user, "AppData/Local/D3DSCache/Harbor Lights"),
+            std.path.join(user, "AppData/Roaming/Microsoft/Harbor Lights"),
+        ]
+        for dir in wrong_dirs {
+            let file = std.path.join(dir, "save.sav")
+            ss_write(file, "x")?
+            ss_mtime(file, SS_LATE_NS)?
+        }
+        let outside_dir = std.path.join(home, "outside/Harbor Lights")
+        let outside_file = std.path.join(outside_dir, "save.sav")
+        ss_write(outside_file, "x")?
+        ss_mtime(outside_file, SS_LATE_NS)?
+        let link = std.path.join(user, "Saved Games/Harbor Lights")
+        std.sys.Fs.make_dir_all(parent_dir(link))?
+        std.sys.Fs.symlink(outside_dir, link)?
+        ss_write(std.path.join(user, "Documents/save.sav"), "file")?
+        std.sys.Fs.make_dir_all(std.path.join(user, "Documents/My Games"))?
+        let game_exe = std.path.join(home, "Games/Harbor Lights/HarborLights.exe")
+        ss_write(game_exe, "exe")?
+        let shared_exe = std.path.join(home, "Games/Documents/Documents.exe")
+        ss_write(shared_exe, "exe")?
+        ss_write(std.path.join(user, "Documents/Documents/save.sav"), "x")?
+
+        let linux_data = std.path.join(data, "Trapped Game")
+        let trapped_exe = std.path.join(home, "Games/Trapped Game/Trapped.exe")
+        ss_write(trapped_exe, "exe")?
+        let trapped_outside = std.path.join(home, "outside/Trapped Game")
+        ss_write(std.path.join(trapped_outside, "save.sav"), "x")?
+        std.sys.Fs.make_dir_all(data)?
+        std.sys.Fs.symlink(trapped_outside, linux_data)?
+        ss_seed(data, [
+            ss_game("harbor", "Harbor Lights", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("shared", "Documents", shared_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("trapped", "Trapped Game", trapped_exe, "", SS_PLAYED_SEC, "", ""),
+        ])?
+
+        assert ss_suggestion("harbor")?.is_empty()
+        assert ss_suggestion("shared")?.is_empty()
+        assert ss_suggestion("trapped")?.is_empty()
+        ss_clear()
+        assert run_cli(["save-suggest", "missing"]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert !std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        ss_clear()
+        assert run_cli(["save-suggest"]) != 0u8
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+
+        let empty_game = std.path.join(home, "Games/Quiet Game/Quiet.exe")
+        ss_write(empty_game, "exe")?
+        ss_seed(data, [ss_game("quiet", "Quiet Game", empty_game, "", SS_PLAYED_SEC, "", "")])?
+        assert ss_suggestion("quiet")?.is_empty()
+    }
+}
+
+test "save suggestions stay bounded in folders with many files" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-many")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let save_dir = std.path.join(data, "Large Game")
+        std.sys.Fs.make_dir_all(save_dir)?
+        for i in 0..3000u64 {
+            std.sys.Fs.write(std.path.join(save_dir, "slot-$i.dat"), std.bytes.of_str("x"))?
+        }
+        let game_exe = std.path.join(home, "Games/Large Game/LargeGame.x86_64")
+        ss_write(game_exe, "x")?
+        ss_seed(data, [ss_game("large", "Large Game", game_exe, "", 0u64, "", "")])?
+        let got = ss_suggestion("large")?
+        assert got == [SaveSuggestion { path: save_dir, changed: false }]
+    }
+}
+
+test "save suggestions follow named Windows links into home and refuse other links" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-links")?
+        defer { td.close_quiet() }
+        let home = std.path.join(td.path(), "player")
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let user = std.path.join(prefix, "drive_c/users/steamuser")
+        let real_docs = std.path.join(home, "Documents")
+        let docs_save = std.path.join(real_docs, "My Games/Harbor Lights")
+        let docs_file = std.path.join(docs_save, "save.sav")
+        ss_write(docs_file, "save")?
+        ss_mtime(docs_file, SS_PLAYED_NS)?
+        let real_saved = std.path.join(home, "Real Saved")
+        let saved_save = std.path.join(real_saved, "Harbor Lights")
+        let saved_file = std.path.join(saved_save, "save.sav")
+        ss_write(saved_file, "save")?
+        ss_mtime(saved_file, SS_LATE_NS)?
+        let real_low = std.path.join(home, "Real LocalLow")
+        let low_save = std.path.join(real_low, "Harbor Lights")
+        let low_file = std.path.join(low_save, "save.sav")
+        ss_write(low_file, "save")?
+        ss_mtime(low_file, SS_PLAYED_NS)?
+        ss_dir(user)?
+        ss_dir(std.path.join(user, "AppData"))?
+        std.sys.Fs.symlink(real_docs, std.path.join(user, "Documents"))?
+        std.sys.Fs.symlink(real_saved, std.path.join(user, "Saved Games"))?
+        std.sys.Fs.symlink(real_low, std.path.join(user, "AppData/LocalLow"))?
+
+        let outside = std.path.join(td.path(), "outside")
+        let outside_save = std.path.join(outside, "Harbor Lights")
+        let outside_file = std.path.join(outside_save, "save.sav")
+        ss_write(outside_file, "outside")?
+        ss_mtime(outside_file, SS_LATE_NS)?
+        std.sys.Fs.symlink(outside, std.path.join(real_docs, "Harbor Lights"))?
+
+        let bad_prefix = std.path.join(home, "bad-prefix")
+        let bad_user = std.path.join(bad_prefix, "drive_c/users/steamuser")
+        ss_dir(bad_user)?
+        let leaky_save = std.path.join(outside, "Leaky Game")
+        let leaky_file = std.path.join(leaky_save, "save.sav")
+        ss_write(leaky_file, "leak")?
+        ss_mtime(leaky_file, SS_LATE_NS)?
+        std.sys.Fs.symlink(outside, std.path.join(bad_user, "Documents"))?
+
+        let harbor_exe = std.path.join(home, "Games/Harbor Lights/HarborLights.exe")
+        let leaky_exe = std.path.join(home, "Games/Leaky Game/LeakyGame.exe")
+        ss_write(harbor_exe, "exe")?
+        ss_write(leaky_exe, "exe")?
+        ss_seed(data, [
+            ss_game("harbor", "Harbor Lights", harbor_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("leaky", "Leaky Game", leaky_exe, bad_prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        let got = ss_suggestion("harbor")?
+        assert got.len() == 3u64
+        assert got.contains(SaveSuggestion { path: docs_save, changed: true })
+        assert got.contains(SaveSuggestion { path: saved_save, changed: true })
+        assert got.contains(SaveSuggestion { path: low_save, changed: true })
+        for item in got {
+            assert item.path != home
+            assert !item.path.contains("prefix/drive_c")
+            assert !item.path.contains("outside")
+        }
+        assert ss_suggestion("leaky")?.is_empty()
+    }
+}
+
+test "save suggestions match title main parts and editions below exact names" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-titles")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let docs = std.path.join(prefix, "drive_c/users/steamuser/Documents")
+        let exact_witcher = std.path.join(docs, "The Witcher 3: Wild Hunt")
+        let main_witcher = std.path.join(docs, "The Witcher 3")
+        ss_write(std.path.join(exact_witcher, "save.sav"), "old")?
+        ss_mtime(std.path.join(exact_witcher, "save.sav"), SS_OLD_NS)?
+        ss_write(std.path.join(main_witcher, "save.sav"), "new")?
+        ss_mtime(std.path.join(main_witcher, "save.sav"), SS_PLAYED_NS)?
+        let afterlight = std.path.join(docs, "Afterlight")
+        ss_write(std.path.join(afterlight, "save.sav"), "new")?
+        ss_mtime(std.path.join(afterlight, "save.sav"), SS_PLAYED_NS)?
+        let hades = std.path.join(docs, "Hades")
+        let hades2 = std.path.join(docs, "Hades II")
+        let portal = std.path.join(docs, "Portal")
+        let portal2 = std.path.join(docs, "Portal 2")
+        for dir in [hades.clone(), hades2.clone(), portal.clone(), portal2.clone()] {
+            ss_write(std.path.join(dir, "save.sav"), "new")?
+            ss_mtime(std.path.join(dir, "save.sav"), SS_PLAYED_NS)?
+        }
+        let game_exe = std.path.join(home, "Games/A Game/Game.exe")
+        ss_write(game_exe, "exe")?
+        let games: Vec<Game> = [
+            ss_game("witcher", "The Witcher 3: Wild Hunt", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("after_complete", "Afterlight – Complete Edition", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("after_version", "Afterlight v1.2", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("after_goty", "Afterlight GOTY", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("after_mark", "Afterlight™", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("hades", "Hades", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("hades2", "Hades II", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("portal", "Portal", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("portal2", "Portal 2", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ]
+        ss_seed(data, games)?
+
+        let witcher_got = ss_suggestion("witcher")?
+        assert witcher_got.len() == 2u64
+        assert witcher_got[0] == SaveSuggestion { path: exact_witcher, changed: false }
+        assert witcher_got[1] == SaveSuggestion { path: main_witcher, changed: true }
+        for id in ["after_complete", "after_version", "after_goty", "after_mark"] {
+            let got = ss_suggestion(id)?
+            assert got.len() == 1u64 && got[0].path == afterlight
+        }
+        assert ss_suggestion("hades")? == [SaveSuggestion { path: hades, changed: true }]
+        assert ss_suggestion("hades2")? == [SaveSuggestion { path: hades2, changed: true }]
+        assert ss_suggestion("portal")? == [SaveSuggestion { path: portal, changed: true }]
+        assert ss_suggestion("portal2")? == [SaveSuggestion { path: portal2, changed: true }]
+    }
+}
+
+test "save suggestions use changed folders in a game's own Windows prefix" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-own")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "own-prefix")
+        let user = std.path.join(prefix, "drive_c/users/steamuser")
+        let another = std.path.join(user, "Documents/Another Place")
+        ss_write(std.path.join(another, "slot1.sav"), "new")?
+        ss_mtime(std.path.join(another, "slot1.sav"), SS_PLAYED_NS)?
+        let old = std.path.join(user, "Documents/Old Place")
+        ss_write(std.path.join(old, "slot1.sav"), "old")?
+        ss_mtime(std.path.join(old, "slot1.sav"), SS_OLD_NS)?
+        let hl2d = std.path.join(user, "AppData/LocalLow/Tiny Studio/HL2D")
+        ss_write(std.path.join(hl2d, "slot1.sav"), "new")?
+        ss_mtime(std.path.join(hl2d, "slot1.sav"), SS_PLAYED_NS)?
+        for dir in [
+            "AppData/Local/Cache/Noisy", "AppData/Local/Logs/Noisy", "AppData/Local/Crash Reports/Noisy",
+            "AppData/Local/ShaderCache/Noisy", "AppData/Local/Microsoft/Windows/Noisy", "Documents/Cache/Noisy",
+        ] {
+            let file = std.path.join(std.path.join(user, dir), "slot1.sav")
+            ss_write(file, "noise")?
+            ss_mtime(file, SS_PLAYED_NS)?
+        }
+        let game_exe = std.path.join(home, "Games/Mystery/game.exe")
+        ss_write(game_exe, "exe")?
+        ss_seed(data, [ss_game("mystery", "Mystery Game", game_exe, prefix, SS_PLAYED_SEC, "", "")])?
+
+        let got = ss_suggestion("mystery")?
+        assert got.len() == 2u64
+        assert got[0] == SaveSuggestion { path: another, changed: true }
+        assert got[1] == SaveSuggestion { path: hl2d, changed: true }
+
+        let other_exe = std.path.join(home, "Games/Other/game.exe")
+        ss_write(other_exe, "exe")?
+        ss_seed(data, [
+            ss_game("mystery", "Mystery Game", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("other", "Other Game", other_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+        assert ss_suggestion("mystery")?.is_empty()
+    }
+}
+
+test "save suggestions skip recency fallback in shared and default Windows prefixes" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-default")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let shared = std.path.join(home, "shared-prefix")
+        let shared_file = std.path.join(shared, "drive_c/users/steamuser/AppData/LocalLow/Studio/Shared/slot1.sav")
+        ss_write(shared_file, "new")?
+        ss_mtime(shared_file, SS_PLAYED_NS)?
+        let default_prefix = std.path.join(data, "nazorashi/wineprefix")
+        let default_file = std.path.join(default_prefix, "drive_c/users/steamuser/AppData/LocalLow/Studio/Default/slot1.sav")
+        ss_write(default_file, "new")?
+        ss_mtime(default_file, SS_PLAYED_NS)?
+        let exe = std.path.join(home, "Games/Unknown/game.exe")
+        ss_write(exe, "exe")?
+        ss_seed(data, [
+            ss_game("one", "Game One", exe, shared, SS_PLAYED_SEC, "", ""),
+            ss_game("two", "Game Two", exe, shared, SS_PLAYED_SEC, "", ""),
+            ss_game("default", "Game Default", exe, "", SS_PLAYED_SEC, "", ""),
+        ])?
+        assert ss_suggestion("one")?.is_empty()
+        assert ss_suggestion("default")?.is_empty()
+    }
+}
+
+test "save suggestions find save-named folders next to a Windows program" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-program")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let game_exe = std.path.join(home, "Games/Quiet/game.exe")
+        let saves = std.path.join(home, "Games/Quiet/Saves")
+        let save_file = std.path.join(saves, "slot1.sav")
+        ss_write(game_exe, "exe")?
+        ss_write(save_file, "new")?
+        ss_mtime(save_file, SS_PLAYED_NS)?
+        ss_seed(data, [ss_game("quiet", "Quiet", game_exe, "", SS_PLAYED_SEC, "", "")])?
+        let got = ss_suggestion("quiet")?
+        assert got == [SaveSuggestion { path: saves, changed: true }]
+    }
+}
+
+test "save suggestions keep folder subtitles while dropping editions and versions" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-subtitle")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let docs = std.path.join(prefix, "drive_c/users/steamuser/Documents")
+        let asylum = std.path.join(docs, "Batman - Arkham Asylum")
+        let goty = std.path.join(docs, "Batman: Arkham City - GOTY")
+        let version = std.path.join(docs, "Batman: Arkham City v1.5")
+        for dir in [asylum.clone(), goty.clone(), version.clone()] {
+            let file = std.path.join(dir, "save.sav")
+            ss_write(file, "save")?
+            ss_mtime(file, SS_PLAYED_NS)?
+        }
+        let game_exe = std.path.join(home, "Games/Batman/Batman.exe")
+        let other_exe = std.path.join(home, "Games/Zzz/Zzz.exe")
+        ss_write(game_exe, "exe")?
+        ss_write(other_exe, "exe")?
+        ss_seed(data, [
+            ss_game("batman", "Batman: Arkham City", game_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("zzz", "Zzz", other_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        let got = ss_suggestion("batman")?
+        assert got.len() == 2u64
+        assert got.contains(SaveSuggestion { path: goty.clone(), changed: true })
+        assert got.contains(SaveSuggestion { path: version.clone(), changed: true })
+        for item in got {
+            assert item.path != asylum
+        }
+    }
+}
+
+test "save suggestions do not give a folder to a game another library title matches better" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-other-match")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let folder = std.path.join(prefix, "drive_c/users/steamuser/Documents/Fallout")
+        let save = std.path.join(folder, "save.sav")
+        ss_write(save, "save")?
+        ss_mtime(save, SS_PLAYED_NS)?
+        let vegas_exe = std.path.join(home, "Games/Vegas/Vegas.exe")
+        let fallout_exe = std.path.join(home, "Games/Fallout/Fallout.exe")
+        ss_write(vegas_exe, "exe")?
+        ss_write(fallout_exe, "exe")?
+        ss_seed(data, [
+            ss_game("vegas", "Fallout: New Vegas", vegas_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("fallout", "Fallout", fallout_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        assert ss_suggestion("vegas")?.is_empty()
+        assert ss_suggestion("fallout")? == [SaveSuggestion { path: folder, changed: true }]
+    }
+}
+
+test "save suggestions reject a recent unrelated folder named for another library game" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-recent-other")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let other_prefix = std.path.join(home, "other-prefix")
+        let folder = std.path.join(prefix, "drive_c/users/steamuser/Documents/Tax Letters")
+        let save = std.path.join(folder, "save.sav")
+        ss_write(save, "save")?
+        ss_mtime(save, SS_PLAYED_NS)?
+        let quiet_exe = std.path.join(home, "Games/Quiet/Quiet.exe")
+        let tax_exe = std.path.join(home, "Games/Tax/Tax.exe")
+        ss_write(quiet_exe, "exe")?
+        ss_write(tax_exe, "exe")?
+        ss_seed(data, [
+            ss_game("quiet", "Quiet", quiet_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("tax", "Tax Letters", tax_exe, other_prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        assert ss_suggestion("quiet")?.is_empty()
+    }
+}
+
+test "save suggestions reject an ambiguous title prefix shared with another game" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-prefix-tie")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let folder = std.path.join(prefix, "drive_c/users/steamuser/Documents/Batman")
+        let save = std.path.join(folder, "save.sav")
+        ss_write(save, "save")?
+        ss_mtime(save, SS_PLAYED_NS)?
+        let city_exe = std.path.join(home, "Games/City/City.exe")
+        let asylum_exe = std.path.join(home, "Games/Asylum/Asylum.exe")
+        ss_write(city_exe, "exe")?
+        ss_write(asylum_exe, "exe")?
+        ss_seed(data, [
+            ss_game("city", "Batman: Arkham City", city_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("asylum", "Batman: Arkham Asylum", asylum_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        assert ss_suggestion("city")?.is_empty()
+        assert ss_suggestion("asylum")?.is_empty()
+    }
+}
+
+test "save suggestions require a recent change when a folder matches only a title prefix" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-prefix-change")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let prefix = std.path.join(home, "prefix")
+        let docs = std.path.join(prefix, "drive_c/users/steamuser/Documents")
+        let far_cry = std.path.join(docs, "Far Cry")
+        let far_cry_file = std.path.join(far_cry, "save.sav")
+        let witcher = std.path.join(docs, "The Witcher 3")
+        let witcher_file = std.path.join(witcher, "save.sav")
+        ss_write(far_cry_file, "old")?
+        ss_mtime(far_cry_file, SS_OLD_NS)?
+        ss_write(witcher_file, "old")?
+        ss_mtime(witcher_file, SS_OLD_NS)?
+        let far_cry_exe = std.path.join(home, "Games/FarCry/FarCry.exe")
+        let witcher_exe = std.path.join(home, "Games/Witcher/Witcher.exe")
+        ss_write(far_cry_exe, "exe")?
+        ss_write(witcher_exe, "exe")?
+        ss_seed(data, [
+            ss_game("farcry", "Far Cry: Primal", far_cry_exe, prefix, SS_PLAYED_SEC, "", ""),
+            ss_game("witcher", "The Witcher 3: Wild Hunt", witcher_exe, prefix, SS_PLAYED_SEC, "", ""),
+        ])?
+
+        assert ss_suggestion("farcry")?.is_empty()
+        assert ss_suggestion("witcher")?.is_empty()
+        ss_mtime(far_cry_file, SS_PLAYED_NS)?
+        ss_mtime(witcher_file, SS_PLAYED_NS)?
+        assert ss_suggestion("farcry")? == [SaveSuggestion { path: far_cry.clone(), changed: true }]
+        assert ss_suggestion("witcher")? == [SaveSuggestion { path: witcher.clone(), changed: true }]
+    }
+}
+
+test "save suggestions do not use recent fallback through a Documents link but still match names" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-linked-docs")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let real_docs = std.path.join(home, "Documents")
+        let tax = std.path.join(real_docs, "Tax letters")
+        let tax_file = std.path.join(tax, "save.sav")
+        ss_write(tax_file, "new")?
+        ss_mtime(tax_file, SS_PLAYED_NS)?
+        let prefix = std.path.join(home, "prefix")
+        let user = std.path.join(prefix, "drive_c/users/steamuser")
+        ss_dir(user)?
+        std.sys.Fs.symlink(real_docs, std.path.join(user, "Documents"))?
+        let quiet_exe = std.path.join(home, "Games/Quiet/Quiet.exe")
+        ss_write(quiet_exe, "exe")?
+        ss_seed(data, [ss_game("quiet", "Quiet", quiet_exe, prefix, SS_PLAYED_SEC, "", "")])?
+
+        assert ss_suggestion("quiet")?.is_empty()
+        let named = std.path.join(real_docs, "Quiet")
+        let named_file = std.path.join(named, "save.sav")
+        ss_write(named_file, "new")?
+        ss_mtime(named_file, SS_PLAYED_NS)?
+        assert ss_suggestion("quiet")? == [SaveSuggestion { path: named.clone(), changed: true }]
+    }
+}
