@@ -1,6 +1,6 @@
 namespace engine
 
-const UPDATE_FEED_ASSET: str = "nazorashi-linux-x86_64.tar.gz"
+const UPDATE_FEED_ASSET: str = "nozarashi-linux-x86_64.tar.gz"
 const UPDATE_FEED_MAX_JSON: u64 = 8388608
 const UPDATE_FEED_MAX_BYTES: u64 = 134217728
 const UPDATE_FEED_MAX_NOTES: u64 = 8192
@@ -259,7 +259,7 @@ pub fn update_feed(json: str, current: str) -> UpdateRelease fails { EngineError
     }
     if count != 1u64 { fail EngineError { text: "The latest release does not have exactly one uploaded Linux archive." } }
     let .Some(asset) = found else { fail EngineError { text: "The latest release does not have a Linux archive." } }
-    let expected = "https://github.com/aarsh21/nazorashi/releases/download/${release.tag_name}/${UPDATE_FEED_ASSET}"
+    let expected = "https://github.com/aarsh21/nozarashi/releases/download/${release.tag_name}/${UPDATE_FEED_ASSET}"
     if asset.browser_download_url != expected { fail EngineError { text: "The latest release archive address is not the GitHub download." } }
     let .Some(bytes) = asset.size else { fail EngineError { text: "The latest release archive has no size." } }
     if bytes == 0u64 || bytes > UPDATE_FEED_MAX_BYTES { fail EngineError { text: "The latest release archive size is not acceptable." } }

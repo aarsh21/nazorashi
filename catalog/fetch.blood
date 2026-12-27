@@ -84,14 +84,25 @@ fn bounded_jpeg(data: [u8]) -> bool {
     false
 }
 
-fn cache_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+fn cache_root() -> str needs { std.sys.Env, std.sys.Fs } {
     let root = std.sys.Env.var("XDG_CACHE_HOME").unwrap_or("")
     if !root.starts_with("/") {
         let home = std.sys.Env.var("HOME").unwrap_or("")
         if !home.starts_with("/") { return "" }
         root = "$home/.cache"
     }
-    let path = "$root/nazorashi/covers"
+    let old = std.path.join(root, "nazorashi")
+    let fresh = std.path.join(root, "nozarashi")
+    let old_info = std.sys.Fs.stat(old) catch { std.sys.IoError { .. } => return fresh }
+    if !(old_info.kind is std.sys.FileKind.Dir) { return fresh }
+    let fresh_info = std.sys.Fs.stat(fresh) catch { std.sys.IoError { .. } => return old }
+    if fresh_info.kind is std.sys.FileKind.Dir { fresh } else { old }
+}
+
+fn cache_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let root = cache_root()
+    if root.is_empty() { return "" }
+    let path = "$root/covers"
     std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { .. } => return "" }
     path
 }
@@ -160,13 +171,9 @@ fn parse_cover_urls(raw: str) -> Option<Vec<str>> {
 }
 
 fn screens_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    let root = std.sys.Env.var("XDG_CACHE_HOME").unwrap_or("")
-    if !root.starts_with("/") {
-        let home = std.sys.Env.var("HOME").unwrap_or("")
-        if !home.starts_with("/") { return "" }
-        root = "$home/.cache"
-    }
-    let path = "$root/nazorashi/screens"
+    let root = cache_root()
+    if root.is_empty() { return "" }
+    let path = "$root/screens"
     std.sys.Fs.make_dir_all(path) catch { std.sys.IoError { .. } => return "" }
     path
 }

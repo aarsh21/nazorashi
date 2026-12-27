@@ -1,6 +1,6 @@
 namespace desk
 
-const DESKTOP_ID: str = "io.github.nazorashi.Nazorashi"
+const DESKTOP_ID: str = "io.github.aarsh21.Nozarashi"
 const ITEM: str = "org.kde.StatusNotifierItem"
 const ITEM_PATH: str = "/StatusNotifierItem"
 const WATCHER: str = "org.kde.StatusNotifierWatcher"
@@ -36,7 +36,7 @@ fn Tray.open(mut t: Tray, address: str) needs { std.os.Libc } {
 priv fn item_property(mut b: std.bytes.Bytes, key: str) -> bool {
     match key {
         "Category" => variant_text(mut b, "ApplicationStatus"),
-        "Id" => variant_text(mut b, "nazorashi"),
+        "Id" => variant_text(mut b, "nozarashi"),
         "Title" => variant_text(mut b, APP_NAME),
         "Status" => variant_text(mut b, "Active"),
         "IconName" => variant_text(mut b, DESKTOP_ID),
@@ -56,7 +56,7 @@ priv fn menu_entry(mut b: std.bytes.Bytes, id: u32) {
             variant_text(mut b, "submenu")
         } else {
             wire_text(mut b, "label")
-            variant_text(mut b, if id == SHOW { "Show Nazorashi" } else { "Quit" })
+            variant_text(mut b, if id == SHOW { "Show Nozarashi" } else { "Quit" })
         }
     }
 }

@@ -4,7 +4,7 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" XDG_STATE_HOME="$root/state"
 mkdir -p "$HOME"
-engine=${ENGINE:-$PWD/build/nazorashi-engine}
+engine=${ENGINE:-$PWD/build/nozarashi-engine}
 
 make_exec() {
     mkdir -p "$(dirname "$1")"
@@ -108,7 +108,7 @@ printf 'rom' > "$custom/roms/Chrono Trigger.sfc"
 ln -s "$root" "$custom/loop"
 
 sources=$("$engine" sources "$custom")
-printf '%s' "$sources" | jq -e --arg steam_prefix "$XDG_DATA_HOME/nazorashi/prefixes/steam-123" '
+printf '%s' "$sources" | jq -e --arg steam_prefix "$XDG_DATA_HOME/nozarashi/prefixes/steam-123" '
     length >= 9 and
     all(.[]; (keys | sort) == ["appid","cover","hero","path","prefix","source","title"] and (.source|type)=="string" and (.title|type)=="string" and (.path|type)=="string" and (.prefix|type)=="string" and (.cover|type)=="string") and
     any(.[]; .source == "Steam" and .title == "Steam Game" and .prefix == $steam_prefix) and
@@ -130,7 +130,7 @@ printf '%s' "$sources" | jq -r '.[].prefix' | while IFS= read -r prefix; do
     if [ -n "$prefix" ]; then
         if ! test -d "$prefix"; then
             case "$prefix" in
-                "$XDG_DATA_HOME/nazorashi/prefixes/"*) ;;
+                "$XDG_DATA_HOME/nozarashi/prefixes/"*) ;;
                 *) exit 1 ;;
             esac
         fi
@@ -149,8 +149,8 @@ printf 'local' > "$saves/slot1.sav"
 printf 'cfg' > "$saves/profile/settings.cfg"
 "$engine" library-save game-1 "{\"id\":\"game-1\",\"collections\":[\"RPG\",\" RPG \",\"Favorites\"],\"saves\":\"$saves\",\"remote\":\"$remote\"}"
 "$engine" library-meta | jq -e --arg saves "$saves" --arg remote "$remote" 'length == 1 and .[0].id == "game-1" and .[0].collections == ["RPG","Favorites"] and .[0].saves == $saves and .[0].remote == $remote' >/dev/null
-test "$(stat -c %a "$XDG_STATE_HOME/nazorashi/library-meta.json")" = 600
-test "$(stat -c %a "$XDG_STATE_HOME/nazorashi")" = 700
+test "$(stat -c %a "$XDG_STATE_HOME/nozarashi/library-meta.json")" = 600
+test "$(stat -c %a "$XDG_STATE_HOME/nozarashi")" = 700
 "$engine" library-save game-1 "{\"id\":\"game-1\",\"collections\":[\"Favorites\"],\"saves\":\"$saves\",\"remote\":\"$remote\"}"
 "$engine" library-meta | jq -e 'length == 1 and .[0].collections == ["Favorites"]' >/dev/null
 "$engine" collections game-1 '["RPG"," RPG ","Co-op"]'
@@ -185,18 +185,18 @@ test "$(cat "$saves/slot1.sav")" = remote
 test "$(cat "$saves/from-remote.sav")" = from-remote
 test "$(cat "$saves/keep.sav")" = keep
 test "$(cat "$remote/remote-only.sav")" = remote-only
-backups=$(find "$XDG_STATE_HOME/nazorashi/save-backups" -name slot1.sav -print)
+backups=$(find "$XDG_STATE_HOME/nozarashi/save-backups" -name slot1.sav -print)
 test -n "$backups"
 found_backup=0
 for backup in $backups; do
     if [ "$(cat "$backup")" = local-2 ]; then found_backup=1; fi
 done
 test "$found_backup" = 1
-find "$XDG_STATE_HOME/nazorashi/save-backups" -name keep.sav | grep -q .
+find "$XDG_STATE_HOME/nozarashi/save-backups" -name keep.sav | grep -q .
 if command -v flock >/dev/null 2>&1; then
-    mkdir -p "$XDG_DATA_HOME/nazorashi"
-    touch "$XDG_DATA_HOME/nazorashi/maintenance.lock"
-    (flock -n 9 && sleep 4) 9>"$XDG_DATA_HOME/nazorashi/maintenance.lock" &
+    mkdir -p "$XDG_DATA_HOME/nozarashi"
+    touch "$XDG_DATA_HOME/nozarashi/maintenance.lock"
+    (flock -n 9 && sleep 4) 9>"$XDG_DATA_HOME/nozarashi/maintenance.lock" &
     holder=$!
     sleep 0.3
     if "$engine" save-copy game-1 push >"$root/out" 2>"$root/err"; then kill "$holder" 2>/dev/null || true; exit 1; fi
@@ -244,7 +244,7 @@ printf 'local-old' > "$root/rclone-saves/slot.sav"
 PATH="$root/bin:$PATH" "$engine" save-copy game-3 pull
 test "$(cat "$root/rclone-saves/slot.sav")" = cloud-new
 grep -q "copy cloud:games/Dusk $root/rclone-saves" "$HOME/rclone.log"
-find "$XDG_STATE_HOME/nazorashi/save-backups" -name slot.sav -exec sh -c 'grep -q local-old "$1"' sh {} \;
+find "$XDG_STATE_HOME/nozarashi/save-backups" -name slot.sav -exec sh -c 'grep -q local-old "$1"' sh {} \;
 "$engine" library-save game-4 "{\"id\":\"game-4\",\"saves\":\"$root/rclone-saves\",\"remote\":\"cloud:games/Missing\"}"
 if PATH="$root/emptybin" "$engine" save-copy game-4 push >"$root/out" 2>"$root/err"; then exit 1; fi
 test ! -s "$root/out" && grep -q rclone "$root/err"
@@ -254,42 +254,42 @@ printf 'cover' > "$HOME/shortcut.png"
 "$engine" add "$HOME/Shortcut Game" "Shortcut Game" "" "$HOME/shortcut.png"
 game_id=$("$engine" list | jq -er '.[] | select(.title == "Shortcut Game") | .id')
 "$engine" shortcut "$game_id"
-desktop=$(find "$XDG_DATA_HOME/applications" -maxdepth 1 -name 'nazorashi-*.desktop' -print)
+desktop=$(find "$XDG_DATA_HOME/applications" -maxdepth 1 -name 'nozarashi-*.desktop' -print)
 test "$(printf '%s\n' "$desktop" | wc -l)" -eq 1
 grep -q '^Name=Shortcut Game$' "$desktop"
 grep -q '^Categories=Game;$' "$desktop"
 shortcut_key=$(basename "$desktop" .desktop)
-shortcut_key=${shortcut_key#nazorashi-}
+shortcut_key=${shortcut_key#nozarashi-}
 grep -q "^X-Nazorashi-Id=$shortcut_key$" "$desktop"
 grep -q "^Icon=$HOME/shortcut.png$" "$desktop"
 grep -q "play \"$game_id\"" "$desktop"
 grep -q "$PWD/build" "$desktop" || grep -q '/' "$desktop"
 "$engine" shortcut "$game_id"
-test "$(find "$XDG_DATA_HOME/applications" -maxdepth 1 -name 'nazorashi-*.desktop' -print | wc -l)" -eq 1
+test "$(find "$XDG_DATA_HOME/applications" -maxdepth 1 -name 'nozarashi-*.desktop' -print | wc -l)" -eq 1
 if command -v desktop-file-validate >/dev/null 2>&1; then desktop-file-validate "$desktop"; fi
 if "$engine" shortcut missing >"$root/out" 2>"$root/err"; then exit 1; fi
 test ! -s "$root/out" && test -s "$root/err"
 
-mkdir -p "$XDG_CACHE_HOME/nazorashi/covers" "$XDG_CACHE_HOME/nazorashi/steam" "$XDG_DATA_HOME/nazorashi/covers"
-printf '0123456789' > "$XDG_CACHE_HOME/nazorashi/covers/abc.jpg"
-printf '01234567890123456789' > "$XDG_CACHE_HOME/nazorashi/steam/1.png"
-printf 'other' > "$XDG_CACHE_HOME/nazorashi/other.txt"
-printf 'saved' > "$XDG_DATA_HOME/nazorashi/covers/saved.jpg"
-ln -s "$XDG_DATA_HOME/nazorashi/covers/saved.jpg" "$XDG_CACHE_HOME/nazorashi/covers/link.jpg"
+mkdir -p "$XDG_CACHE_HOME/nozarashi/covers" "$XDG_CACHE_HOME/nozarashi/steam" "$XDG_DATA_HOME/nozarashi/covers"
+printf '0123456789' > "$XDG_CACHE_HOME/nozarashi/covers/abc.jpg"
+printf '01234567890123456789' > "$XDG_CACHE_HOME/nozarashi/steam/1.png"
+printf 'other' > "$XDG_CACHE_HOME/nozarashi/other.txt"
+printf 'saved' > "$XDG_DATA_HOME/nozarashi/covers/saved.jpg"
+ln -s "$XDG_DATA_HOME/nozarashi/covers/saved.jpg" "$XDG_CACHE_HOME/nozarashi/covers/link.jpg"
 "$engine" cache-info | jq -e '.bytes == 30 and .files == 2' >/dev/null
 "$engine" cache-clear
 "$engine" cache-info | jq -e '.bytes == 0 and .files == 0' >/dev/null
-test ! -e "$XDG_CACHE_HOME/nazorashi/covers"
-test ! -e "$XDG_CACHE_HOME/nazorashi/steam"
-test "$(cat "$XDG_CACHE_HOME/nazorashi/other.txt")" = other
-test "$(cat "$XDG_DATA_HOME/nazorashi/covers/saved.jpg")" = saved
+test ! -e "$XDG_CACHE_HOME/nozarashi/covers"
+test ! -e "$XDG_CACHE_HOME/nozarashi/steam"
+test "$(cat "$XDG_CACHE_HOME/nozarashi/other.txt")" = other
+test "$(cat "$XDG_DATA_HOME/nozarashi/covers/saved.jpg")" = saved
 "$engine" cache-clear
 "$engine" cache-info | jq -e '.bytes == 0 and .files == 0' >/dev/null
 
 if XDG_CACHE_HOME="$XDG_DATA_HOME" "$engine" cache-clear 2>/dev/null; then exit 1; fi
-ln -s "$XDG_DATA_HOME/nazorashi/covers" "$XDG_CACHE_HOME/nazorashi/covers"
+ln -s "$XDG_DATA_HOME/nozarashi/covers" "$XDG_CACHE_HOME/nozarashi/covers"
 if "$engine" cache-clear 2>/dev/null; then exit 1; fi
-test "$(cat "$XDG_DATA_HOME/nazorashi/covers/saved.jpg")" = saved
+test "$(cat "$XDG_DATA_HOME/nozarashi/covers/saved.jpg")" = saved
 
 shared="$root/shared"
 on_pc() {

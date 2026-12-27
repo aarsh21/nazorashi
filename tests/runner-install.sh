@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-engine=${NAZORASHI_ENGINE:-$PWD/build/nazorashi-engine}
+engine=${NOZARASHI_ENGINE:-$PWD/build/nozarashi-engine}
 if [ ! -x "$engine" ]; then
     echo "Build the engine first: $engine" >&2
     exit 1
@@ -269,13 +269,13 @@ large_size=$(wc -c < "$work/fixtures/$large" | tr -d ' ')
 write_proton_release "$large" "$(sha256sum "$work/fixtures/$large" | cut -d' ' -f1)" "$large_size"
 
 limit() {
-    printf '{"theme":"dark","download_limit":%s}' "$1" > "$data/nazorashi/settings.next"
-    mv "$data/nazorashi/settings.next" "$data/nazorashi/settings.json"
+    printf '{"theme":"dark","download_limit":%s}' "$1" > "$data/nozarashi/settings.next"
+    mv "$data/nozarashi/settings.next" "$data/nozarashi/settings.json"
 }
 fresh() {
     home="$work/home-$1"
     data="$work/data-$1"
-    mkdir -p "$home" "$data/nazorashi"
+    mkdir -p "$home" "$data/nozarashi"
     : > "$work/log"
 }
 engine() { HOME="$home" XDG_DATA_HOME="$data" RI_DIR="$work/fixtures" RI_LOG="$work/log" PATH="$work/real" "$engine" "$@"; }
@@ -283,7 +283,7 @@ start() {
     engine runner-install ge-proton > "$work/out" 2> "$work/err" &
     install=$!
 }
-kept() { find "$data/nazorashi/downloads" -name 'ge-proton-*.part' -printf '%s\n' 2>/dev/null | head -n 1; }
+kept() { find "$data/nozarashi/downloads" -name 'ge-proton-*.part' -printf '%s\n' 2>/dev/null | head -n 1; }
 now() { date +%s%3N; }
 wait_for() {
     tries=0
@@ -310,13 +310,13 @@ wait_for 1000000
 rate_over 3
 between "$rate" 1200000 2900000 'Speed under a 2 MB/s limit'
 echo "Limit 2000000 B/s, measured $rate B/s"
-jq -e --argjson total "$large_size" '.stage=="fetch" and .name=="GE-Proton-large" and .total==$total and .done>0 and .speed>0 and .speed<3000000' "$data/nazorashi/download-runner.json" >/dev/null
+jq -e --argjson total "$large_size" '.stage=="fetch" and .name=="GE-Proton-large" and .total==$total and .done>0 and .speed>0 and .speed<3000000' "$data/nozarashi/download-runner.json" >/dev/null
 engine stop runner
 code=0
 wait "$install" || code=$?
 test "$code" = 3
 test ! -s "$work/err"
-test ! -e "$data/nazorashi/download-runner.json"
+test ! -e "$data/nozarashi/download-runner.json"
 stopped=$(kept)
 between "$stopped" 1000000 23900000 'Bytes kept after Stop'
 test "$(engine doctor | jq .partial)" = "$stopped"
@@ -340,7 +340,7 @@ test "$(engine doctor | jq -r '.idle[0].name, .umu, .partial' | xargs)" = 'GE-Pr
 
 fresh shared
 limit 2000000
-mkdir -p "$data/nazorashi"
+mkdir -p "$data/nozarashi"
 (
     flock -x 9
     start
@@ -349,7 +349,7 @@ mkdir -p "$data/nazorashi"
     between "$rate" 500000 1450000 'Speed while another download shares a 2 MB/s limit'
     engine stop runner
     wait "$install" || true
-) 9>"$data/nazorashi/download-update.lock"
+) 9>"$data/nozarashi/download-update.lock"
 
 fresh cut
 touch "$work/fixtures/cut"

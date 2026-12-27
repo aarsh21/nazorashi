@@ -536,7 +536,7 @@ priv fn cleanup_plan(setup: str) -> CleanupPlan needs { std.sys.Fs, std.sys.Env 
     let home = std.sys.Env.var_non_empty("HOME") ?? ""
     let parent = parent_dir(dir)
     let name = base_name(dir)
-    let reserved = ["downloads", "desktop", "pictures", "games", "documents", "home", "tmp", "public", "nazorashi", "data", "applications"]
+    let reserved = ["downloads", "desktop", "pictures", "games", "documents", "home", "tmp", "public", "nozarashi", "nazorashi", "data", "applications"]
     if setup != file || parent == "/" || parent == home || name.starts_with(".") || within(storage.root, dir) || within(home, dir) || !is_setup_name(base_name(file)) {
         fail EngineError { text: "Choose setup.exe in its own installer folder." }
     }

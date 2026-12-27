@@ -19,7 +19,7 @@ test "only the listed parts may be anything but Blood" {
 
 test "new programs, packages and foreign code are refused in the app" {
     assert wrong_in("engine/a.blood", "let c = std.sys.command(\"curl\")") == 0
-    assert wrong_in("engine/a.blood", "let c = std.sys.command(\"$$dir/nazorashi-engine\")") == 0
+    assert wrong_in("engine/a.blood", "let c = std.sys.command(\"$$dir/nozarashi-engine\")") == 0
     assert wrong_in("engine/a.blood", "s.ask(.Tool { args: [\"engine\", \"list\"] })") == 0
     assert wrong_in("engine/a.blood", "let c = std.sys.command(\"python3\")") == 1
     assert wrong_in("engine/a.blood", "s.ask(.Open { args: [\"node\"] })") == 1

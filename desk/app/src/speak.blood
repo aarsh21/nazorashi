@@ -9,7 +9,7 @@ const AT_BUS: str = "org.a11y.Bus"
 const AT_BUS_PATH: str = "/org/a11y/bus"
 const AT_STATUS: str = "org.a11y.Status"
 const PROPERTIES: str = "org.freedesktop.DBus.Properties"
-const APP_NAME: str = "Nazorashi"
+const APP_NAME: str = "Nozarashi"
 const ANSWER_MS: i32 = 2
 const ANSWER_ROUNDS: u64 = 200
 

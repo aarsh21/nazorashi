@@ -1,9 +1,9 @@
 namespace engine
 
 const UPDATE_VERSION: str = "0.6.0"
-const UPDATE_NOTES: str = "Close the window and keep playing\nNazorashi now stays in the background by default. Reopen it from the tray or app menu. Press Ctrl+Shift+W to quit.\n\nDiscord Rich Presence\nTurn it on in Settings → Playing to share your game title and elapsed time. Browsing your library stays private.\n\nWindows games\nNazorashi can now install umu-launcher for Proton. Folder imports do a better job of finding the game instead of a launcher or utility. Launch logs explain more failures and trim excessive output."
-const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nazorashi/releases/latest"
-const UPDATE_FILE: str = "nazorashi-linux-x86_64.tar.gz"
+const UPDATE_NOTES: str = "Close the window and keep playing\nNozarashi now stays in the background by default. Reopen it from the tray or app menu. Press Ctrl+Shift+W to quit.\n\nDiscord Rich Presence\nTurn it on in Settings → Playing to share your game title and elapsed time. Browsing your library stays private.\n\nWindows games\nNozarashi can now install umu-launcher for Proton. Folder imports do a better job of finding the game instead of a launcher or utility. Launch logs explain more failures and trim excessive output."
+const UPDATE_API: str = "https://api.github.com/repos/aarsh21/nozarashi/releases/latest"
+const UPDATE_FILE: str = "nozarashi-linux-x86_64.tar.gz"
 
 @derive(std.Json)
 struct UpdateState {
@@ -33,10 +33,10 @@ priv fn update_install_root() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     let home = library_home()
     if home.is_empty() || home == "/" { return "" }
     let real_home = std.sys.Fs.resolve(home) catch { std.sys.IoError { .. } => return "" }
-    let dir = std.path.join(real_home, ".local/lib/nazorashi")
+    let dir = std.path.join(real_home, ".local/lib/nozarashi")
     let engine = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "" }
-    if engine != "$dir/nazorashi-engine" { return "" }
-    for file in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer"] {
+    if engine != "$dir/nozarashi-engine" { return "" }
+    for file in ["nozarashi", "nozarashi-engine", "nozarashi-catalog", "nozarashi-transfer"] {
         let link = std.path.join(home, ".local/bin/$file")
         let real = std.sys.Fs.resolve(link) catch { std.sys.IoError { .. } => return "" }
         if real != "$dir/$file" { return "" }
@@ -66,7 +66,7 @@ priv fn update_save(file: str, state: UpdateState) needs { std.sys.Fs } fails { 
 
 priv fn update_latest() -> UpdateRelease needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { EngineError } {
     let cmd = ri_http_command(ri_tool("curl")?, "18", "2097152")
-    for arg in ["--header", "Accept: application/vnd.github+json", "--header", "User-Agent: nazorashi/$UPDATE_VERSION", "--", UPDATE_API] {
+    for arg in ["--header", "Accept: application/vnd.github+json", "--header", "User-Agent: nozarashi/$UPDATE_VERSION", "--", UPDATE_API] {
         std.sys.arg(mut cmd, arg)
     }
     std.sys.timeout(mut cmd, 22000000000)
@@ -80,7 +80,7 @@ priv fn update_latest() -> UpdateRelease needs { std.sys.Fs, std.sys.Env, std.sy
 
 priv fn update_signature(version: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
     let cmd = ri_http_command(ri_tool("curl")?, "18", "1024")
-    for arg in ["--", "https://github.com/aarsh21/nazorashi/releases/download/v$version/$UPDATE_FILE.sig"] { std.sys.arg(mut cmd, arg) }
+    for arg in ["--", "https://github.com/aarsh21/nozarashi/releases/download/v$version/$UPDATE_FILE.sig"] { std.sys.arg(mut cmd, arg) }
     std.sys.timeout(mut cmd, 22000000000)
     let out = std.sys.Process.run_status(cmd) catch {
         std.sys.IoError { .. } => fail EngineError { text: "The update's signature couldn't be downloaded." },
@@ -115,7 +115,7 @@ priv fn update_verify(archive: str, release: UpdateRelease) needs { std.sys.Env,
     std.sys.timeout(mut cmd, 60000000000)
     let out = ri_run_checked(cmd, "Checking the update")?
     if !ri_hex_eq(ri_first_word(out.stdout.trim()), release.digest) {
-        fail EngineError { text: "The downloaded Nazorashi archive failed checksum verification." }
+        fail EngineError { text: "The downloaded Nozarashi archive failed checksum verification." }
     }
 }
 
@@ -123,7 +123,7 @@ priv fn update_download(storage: Storage, archive: str, release: UpdateRelease) 
     let job = download_begin(storage, "update")?
     defer download_end(job)
     let part = download_part(storage, "update", release.digest)?
-    let url = "https://github.com/aarsh21/nazorashi/releases/download/v${release.version}/$UPDATE_FILE"
+    let url = "https://github.com/aarsh21/nozarashi/releases/download/v${release.version}/$UPDATE_FILE"
     download_fetch(job, DownloadFile { url, name: release.version.clone(), path: part.clone(), bytes: release.bytes })?
     update_verify(part, release) catch {
         EngineError { text } => {
@@ -137,7 +137,7 @@ priv fn update_download(storage: Storage, archive: str, release: UpdateRelease) 
 }
 
 priv fn update_files(listing: str) -> Vec<str> fails { EngineError } {
-    let prefix = "nazorashi-linux-x86_64/build/"
+    let prefix = "nozarashi-linux-x86_64/build/"
     let out: Vec<str> = []
     for raw in listing.split("\n") {
         if !raw.starts_with(prefix) || raw.ends_with("/") { continue }
@@ -150,7 +150,7 @@ priv fn update_files(listing: str) -> Vec<str> fails { EngineError } {
         }
         out.push(name)
     }
-    for required in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "libwgpu_native.so"] {
+    for required in ["nozarashi", "nozarashi-engine", "nozarashi-catalog", "nozarashi-transfer", "libwgpu_native.so"] {
         if !out.contains(required) { fail EngineError { text: "The update is missing $required." } }
     }
     out
@@ -170,7 +170,7 @@ priv fn update_unpack(archive: str, stage: str, version: str) needs { std.sys.Pr
         let path = std.path.join(stage, name)
         ensure_private_dir(parent_dir(path))?
         let extract = std.sys.command(tar)
-        for arg in ["-xOzf", archive.clone(), "--no-recursion", "--", "nazorashi-linux-x86_64/build/$name"] { std.sys.arg(mut extract, arg) }
+        for arg in ["-xOzf", archive.clone(), "--no-recursion", "--", "nozarashi-linux-x86_64/build/$name"] { std.sys.arg(mut extract, arg) }
         extract.env = .Some(env.clone())
         extract.stdout = .File { path: path.clone() }
         std.sys.timeout(mut extract, 30000000000)
@@ -179,7 +179,7 @@ priv fn update_unpack(archive: str, stage: str, version: str) needs { std.sys.Pr
         if !(entry.kind is .File) || entry.len == 0 { fail EngineError { text: "The update has an invalid $name." } }
     }
     for name in files {
-        if name.contains("/") || !name.starts_with("nazorashi") { continue }
+        if name.contains("/") || !name.starts_with("nozarashi") { continue }
         let path = std.path.join(stage, name)
         let mode = std.sys.command(ri_tool("chmod")?)
         std.sys.arg(mut mode, "755")
@@ -197,7 +197,7 @@ priv fn update_unpack(archive: str, stage: str, version: str) needs { std.sys.Pr
             }
         }
     }
-    let probe = std.sys.command("$stage/nazorashi-engine")
+    let probe = std.sys.command("$stage/nozarashi-engine")
     std.sys.arg(mut probe, "update-version")
     std.sys.timeout(mut probe, 10000000000)
     let check = ri_run_checked(probe, "Testing the new launcher")?
@@ -215,7 +215,7 @@ priv fn update_apply(storage: Storage, dir: str, archive: str, release: UpdateRe
         }
     }
     let parent = parent_dir(dir)
-    let previous = "$parent/.nazorashi-previous-$UPDATE_VERSION"
+    let previous = "$parent/.nozarashi-previous-$UPDATE_VERSION"
     let stage = previous.clone()
     std.sys.Fs.create_dir_mode(previous, 448u32) catch {
         std.sys.IoError { kind: std.sys.IoKind.Exists, .. } => {
@@ -282,7 +282,7 @@ priv fn update_cli(args: Vec<str>) -> bool
     if op == "update-check" {
         if mode != "local" && mode != "manual" && !auto { fail EngineError { text: "Unknown update check." } }
         let due = state.attempted == 0 || seconds < state.attempted || seconds - state.attempted >= 43200
-        if mode == "manual" || (auto && state.automatic && due && std.sys.Env.var("NAZORASHI_OFFLINE").is_none()) {
+        if mode == "manual" || (auto && state.automatic && due && !offline()) {
             state.attempted = seconds
             update_save(file, state)?
             state.release = update_latest()?
@@ -300,14 +300,14 @@ priv fn update_cli(args: Vec<str>) -> bool
         }
         if op == "update-apply" {
             update_apply(storage, dir, archive, state.release)?
-            update_print("$dir/nazorashi")?
+            update_print("$dir/nozarashi")?
             return true
         }
     }
     if fresh || op == "update-auto" || fetched { update_save(file, state)? }
     let release = state.release.clone()
     let ready = !managed && !release.version.is_empty() && (try update_verify(archive, release)).is_ok()
-    let kept = download_kept(storage, "update") > 0 && state.automatic && std.sys.Env.var("NAZORASHI_OFFLINE").is_none()
+    let kept = download_kept(storage, "update") > 0 && state.automatic && !offline()
     if !ready && !managed && !release.version.is_empty() && (op == "update-stage" || (auto && (fetched || kept))) {
         update_download(storage, archive, release)?
         ready = true

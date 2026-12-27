@@ -5,7 +5,7 @@ const LINK_MAX_COUNT: u64 = 256
 const QUIET_STEP_NS: u64 = 250000000
 const QUIET_CHECKS: u64 = 3
 const QUIET_IDLE_STEPS: u64 = 2400
-const SETUP_MARK: str = "NAZORASHI_SETUP"
+const SETUP_MARK: str = "NOZARASHI_SETUP"
 
 @derive(std.Json, Eq)
 struct InstallReport {

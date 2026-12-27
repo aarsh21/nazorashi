@@ -124,7 +124,7 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink, drawer: bool) {
         v.row("brand", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             mark(mut v, s.dark())
             let said = v.style(words(14.0, SEMIBOLD, c.ink))
-            v.text_box("name", "Nazorashi", .Hug, .Hug, said)
+            v.text_box("name", "Nozarashi", .Hug, .Hug, said)
         }
         v.spacer("brand-gap", .Fixed(1.0), .Fixed(8.0))
         let search_id = v.scope_id().child("search")

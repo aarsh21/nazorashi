@@ -12,7 +12,7 @@ if test -n "${LAUNCHER:-}"; then
     launcher=$LAUNCHER
 else
     make -s install-files PREFIX="$root/Installed Games"
-    launcher="$root/Installed Games/bin/nazorashi"
+    launcher="$root/Installed Games/bin/nozarashi"
 fi
 cat >"$root/inside" <<'INSIDE'
 #!/bin/sh
@@ -35,7 +35,7 @@ done
 INSIDE
 session() {
     env -u DISPLAY -u WAYLAND_DISPLAY -u LD_LIBRARY_PATH -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
-        HOME="$root/home" XDG_RUNTIME_DIR="$root/run" NAZORASHI_OFFLINE=1 \
+        HOME="$root/home" XDG_RUNTIME_DIR="$root/run" NOZARASHI_OFFLINE=1 \
         VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver" \
         WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
         timeout 90 cage -- sh "$1" "$launcher" "$root" >"$root/cage" 2>&1 || true
@@ -50,7 +50,8 @@ if test -n "${SCREENSHOT:-}"; then cp "$root/window.ppm" "$SCREENSHOT"; fi
 echo 'The installed app opened a window and drew its first screen.'
 
 command -v wtype >/dev/null || { echo 'Install wtype to test running games.' >&2; exit 1; }
-engine="$(dirname "$launcher")/nazorashi-engine"
+engine="$(dirname "$launcher")/nozarashi-engine"
+rm -rf "$root/home/.local/share/nozarashi"
 mkdir -p "$root/games" "$root/home/.local/share/nazorashi"
 echo '{"theme":"dark","online_art":false,"proton_ratings":false}' >"$root/home/.local/share/nazorashi/settings.json"
 for n in 1 2 3 4 5 6; do
@@ -96,16 +97,16 @@ echo "Six games ran side by side while the window used $(cat "$root/busy")% of a
 app=$(dirname "$(readlink -f "$launcher")")
 mkdir "$root/logged"
 ln -s "$app"/* "$root/logged/"
-rm "$root/logged/nazorashi-engine"
-cat >"$root/logged/nazorashi-engine" <<WRAP
+rm "$root/logged/nozarashi-engine"
+cat >"$root/logged/nozarashi-engine" <<WRAP
 #!/bin/sh
 echo "\$(date +%s%3N) begins \$1" >>"$root/calls"
 code=0
-"$app/nazorashi-engine" "\$@" || code=\$?
+"$app/nozarashi-engine" "\$@" || code=\$?
 echo "\$(date +%s%3N) ends \$1" >>"$root/calls"
 exit "\$code"
 WRAP
-chmod +x "$root/logged/nazorashi-engine"
+chmod +x "$root/logged/nozarashi-engine"
 sh "$(dirname "$0")/linux-setup.sh" "$root/setup_tide.sh" 'Tide Pool (GOG.com)' <<'SETUP'
 for word do case $word in --destination=*) to=${word#*=} ;; esac; done
 mkdir -p "$to"
@@ -117,9 +118,9 @@ cat >"$root/chain" <<'INSIDE'
 #!/bin/sh
 set -eu
 test -n "${DISPLAY:-}" || { echo 'Install Xwayland to test the window on X11.' >&2; exit 1; }
-"$2/logged/nazorashi-engine" install "$2/setup_tide.sh" '' '{"title":"Tide Pool","keep":true}' >"$2/setup.log" 2>&1 &
+"$2/logged/nozarashi-engine" install "$2/setup_tide.sh" '' '{"title":"Tide Pool","keep":true}' >"$2/setup.log" 2>&1 &
 sleep 1
-NAZORASHI_BIN="$2/logged" env -u WAYLAND_DISPLAY "$1" >"$2/log" 2>&1 &
+NOZARASHI_BIN="$2/logged" env -u WAYLAND_DISPLAY "$1" >"$2/log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 tries=0

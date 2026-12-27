@@ -10,7 +10,7 @@ export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/confi
 export XDG_DATA_DIRS="$root/share"
 export PATH="$root/bin:/usr/bin:/bin"
 export WINEPREFIX="$root/envprefix"
-engine=${ENGINE:-build/nazorashi-engine}
+engine=${ENGINE:-build/nozarashi-engine}
 mkdir -p "$HOME" "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$root/share/applications" "$root/systembin" "$root/bin"
 
 make_exec() {
@@ -130,7 +130,7 @@ make_file "$HOME/.wine/drive_c/Program Files/Windows NT/Accessories/wordpad.exe"
 make_file "$HOME/.wine/drive_c/Program Files (x86)/Internet Explorer/iexplore.exe"
 make_file "$HOME/.wine/drive_c/Program Files/Windows Media Player/wmplayer.exe"
 make_file "$HOME/.wine/drive_c/Program Files (x86)/Wine PF Game/WinePF.exe"
-make_file "$XDG_DATA_HOME/nazorashi/wineprefix/drive_c/Program Files/Nazo Game/Nazo.exe"
+make_file "$XDG_DATA_HOME/nozarashi/wineprefix/drive_c/Program Files/Nazo Game/Nazo.exe"
 make_file "$HOME/.local/share/bottles/bottles/TestBottle/drive_c/Games/Bottle Game/Bottle Game.exe"
 make_file "$HOME/.local/share/wineprefixes/PrefixSet/drive_c/Games/Prefix Game/Prefix Game.exe"
 make_file "$root/envprefix/drive_c/Games/Env Game/Env Game.exe"
@@ -164,7 +164,16 @@ Type=Application
 Name=System Tool
 Exec="$root/systembin/system-utility"
 DESK
+make_exec "$root/systembin/nozarashi" '#!/bin/sh'
 make_exec "$root/systembin/nazorashi" '#!/bin/sh'
+make_exec "$root/systembin/nazorashi-engine" '#!/bin/sh'
+make_desktop "$root/share/applications/io.github.aarsh21.Nozarashi.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Nozarashi
+Exec="$root/systembin/nozarashi"
+Categories=Game;
+DESK
 make_desktop "$root/share/applications/io.github.nazorashi.Nazorashi.desktop" <<DESK
 [Desktop Entry]
 Type=Application
@@ -187,18 +196,34 @@ Name=User Utility
 Exec="$root/systembin/user-game"
 Categories=Utility;
 DESK
-make_desktop "$XDG_DATA_HOME/applications/io.github.nazorashi.Nazorashi.desktop" <<DESK
+make_desktop "$XDG_DATA_HOME/applications/io.github.aarsh21.Nozarashi.desktop" <<DESK
 [Desktop Entry]
 Type=Application
-Name=Nazorashi
+Name=Nozarashi
+Exec="$root/systembin/nozarashi"
+Categories=Game;
+DESK
+make_desktop "$XDG_DATA_HOME/applications/nozarashi.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Nozarashi
+Exec="$root/systembin/nozarashi"
+Categories=Game;
+DESK
+make_desktop "$XDG_DATA_HOME/applications/nazorashi-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.desktop" <<DESK
+[Desktop Entry]
+Type=Application
+Name=Nozarashi
 Exec="$root/systembin/nazorashi"
 Categories=Game;
 DESK
-make_desktop "$XDG_DATA_HOME/applications/nazorashi.desktop" <<DESK
+make_desktop "$XDG_DATA_HOME/applications/nazorashi-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.desktop" <<DESK
 [Desktop Entry]
 Type=Application
-Name=Nazorashi
-Exec="$root/systembin/nazorashi"
+Name=Tide Pool
+Exec="$root/systembin/nazorashi-engine" play "game"
+X-Nazorashi-Id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+Terminal=false
 Categories=Game;
 DESK
 ln -s /bin/sh "$root/systembin/unsafe-link"
@@ -215,7 +240,7 @@ expect_ok "$engine" add "$HOME/Games/Registered Game/Registered Game" "Registere
 expect_ok "$engine" discovery off
 report=$(cat "$root/out")
 printf '%s' "$report" | jq -e '.automatic == false and .folders == [] and .games == []' >/dev/null
-test "$(stat -c %a "$XDG_DATA_HOME/nazorashi/discovery.json")" = 600
+test "$(stat -c %a "$XDG_DATA_HOME/nozarashi/discovery.json")" = 600
 expect_ok "$engine" discovery auto
 report=$(cat "$root/out")
 printf '%s' "$report" | jq -e '.automatic == false and .games == []' >/dev/null
@@ -259,7 +284,7 @@ no_path "$report" "$HOME/Games/Blue Night Sky/ProjectBNS/Binaries/Win64/8za_v2.e
 no_path "$report" "$HOME/Games/Blue Night Sky/steam/BNS.exe"
 printf '%s' "$report" | jq -e 'any(.games[]; .title == "Blue Night Sky" and (.path | endswith("/platform/steam/BNS.exe")))' >/dev/null
 has_source_path "$report" "Steam" "$steamapps/common/Steam Game/Steam Game.exe"
-has_prefix "$report" "$steamapps/common/Steam Game/Steam Game.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-123"
+has_prefix "$report" "$steamapps/common/Steam Game/Steam Game.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-123"
 has_source_path "$report" "Heroic" "$HOME/Games/Heroic/Hero Game/Hero.exe"
 has_prefix "$report" "$HOME/Games/Heroic/Hero Game/Hero.exe" "$HOME/Games/Heroic/Prefixes/Hero Game"
 has_prefix "$report" "$HOME/.wine/drive_c/Games/Wine Game/Wine Game.exe" "$HOME/.wine"
@@ -268,7 +293,7 @@ no_path "$report" "$HOME/.wine/drive_c/Program Files/Windows NT/Accessories/word
 no_path "$report" "$HOME/.wine/drive_c/Program Files (x86)/Internet Explorer/iexplore.exe"
 no_path "$report" "$HOME/.wine/drive_c/Program Files/Windows Media Player/wmplayer.exe"
 has_prefix "$report" "$HOME/.wine/drive_c/Program Files (x86)/Wine PF Game/WinePF.exe" "$HOME/.wine"
-has_prefix "$report" "$XDG_DATA_HOME/nazorashi/wineprefix/drive_c/Program Files/Nazo Game/Nazo.exe" "$XDG_DATA_HOME/nazorashi/wineprefix"
+has_prefix "$report" "$XDG_DATA_HOME/nozarashi/wineprefix/drive_c/Program Files/Nazo Game/Nazo.exe" "$XDG_DATA_HOME/nozarashi/wineprefix"
 has_prefix "$report" "$HOME/.local/share/bottles/bottles/TestBottle/drive_c/Games/Bottle Game/Bottle Game.exe" "$HOME/.local/share/bottles/bottles/TestBottle"
 has_prefix "$report" "$HOME/.local/share/wineprefixes/PrefixSet/drive_c/Games/Prefix Game/Prefix Game.exe" "$HOME/.local/share/wineprefixes/PrefixSet"
 has_prefix "$report" "$root/envprefix/drive_c/Games/Env Game/Env Game.exe" "$root/envprefix"
@@ -280,8 +305,12 @@ has_source_path "$report" "Desktop" "$root/systembin/system-game"
 printf '%s' "$report" | jq -e --arg path "$root/systembin/system-game" 'any(.games[]; .path == $path and .title == "System Game" and (.cover|endswith("/systembin/icon.png")))' >/dev/null
 has_source_path "$report" "Desktop" "$root/systembin/user-game"
 no_path "$report" "$root/systembin/system-utility"
+no_path "$report" "$root/systembin/nozarashi"
 no_path "$report" "$root/systembin/nazorashi"
+no_path "$report" "$root/systembin/nazorashi-engine"
 no_path "$report" "$root/systembin/unsafe-link"
+expect_ok "$engine" sources
+printf '%s' "$(cat "$root/out")" | jq -e --arg new "$root/systembin/nozarashi" --arg old "$root/systembin/nazorashi" --arg engine "$root/systembin/nazorashi-engine" 'all(.[]; .path != $new and .path != $old and .path != $engine and .title != "Tide Pool" and .title != "Nazorashi")' >/dev/null
 no_path "$report" "$HOME/Games/Common Game/helper.exe"
 no_path "$report" "$HOME/Games/Common Game/CrashHandler.exe"
 no_path "$report" "$HOME/Games/Common Game/setup.exe"
@@ -318,9 +347,9 @@ report=$(cat "$root/out")
 no_path "$report" "$custom/Standalone Game"
 has_game "$report" "$HOME/Games/Common Game/Common Game.exe"
 
-printf 'not json' > "$XDG_DATA_HOME/nazorashi/discovery.json"
+printf 'not json' > "$XDG_DATA_HOME/nozarashi/discovery.json"
 expect_fail "$engine" discovery auto
 test "$(wc -l < "$root/err")" -le 2
-printf '%s\n' '{"automatic":true,"folders":[]}' > "$XDG_DATA_HOME/nazorashi/discovery.json"
+printf '%s\n' '{"automatic":true,"folders":[]}' > "$XDG_DATA_HOME/nozarashi/discovery.json"
 expect_ok "$engine" discovery auto
 printf 'Discovery scanning, custom roots, helpers, prefixes, duplicates, settings and failures passed.\n'

@@ -16,27 +16,27 @@ sed -i "s/^const UPDATE_KEY: str = .*/const UPDATE_KEY: str = \"$key\"/" "$root/
 (cd "$root/engine" && "$blood" build -o "$root/source-engine")
 source_engine="$root/source-engine"
 version=$("$source_engine" update-version)
-unset NAZORASHI_OFFLINE
+unset NOZARASHI_OFFLINE NAZORASHI_OFFLINE
 export HOME="$root/Home folder" XDG_DATA_HOME="$root/data" XDG_STATE_HOME="$root/state" PATH="$root/mock:$PATH"
-lib="$HOME/.local/lib/nazorashi"
+lib="$HOME/.local/lib/nozarashi"
 bin="$HOME/.local/bin"
-engine="$bin/nazorashi-engine"
-data="$XDG_DATA_HOME/nazorashi"
-asset=nazorashi-linux-x86_64
+engine="$bin/nozarashi-engine"
+data="$XDG_DATA_HOME/nozarashi"
+asset=nozarashi-linux-x86_64
 release="$root/$asset/build"
 mkdir -p "$lib" "$bin" "$root/mock" "$release/fonts"
-for name in nazorashi nazorashi-engine nazorashi-catalog nazorashi-transfer; do
-    ln -s "../lib/nazorashi/$name" "$bin/$name"
+for name in nozarashi nozarashi-engine nozarashi-catalog nozarashi-transfer; do
+    ln -s "../lib/nozarashi/$name" "$bin/$name"
     cp /usr/bin/true "$lib/$name"
     cp /usr/bin/true "$release/$name"
 done
-cp "$source_engine" "$lib/nazorashi-engine"
-cp "$root/fixture" "$release/nazorashi-engine"
-cp build/nazorashi "$release/nazorashi"
+cp "$source_engine" "$lib/nozarashi-engine"
+cp "$root/fixture" "$release/nozarashi-engine"
+cp build/nozarashi "$release/nozarashi"
 cp build/libwgpu_native.so "$release/"
 mkdir -p "$release/fonts/more"
 printf future >"$release/fonts/more/extra.bin"
-tar -czf "$root/archive" -C "$root" "$asset/build/nazorashi" "$asset/build/nazorashi-engine" "$asset/build/nazorashi-catalog" "$asset/build/nazorashi-transfer" "$asset/build/fonts" "$asset/build/libwgpu_native.so"
+tar -czf "$root/archive" -C "$root" "$asset/build/nozarashi" "$asset/build/nozarashi-engine" "$asset/build/nozarashi-catalog" "$asset/build/nozarashi-transfer" "$asset/build/fonts" "$asset/build/libwgpu_native.so"
 digest=$(sha256sum "$root/archive" | cut -d ' ' -f 1)
 bytes=$(stat -c %s "$root/archive")
 sign() {
@@ -48,11 +48,11 @@ sign 9.8.8
 cp "$root/signature-9.8.7" "$root/archive.sig"
 "$source_engine" update-signed "$root/archive" 9.8.7
 if "$source_engine" update-signed "$root/archive" 9.8.8 2>/dev/null; then exit 1; fi
-if build/nazorashi-engine update-signed "$root/archive" 9.8.7 2>/dev/null; then exit 1; fi
+if build/nozarashi-engine update-signed "$root/archive" 9.8.7 2>/dev/null; then exit 1; fi
 jq -n --arg digest "sha256:$digest" --argjson bytes "$bytes" '{
   tag_name:"v9.8.7",draft:false,prerelease:false,body:"A new feature",
-  assets:[{name:"nazorashi-linux-x86_64.tar.gz",state:"uploaded",size:$bytes,digest:$digest,
-  browser_download_url:"https://github.com/aarsh21/nazorashi/releases/download/v9.8.7/nazorashi-linux-x86_64.tar.gz"}]}' >"$root/feed"
+  assets:[{name:"nozarashi-linux-x86_64.tar.gz",state:"uploaded",size:$bytes,digest:$digest,
+  browser_download_url:"https://github.com/aarsh21/nozarashi/releases/download/v9.8.7/nozarashi-linux-x86_64.tar.gz"}]}' >"$root/feed"
 cat >"$root/mock/curl" <<'MOCK'
 #!/bin/sh
 set -eu
@@ -66,17 +66,17 @@ while test "$1" != --; do
 done
 echo "$2" >>requests
 case "$2" in
-    https://api.github.com/repos/aarsh21/nazorashi/releases/latest) cat feed ;;
-    https://github.com/aarsh21/nazorashi/releases/download/v9.8.[78]/nazorashi-linux-x86_64.tar.gz.sig)
+    https://api.github.com/repos/aarsh21/nozarashi/releases/latest) cat feed ;;
+    https://github.com/aarsh21/nozarashi/releases/download/v9.8.[78]/nozarashi-linux-x86_64.tar.gz.sig)
         if test -f unsigned; then exit 22; fi
         file=${2%/*}
         cat "signature-${file##*/v}" ;;
-    https://github.com/aarsh21/nazorashi/releases/download/v9.8.[78]/nazorashi-linux-x86_64.tar.gz)
+    https://github.com/aarsh21/nozarashi/releases/download/v9.8.[78]/nozarashi-linux-x86_64.tar.gz)
         if test -f interrupt; then head -c 20 archive >"$output"; exit 18; fi
         if test -f slow; then
             head -c 4000 archive >"$output"
             sleep 1
-            cp "$XDG_DATA_HOME/nazorashi/download-update.json" progress
+            cp "$XDG_DATA_HOME/nozarashi/download-update.json" progress
             exec sleep 30
         fi
         test "$from" = "$(stat -c %s "$output" 2>/dev/null || echo 0)"
@@ -96,6 +96,7 @@ reject() {
 ln -s "$HOME" "$root/home-link"
 HOME="$root/home-link" "$engine" update-check local | jq -e '.managed == false' >/dev/null
 NAZORASHI_OFFLINE=1 "$engine" update-check auto | jq -e '.checked == 0' >/dev/null
+NOZARASHI_OFFLINE=1 "$engine" update-check auto | jq -e '.checked == 0' >/dev/null
 "$engine" update-auto off >/dev/null
 "$engine" update-check auto | jq -e '.automatic == false' >/dev/null
 test ! -e "$root/requests"
@@ -123,7 +124,7 @@ jq '.tag_name="v9.8.8" | .assets[0].browser_download_url |= sub("9.8.7";"9.8.8")
 "$engine" update-stage 9.8.8 | jq -e '.ready' >/dev/null
 reject update-apply 9.8.8
 grep -q "does not match" "$root/error"
-test ! -e "$lib/../.nazorashi-previous-$version"
+test ! -e "$lib/../.nozarashi-previous-$version"
 mv "$root/valid" "$root/feed"
 "$engine" update-check manual >/dev/null
 rm "$data/launcher-update.tar.gz"
@@ -170,18 +171,18 @@ reject update-apply 9.8.7
     flock -x 9
     reject update-apply 9.8.7
 ) 9>"$data/maintenance.lock"
-test "$("$engine" update-apply 9.8.7)" = "$lib/nazorashi"
+test "$("$engine" update-apply 9.8.7)" = "$lib/nozarashi"
 test "$("$engine" update-version)" = 9.8.7
 test "$(cat "$lib/fonts/more/extra.bin")" = future
 cmp build/libwgpu_native.so "$lib/libwgpu_native.so"
-test "$("$lib/../.nazorashi-previous-$version/nazorashi-engine" update-version)" = "$version"
-cp "$source_engine" "$lib/nazorashi-engine"
-touch "$lib/../.nazorashi-previous-$version/keep"
+test "$("$lib/../.nozarashi-previous-$version/nozarashi-engine" update-version)" = "$version"
+cp "$source_engine" "$lib/nozarashi-engine"
+touch "$lib/../.nozarashi-previous-$version/keep"
 "$engine" update-stage 9.8.7 | jq -e '.ready' >/dev/null
-test "$("$engine" update-apply 9.8.7)" = "$lib/nazorashi"
-test -f "$lib/../.nazorashi-previous-$version/keep"
-test -z "$(find "$lib/.." -maxdepth 1 -name '.nazorashi-stage-*')"
-test "$(find "$lib/.." -maxdepth 1 -name ".nazorashi-previous-$version-*" | wc -l)" -eq 1
+test "$("$engine" update-apply 9.8.7)" = "$lib/nozarashi"
+test -f "$lib/../.nozarashi-previous-$version/keep"
+test -z "$(find "$lib/.." -maxdepth 1 -name '.nozarashi-stage-*')"
+test "$(find "$lib/.." -maxdepth 1 -name ".nozarashi-previous-$version-*" | wc -l)" -eq 1
 test -f "$data/updates.json"
 test ! -e "$data/launcher-update.tar.gz"
 echo 'Update checks, signatures, preferences, retry, resume, speed limit, Stop, integrity, active game protection and atomic switching passed.'

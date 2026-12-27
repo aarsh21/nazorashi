@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-engine="${ENGINE:-$PWD/build/nazorashi-engine}"
+engine="${ENGINE:-$PWD/build/nozarashi-engine}"
 root=$(mktemp -d)
 cleanup() {
     rm -rf -- "$root"
@@ -69,8 +69,8 @@ jq -e --arg wine "$root/bin/wine" --arg lutris "$lutris" --arg proton "$proton" 
     (.tools | index("taskset") != null)
 ' "$root/list.json" >/dev/null
 DRI_PRIME=1 "$engine" runtime-list "$id" | jq -e '.config.gpu == "1"' >/dev/null
-config="$XDG_DATA_HOME/nazorashi/runtime/$id.json"
-config_dir="$XDG_DATA_HOME/nazorashi/runtime"
+config="$XDG_DATA_HOME/nozarashi/runtime/$id.json"
+config_dir="$XDG_DATA_HOME/nozarashi/runtime"
 saved=$(jq -nc --arg runner "$lutris" '{
     runner: $runner, dxvk: true, vkd3d: true, esync: true, fsync: true,
     gamemode: true, mangohud: true, gamescope: true,

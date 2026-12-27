@@ -84,11 +84,12 @@ priv fn tidy_copies(storage: Storage) -> Vec<str> needs { std.sys.Fs } {
     kept
 }
 
-priv fn tidy() needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+priv fn tidy() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    library_repair_shortcuts()
     let storage = storage_paths()?
     if !is_directory(copy_notes(storage)) { return }
     let lock = acquire(storage, "moves", .ExclusiveNonBlocking) catch { EngineError { .. } => return }
     defer std.sys.Fs.close_quiet(move lock)
     let kept = tidy_copies(storage)
-    if !kept.is_empty() { fail EngineError { text: "${kept[0]} holds files Nazorashi didn't copy, so it was left alone." } }
+    if !kept.is_empty() { fail EngineError { text: "${kept[0]} holds files Nozarashi didn't copy, so it was left alone." } }
 }

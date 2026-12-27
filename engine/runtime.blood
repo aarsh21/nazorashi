@@ -123,12 +123,12 @@ priv fn valid_game_id(id: str) -> bool {
     true
 }
 
-priv fn runtime_config_path(id: str) -> str needs { std.sys.Env } fails { EngineError } {
+priv fn runtime_config_path(id: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let storage = storage_paths()?
     std.path.join(storage.root, "runtime/${id}.json")
 }
 
-priv fn runtime_log_path(id: str) -> str needs { std.sys.Env } fails { EngineError } {
+priv fn runtime_log_path(id: str) -> str needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let storage = storage_paths()?
     let name = std.enc.hex_32(std.hash.blake3(id))
     std.path.join(storage.root, "logs/$name.log")
@@ -173,7 +173,8 @@ priv fn find_tool(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
         if name == "umu-run" {
             let home = home_dir()
             let data = data_home()
-            for path in ["/usr/local/bin/umu-run", "/usr/bin/umu-run", "$home/.local/bin/umu-run", "$data/nazorashi/umu/umu-run"] {
+            let stored = if data.is_empty() { "" } else { std.path.join(app_folder(data), "umu/umu-run") }
+            for path in ["/usr/local/bin/umu-run", "/usr/bin/umu-run", "$home/.local/bin/umu-run", stored] {
                 if !executable_path(path).is_empty() { return .Some(path.clone()) }
             }
         }
@@ -315,22 +316,24 @@ priv fn discover_runners() -> Vec<RunnerInfo> needs { std.sys.Env, std.sys.Fs } 
 
     let wine_roots: Vec<str> = []
     if !data.is_empty() {
-        for sub in ["lutris/runners/wine", "wine", "wine-builds", "nazorashi/runners"] {
+        for sub in ["lutris/runners/wine", "wine", "wine-builds"] {
             wine_roots.push(std.path.join(data, sub))
         }
+        wine_roots.push(std.path.join(app_folder(data), "runners"))
     }
     if !home.is_empty() {
+        let shared = std.path.join(home, ".local/share")
         for sub in [
             ".local/share/lutris/runners/wine",
             ".var/app/net.lutris.Lutris/data/lutris/runners/wine",
             ".local/share/wine",
             ".local/share/wine-builds",
-            ".local/share/nazorashi/runners",
             ".local/opt",
             ".wine-builds",
         ] {
             wine_roots.push(std.path.join(home, sub))
         }
+        wine_roots.push(std.path.join(app_folder(shared), "runners"))
     }
     wine_roots.push("/opt")
     for root in wine_roots {

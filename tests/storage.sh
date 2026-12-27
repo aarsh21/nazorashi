@@ -3,13 +3,13 @@ set -eu
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root" XDG_DATA_HOME="$root/Game Data"
-engine=./build/nazorashi-engine
+engine=./build/nozarashi-engine
 umask 022
 doctor=$("$engine" doctor)
 library=$(printf '%s' "$doctor" | jq -er '.library')
 prefix=$(printf '%s' "$doctor" | jq -er '.prefix')
-test "$library" = "$XDG_DATA_HOME/nazorashi/library.json"
-test "$prefix" = "$XDG_DATA_HOME/nazorashi/wineprefix"
+test "$library" = "$XDG_DATA_HOME/nozarashi/library.json"
+test "$prefix" = "$XDG_DATA_HOME/nozarashi/wineprefix"
 touch "$root/Setup.EXE" "$root/not executable"
 "$engine" add "$root/Setup.EXE" '' '' ''
 test "$(stat -c %a "$library")" = 600
@@ -37,5 +37,5 @@ rm "$library"
 ln -s "$root/original" "$library"
 if "$engine" add /usr/bin/true Test '' '' 2>/dev/null; then exit 1; fi
 test -L "$library"
-XDG_DATA_HOME=relative "$engine" doctor | jq -e --arg expected "$HOME/.local/share/nazorashi/library.json" '.library == $expected' >/dev/null
+XDG_DATA_HOME=relative "$engine" doctor | jq -e --arg expected "$HOME/.local/share/nozarashi/library.json" '.library == $expected' >/dev/null
 echo 'XDG data placement, permissions and damaged library preservation passed.'

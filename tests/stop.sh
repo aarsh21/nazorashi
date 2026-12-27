@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-engine=$(realpath "${NAZORASHI_ENGINE:-${ENGINE:-build/nazorashi-engine}}")
+engine=$(realpath "${NOZARASHI_ENGINE:-${ENGINE:-build/nozarashi-engine}}")
 if [ ! -x "$engine" ]; then
     echo "Build the engine first: $engine" >&2
     exit 1
@@ -193,7 +193,7 @@ if [ -f "$HOME/race-child.pid" ]; then
     wait_gone "$(cat "$HOME/race-child.pid")"
 fi
 
-sessions="$XDG_DATA_HOME/nazorashi/sessions"
+sessions="$XDG_DATA_HOME/nozarashi/sessions"
 mkdir -p "$sessions"
 stale_token=deadbeefdeadbeefdeadbeefdeadbeef
 stale_record="$sessions/run-$stale_token.json"
@@ -247,8 +247,8 @@ chmod +x "$root/bin/wine" "$HOME/installer.sh"
 printf '%s\n' "$!" >"$root/install.runner"
 wait_file "$root/setup/run.pid"
 wait_file "$root/setup/child.pid"
-wait_file "$XDG_DATA_HOME/nazorashi/logs/installer.log"
-grep -q 'installer-output' "$XDG_DATA_HOME/nazorashi/logs/installer.log"
+wait_file "$XDG_DATA_HOME/nozarashi/logs/installer.log"
+grep -q 'installer-output' "$XDG_DATA_HOME/nozarashi/logs/installer.log"
 "$engine" stop installer
 await_status install
 test "$(cat "$root/setup/term")" = term
@@ -258,14 +258,14 @@ kill -0 "$unrelated"
 touch "$HOME/installer-quick"
 "$engine" install "$root/setup/setup.exe" "$root/prefix"
 rm "$HOME/installer-quick"
-test -f "$XDG_DATA_HOME/nazorashi/logs/installer.log"
+test -f "$XDG_DATA_HOME/nozarashi/logs/installer.log"
 if test -n "$(find "$sessions" -maxdepth 1 -type f -name 'run-*' -print -quit)"; then
     echo "Installer session was left behind" >&2
     exit 1
 fi
 echo 'Stopped installer exited 3, kept its log and released its lock.'
 
-rm -f "$XDG_DATA_HOME/nazorashi/logs/installer.log"
+rm -f "$XDG_DATA_HOME/nozarashi/logs/installer.log"
 cat > "$root/bin/winetricks" <<'SH'
 #!/bin/sh
 echo $$ > "$HOME/prep.pid"

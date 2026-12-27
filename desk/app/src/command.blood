@@ -94,7 +94,7 @@ priv fn actions(s: S) -> Vec<Command> {
         all.push(Command { key: "favorites", text: if s.only_favorites { "Show all games" } else { "Show favorites" }, hint: "", glyph: ic_star(), msg: .Browse { only: !s.only_favorites, collection: "" } })
     }
     for name in s.collections { all.push(Command { key: "show-$name", text: "Show $name", hint: "Collection", glyph: ic_tag(), msg: .Browse { only: false, collection: name.clone() } }) }
-    all.push(Command { key: "quit", text: "Quit Nazorashi", hint: "Ctrl Shift W", glyph: ic_log_out(), msg: .Quit })
+    all.push(Command { key: "quit", text: "Quit Nozarashi", hint: "Ctrl Shift W", glyph: ic_log_out(), msg: .Quit })
     all
 }
 

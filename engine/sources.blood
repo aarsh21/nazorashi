@@ -165,11 +165,11 @@ priv fn source_steam_tool_dir(path: str, name: str) -> bool needs { std.sys.Fs }
     source_tool_marker(path)
 }
 
-priv fn source_steam_prefix(appid: str) -> str needs { std.sys.Env } {
+priv fn source_steam_prefix(appid: str) -> str needs { std.sys.Env, std.sys.Fs } {
     if !source_is_digits(appid) { return "" }
     let data = source_xdg_data()
     if data.is_empty() { return "" }
-    let path = std.path.normalize(std.path.join(std.path.join(std.path.join(data, "nazorashi"), "prefixes"), "steam-$appid"))
+    let path = std.path.normalize(std.path.join(std.path.join(app_folder(data), "prefixes"), "steam-$appid"))
     if source_prefix_text_steam_compat(path) { return "" }
     path
 }
@@ -326,7 +326,7 @@ priv fn source_skip_exe_name(name: str) -> bool {
     let stem = source_lower_name(stem_of(name))
     if lower == "crashhandler.exe" || lower == "crashreportclient.exe" || lower == "crashsender.exe" || lower == "crashpad_handler.exe" || lower == "unins000.exe" || lower == "epicwebhelper.exe" || lower == "galaxyclient.exe" || lower == "steamwebhelper.exe" || lower == "steamservice.exe" || lower == "steam.exe" { return true }
     if lower.contains("crashhandler") || lower.contains("crashreport") || lower.contains("crashsender") || lower.contains("crashclient") || ascii_starts_with(lower, "crashpad") || ascii_ends_with(lower, "helper.exe") || ascii_ends_with(lower, "helper32.exe") || ascii_ends_with(lower, "helper64.exe") { return true }
-    for word in ["configure", "config", "readme", "license", "licence", "credits", "changelog", "repair", "updater", "patcher", "nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "chromedriver", "geckodriver", "msedgedriver", "operadriver"] {
+    for word in ["configure", "config", "readme", "license", "licence", "credits", "changelog", "repair", "updater", "patcher", "nozarashi", "nozarashi-engine", "nozarashi-catalog", "nozarashi-transfer", "nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "chromedriver", "geckodriver", "msedgedriver", "operadriver"] {
         if ascii_equals(stem, word) { return true }
     }
     false
@@ -552,7 +552,7 @@ priv fn source_steam_cached_cover(appid: str) -> str needs { std.sys.Env, std.sy
     if appid.is_empty() { return "" }
     let cache = source_xdg_cache()
     if cache.is_empty() { return "" }
-    let dir = std.path.join(std.path.join(cache, "nazorashi"), "steam")
+    let dir = std.path.join(app_folder(cache), "steam")
     for ext in [".png", ".jpg", ".jpeg", ".webp"] {
         let path = std.path.join(dir, "$appid$ext")
         if source_file_exists(path) { return std.path.normalize(path) }
@@ -1262,12 +1262,12 @@ priv fn source_desktop_cover(icon: str) -> str needs { std.sys.Fs } {
 
 priv fn source_own_desktop_file(name: str) -> bool {
     let lower = source_lower_name(name)
-    lower.contains("nazorashi")
+    lower.contains("nozarashi") || lower.contains("nazorashi")
 }
 
 priv fn source_own_title(name: str) -> bool {
     let lower = source_lower_name(name.trim())
-    lower == "nazorashi" || ascii_starts_with(lower, "nazorashi ")
+    lower == "nozarashi" || ascii_starts_with(lower, "nozarashi ") || lower == "nazorashi" || ascii_starts_with(lower, "nazorashi ")
 }
 
 priv fn source_xdg_data_dirs() -> Vec<str> needs { std.sys.Env } {

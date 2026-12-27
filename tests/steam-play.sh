@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-engine=$(realpath "${ENGINE:-build/nazorashi-engine}")
+engine=$(realpath "${ENGINE:-build/nozarashi-engine}")
 root=$(mktemp -d)
 unset SteamAppId SteamGameId WINEPREFIX || true
 export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
@@ -68,7 +68,7 @@ chmod +x "$root/bin/"*
 
 report=$("$engine" sources)
 echo "$report" | jq -e 'any(.[]; .source == "Steam" and .appid == "4242")' >/dev/null
-"$engine" add "$apps/common/Quest/Quest.exe" Quest "$XDG_DATA_HOME/nazorashi/prefixes/steam-4242" '' '' '' Steam 4242 ''
+"$engine" add "$apps/common/Quest/Quest.exe" Quest "$XDG_DATA_HOME/nozarashi/prefixes/steam-4242" '' '' '' Steam 4242 ''
 id=$("$engine" list | jq -er '.[0].id')
 
 echo 3 > "$HOME/length"
@@ -111,11 +111,11 @@ printf '%s\n' "Steam couldn't start." 'client output' 'libGL.so.1: cannot open s
 rm "$HOME/broken"
 
 calls=$(wc -l < "$HOME/steam-calls")
-"$engine" edit "$id" "$apps/common/Quest/Quest.exe" Quest "$XDG_DATA_HOME/nazorashi/prefixes/steam-4242" '' '-windowed' ''
+"$engine" edit "$id" "$apps/common/Quest/Quest.exe" Quest "$XDG_DATA_HOME/nozarashi/prefixes/steam-4242" '' '-windowed' ''
 "$engine" play "$id"
 test -e "$HOME/direct"
 rm "$HOME/direct"
-"$engine" edit "$id" "$apps/common/Quest/Quest.exe" Quest "$XDG_DATA_HOME/nazorashi/prefixes/steam-4242" '' '' ''
+"$engine" edit "$id" "$apps/common/Quest/Quest.exe" Quest "$XDG_DATA_HOME/nozarashi/prefixes/steam-4242" '' '' ''
 "$engine" runtime-save "$id" "$("$engine" runtime-list "$id" | jq -c --arg runner "$root/bin/wine" '.config | .runner = $runner')"
 "$engine" play "$id"
 test -e "$HOME/direct"

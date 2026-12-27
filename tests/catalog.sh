@@ -3,7 +3,7 @@ set -eu
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root" XDG_CACHE_HOME="$root/cache" PATH="$root:$PATH"
-app=${CATALOG:-"$PWD/build/nazorashi-catalog"}
+app=${CATALOG:-"$PWD/build/nozarashi-catalog"}
 rejects() {
     status=0
     "$app" "$@" > "$root/rejected" 2>/dev/null || status=$?
@@ -131,7 +131,7 @@ printf '%s' "$details" | jq -e '.description | contains("A tiny knight explores 
 printf '%s' "$details" | jq -e '(.description | contains("alert")) | not' >/dev/null
 screen=$(printf '%s' "$details" | jq -r '.screens[0]')
 test -f "$screen"
-case "$screen" in "$root/cache/nazorashi/screens/"*) ;; *) exit 1 ;; esac
+case "$screen" in "$root/cache/nozarashi/screens/"*) ;; *) exit 1 ;; esac
 if grep -F -e 'evil.example' -e 'http://i1.imageban.ru' "$root/requests"; then exit 1; else test "$?" -eq 1; fi
 "$app" details 'https://fitgirl-repacks.site/sparse/' | jq -e '.description == "Just a note." and .genre == "" and .packed == 0 and .original == 0 and .screens == []' >/dev/null
 before=$(wc -l < "$root/requests")
@@ -170,13 +170,13 @@ test "$(wc -l < "$root/requests")" -eq "$before"
 long_cover="https://i1.imageban.ru/out/2026/05/01/$(printf '%0150d' 0).jpg"
 "$app" covers "$(printf '["%s"]' "$long_cover")" | jq -e '. == [""]' >/dev/null
 test "$(wc -l < "$root/requests")" -eq "$before"
-cover1="$root/cache/nazorashi/covers/fedcba9876543210fedcba9876543210.jpg"
-cover2="$root/cache/nazorashi/covers/abcdef0123456789abcdef0123456789.jpg"
+cover1="$root/cache/nozarashi/covers/fedcba9876543210fedcba9876543210.jpg"
+cover2="$root/cache/nozarashi/covers/abcdef0123456789abcdef0123456789.jpg"
 cover_input='["https://imageban.ru.attacker.example/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg","","http://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg","https://i1.imageban.ru/out/2026/05/01/fedcba9876543210fedcba9876543210.jpg","https://i1.imageban.ru/out/2026/05/01/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz.jpg","","https://i1.imageban.ru/out/2026/05/01/abcdef0123456789abcdef0123456789.jpg"]'
 "$app" covers "$cover_input" | jq -e --arg cover1 "$cover1" --arg cover2 "$cover2" 'length == 7 and .[0] == "" and .[1] == "" and .[2] == "" and .[3] == $cover1 and .[4] == "" and .[5] == "" and .[6] == $cover2' >/dev/null
 test -f "$cover1"
 test -f "$cover2"
-test "$(find "$root/cache/nazorashi/covers" -type f | wc -l)" -eq 2
+test "$(find "$root/cache/nozarashi/covers" -type f | wc -l)" -eq 2
 test "$(wc -l < "$root/requests")" -eq "$((before + 2))"
 before=$(wc -l < "$root/requests")
 "$app" covers "$cover_input" | jq -e --arg cover1 "$cover1" --arg cover2 "$cover2" 'length == 7 and .[0] == "" and .[1] == "" and .[2] == "" and .[3] == $cover1 and .[4] == "" and .[5] == "" and .[6] == $cover2' >/dev/null
@@ -185,10 +185,16 @@ invalid_image='https://i1.imageban.ru/out/2026/05/01/111111111111111111111111111
 before=$(wc -l < "$root/requests")
 "$app" covers "[\"$invalid_image\"]" | jq -e '. == [""]' >/dev/null
 test "$(wc -l < "$root/requests")" -eq "$((before + 1))"
-test ! -e "$root/cache/nazorashi/covers/11111111111111111111111111111111.jpg"
+test ! -e "$root/cache/nozarashi/covers/11111111111111111111111111111111.jpg"
 rm "$cover1"
 before=$(wc -l < "$root/requests")
 "$app" covers "[\"$cover1_url\",\"$invalid_image\",\"$cover2_url\",\"$cover1_url\",\"$invalid_image\"]" | jq -e --arg a "$cover1" --arg b "$cover2" '. == [$a,"",$b,$a,""]' >/dev/null
 test -f "$cover1"
 test "$(wc -l < "$root/requests")" -eq "$((before + 2))"
+old_cover_dir="$root/oldcache/nazorashi/covers"
+mkdir -p "$old_cover_dir"
+printf cached > "$old_cover_dir/fedcba9876543210fedcba9876543210.jpg"
+XDG_CACHE_HOME="$root/oldcache" "$app" covers "[\"$cover1_url\"]" | jq -e --arg p "$old_cover_dir/fedcba9876543210fedcba9876543210.jpg" '. == [$p]' >/dev/null
+mkdir -p "$root/oldcache/nozarashi/covers"
+XDG_CACHE_HOME="$root/oldcache" "$app" covers "[\"$cover2_url\"]" | jq -e --arg p "$root/oldcache/nozarashi/covers/abcdef0123456789abcdef0123456789.jpg" '. == [$p]' >/dev/null
 echo 'Catalog search, filtering, pagination, browse, covers, caching, failure and desktop handoff passed.'

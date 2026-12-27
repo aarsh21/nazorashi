@@ -2,7 +2,7 @@ namespace transfer
 
 pub const METADATA_TIMEOUT: u64 = 60_000_000_000
 const METADATA_BYTES: i64 = 10_000_000
-const METADATA_SAVE_PATH: str = "/proc/nazorashi-transfer-metadata"
+const METADATA_SAVE_PATH: str = "/proc/nozarashi-transfer-metadata"
 const MAX_DUPLICATES: u32 = 500
 
 @derive(std.Json)

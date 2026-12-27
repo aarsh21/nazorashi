@@ -370,12 +370,12 @@ priv fn is_shell_setup(path: str) -> bool needs { std.sys.Fs } {
 
 priv fn inspect_linux(setup: str, len: u64) -> Inspect needs { std.sys.Fs } fails { EngineError } {
     let .Some(shell) = shell_header(setup) else {
-        fail EngineError { text: "This script isn't a game installer Nazorashi knows. Choose a GOG .sh installer or a Windows setup program." }
+        fail EngineError { text: "This script isn't a game installer Nozarashi knows. Choose a GOG .sh installer or a Windows setup program." }
     }
     let listed = archive_listing(setup, len)
     let list = listed ?? Listing {}
     if !list.mojo && !ascii_contains(shell.script, "mojo") {
-        fail EngineError { text: "This installer isn't made with MojoSetup, so Nazorashi can't run it." }
+        fail EngineError { text: "This installer isn't made with MojoSetup, so Nozarashi can't run it." }
     }
     let gog = ascii_contains(shell.label, "GOG.com")
     let title = product_title(shell.label)

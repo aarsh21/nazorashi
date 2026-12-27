@@ -10,7 +10,7 @@ export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/confi
 export XDG_DATA_DIRS="$root/share"
 export PATH="$root/bin:/usr/bin:/bin"
 unset WINEPREFIX || true
-engine=${ENGINE:-build/nazorashi-engine}
+engine=${ENGINE:-build/nozarashi-engine}
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$root/share" "$root/bin"
 
 make_file() {
@@ -174,13 +174,13 @@ snapshot > "$root/before.sha"
 
 expect_ok "$engine" sources
 sources=$(cat "$root/out")
-steam_prefix_100="$XDG_DATA_HOME/nazorashi/prefixes/steam-100"
+steam_prefix_100="$XDG_DATA_HOME/nozarashi/prefixes/steam-100"
 has_entry "$sources" "Steam" "Steam Windows" "$steamapps/common/Steam Windows/Steam Windows.exe" "$steam_prefix_100"
 has_entry "$sources" "Steam" "Native Quest" "$steamapps/common/Native Quest/run.sh" ""
-has_entry "$sources" "Steam" "Alt Quest" "$alt1apps/common/Alt Quest/Alt Quest.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-202"
-has_entry "$sources" "Steam" "Old Library" "$alt2apps/common/Old Library/Old Library.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-203"
-has_entry "$sources" "Steam" "Snap Game" "$snapapps/common/Snap Game/Snap Game.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-303"
-has_entry "$sources" "Steam" "Flatpak Game" "$flatpakapps/common/Flatpak Game/Flatpak Game.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-404"
+has_entry "$sources" "Steam" "Alt Quest" "$alt1apps/common/Alt Quest/Alt Quest.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-202"
+has_entry "$sources" "Steam" "Old Library" "$alt2apps/common/Old Library/Old Library.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-203"
+has_entry "$sources" "Steam" "Snap Game" "$snapapps/common/Snap Game/Snap Game.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-303"
+has_entry "$sources" "Steam" "Flatpak Game" "$flatpakapps/common/Flatpak Game/Flatpak Game.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-404"
 has_entry "$sources" "Heroic" "Heroic Legend" "$HOME/Games/Heroic/Heroic Legend/Binaries/Heroic.exe" "$HOME/Games/Heroic/Prefixes/Heroic Custom"
 has_entry "$sources" "Heroic" "Heroic Shared" "$HOME/Games/Heroic/Heroic Shared/Heroic.exe" "$steam_prefix_100"
 has_entry "$sources" "Heroic" "Heroic Fallback" "$HOME/Games/Heroic/Heroic Fallback/Heroic.exe" "$HOME/Games/Heroic/Prefixes/default/hero-fallback"
@@ -220,8 +220,8 @@ expect_ok "$engine" discovery scan
 report=$(cat "$root/out")
 check_art "$report"
 has_entry "$report" "Steam" "Steam Windows" "$steamapps/common/Steam Windows/Steam Windows.exe" "$steam_prefix_100"
-has_entry "$report" "Steam" "Alt Quest" "$alt1apps/common/Alt Quest/Alt Quest.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-202"
-has_entry "$report" "Steam" "Snap Game" "$snapapps/common/Snap Game/Snap Game.exe" "$XDG_DATA_HOME/nazorashi/prefixes/steam-303"
+has_entry "$report" "Steam" "Alt Quest" "$alt1apps/common/Alt Quest/Alt Quest.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-202"
+has_entry "$report" "Steam" "Snap Game" "$snapapps/common/Snap Game/Snap Game.exe" "$XDG_DATA_HOME/nozarashi/prefixes/steam-303"
 has_entry "$report" "Heroic" "Heroic Legend" "$HOME/Games/Heroic/Heroic Legend/Binaries/Heroic.exe" "$HOME/Games/Heroic/Prefixes/Heroic Custom"
 has_entry "$report" "Heroic" "Heroic Shared" "$HOME/Games/Heroic/Heroic Shared/Heroic.exe" "$steam_prefix_100"
 has_entry "$report" "Heroic" "Flatpak Hero" "$HOME/Games/Heroic/Flatpak Hero/Flatpak.exe" "$HOME/Games/Heroic/Prefixes/Flatpak Prefix"
@@ -233,7 +233,7 @@ no_under "$report" "$library_common/Proton 9.0"
 no_under "$report" "$library_common/SteamLinuxRuntime_sniper"
 no_under "$report" "$library_common/Steam Runtime Content"
 
-expect_ok "$engine" add "$alt1apps/common/Alt Quest/Alt Quest.exe" "Alt Quest" "$XDG_DATA_HOME/nazorashi/prefixes/steam-202" ""
+expect_ok "$engine" add "$alt1apps/common/Alt Quest/Alt Quest.exe" "Alt Quest" "$XDG_DATA_HOME/nozarashi/prefixes/steam-202" ""
 expect_ok "$engine" discovery scan
 report=$(cat "$root/out")
 no_compat_prefix "$report"

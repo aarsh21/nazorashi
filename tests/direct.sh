@@ -2,7 +2,7 @@
 set -eu
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
-helper=$(realpath "${TRANSFER:-build/nazorashi-transfer}")
+helper=$(realpath "${TRANSFER:-build/nozarashi-transfer}")
 export HOME="$root" PATH="$root/bin:$PATH"
 mkdir -p "$root/bin" "$root/My Downloads"
 cat > "$root/bin/curl" <<'SH'

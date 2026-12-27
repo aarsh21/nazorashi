@@ -12,7 +12,7 @@ install -d -m755 "$stage/DEBIAN"
 sed "s/@ARCH@/$arch/" packaging/debian.control > "$stage/DEBIAN/control"
 chmod 755 "$stage"
 mkdir -p dist
-file="nazorashi_$(awk '/^Version:/ { print $2 }' packaging/debian.control)_$arch.deb"
+file="nozarashi_$(awk '/^Version:/ { print $2 }' packaging/debian.control)_$arch.deb"
 dpkg-deb --root-owner-group --build "$stage" "dist/$file"
 cd dist
 sha256sum "$file" > "$file.sha256"

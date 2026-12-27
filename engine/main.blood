@@ -383,7 +383,22 @@ priv fn resolve_cover(raw: str) -> str needs { std.sys.Fs } fails { EngineError 
     resolve_file(raw, "cover image")?
 }
 
-priv fn storage_paths() -> Storage needs { std.sys.Env } fails { EngineError } {
+priv fn offline() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("NOZARASHI_OFFLINE").is_some() || std.sys.Env.var("NAZORASHI_OFFLINE").is_some()
+}
+
+priv fn app_folder_present(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.Dir
+}
+
+priv fn app_folder(base: str) -> str needs { std.sys.Fs } {
+    let old = std.path.join(base, "nazorashi")
+    let fresh = std.path.join(base, "nozarashi")
+    if app_folder_present(old) && !app_folder_present(fresh) { old } else { fresh }
+}
+
+priv fn storage_paths() -> Storage needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let base = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
         .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
         .None => "",
@@ -399,7 +414,7 @@ priv fn storage_paths() -> Storage needs { std.sys.Env } fails { EngineError } {
     if root_base.is_empty() {
         fail EngineError { text: "Cannot find a home folder for the library." }
     }
-    let root = std.path.join(root_base, "nazorashi")
+    let root = app_folder(root_base)
     Storage {
         root: root.clone(),
         library: std.path.join(root, "library.json"),
@@ -962,7 +977,7 @@ priv fn run_game(storage: Storage, game: Game, log: str, playing: (bool) -> ())
     let config = runtime ?? load_runtime_config(id)?
     let launch = launch_from_config(game, dir, prefix, config) catch {
         EngineError { text } => {
-            if text != NEED_UMU || std.sys.Env.var("NAZORASHI_OFFLINE").is_some() { fail EngineError { text } }
+            if text != NEED_UMU || offline() { fail EngineError { text } }
             let _ = runner_install("umu") catch {
                 EngineError { text: reason } => {
                     if reason == STOPPED { fail EngineError { text: STOPPED } }

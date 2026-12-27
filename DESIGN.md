@@ -1,6 +1,6 @@
-# Nazorashi design rules
+# Nozarashi design rules
 
-Nazorashi is a game library with the calm of a good developer tool: a quiet frame, dense lists, precise type, and game artwork as the hero. Keep its own palette, artwork and name. Don’t copy another app’s.
+Nozarashi is a game library with the calm of a good developer tool: a quiet frame, dense lists, precise type, and game artwork as the hero. Keep its own palette, artwork and name. Don’t copy another app’s.
 
 Colors, type and button styles live in `desk/app/src/palette.blood`. Shared controls live in `desk/app/src/controls.blood`, floating surfaces in `desk/app/src/overlays.blood`, the window frame in `desk/app/src/frame.blood`, and icon names in `desk/app/src/icons.blood`. Use them instead of drawing new ones.
 

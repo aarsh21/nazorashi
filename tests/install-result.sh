@@ -3,8 +3,8 @@ set -eu
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
-engine=$(realpath "${ENGINE:-build/nazorashi-engine}")
-data="$XDG_DATA_HOME/nazorashi"
+engine=$(realpath "${ENGINE:-build/nozarashi-engine}")
+data="$XDG_DATA_HOME/nozarashi"
 mkdir -p "$HOME" "$root/bin"
 export PATH="$root/bin:$PATH"
 cat > "$root/bin/wine" <<'RUN'

@@ -1,6 +1,6 @@
 # FitGirl UI fixture
 
-Launch Nazorashi with a synthetic FitGirl catalog and a local seeded torrent:
+Launch Nozarashi with a synthetic FitGirl catalog and a local seeded torrent:
 
 ```sh
 make fitgirl-fixture

@@ -6,7 +6,7 @@ copyright notice, and the license that applies.
 
 ## Lucide Icons — ISC License and MIT License
 
-Nazorashi bundles Lucide's icon font (`assets/fonts/lucide.ttf`) and names its glyphs in
+Nozarashi bundles Lucide's icon font (`assets/fonts/lucide.ttf`) and names its glyphs in
 `desk/app/src/icons.blood`. Lucide is Copyright (c) 2026 Lucide Icons and Contributors and is
 licensed under the ISC License; some icons derive from Feather (Copyright (c) 2013-present Cole
 Bemis, MIT License). The full text is in [LUCIDE-LICENSE](LUCIDE-LICENSE).

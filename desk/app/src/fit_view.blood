@@ -310,7 +310,7 @@ priv fn fit_finished(f: FitState, mut v: ui.View<Msg>, c: Ink) {
 priv fn fit_forget(f: FitState, mut v: ui.View<Msg>, c: Ink) {
     v.col("choices-box", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
         fit_text(mut v, "title", "Forget the download for ${f.title}?", words(26.0, SERIF, c.ink))
-        fit_text(mut v, "warning", "Nazorashi will forget the saved progress. You won’t be able to resume this download. Files already on disk will stay in this folder:", words(14.0, REGULAR, c.ink))
+        fit_text(mut v, "warning", "Nozarashi will forget the saved progress. You won’t be able to resume this download. Files already on disk will stay in this folder:", words(14.0, REGULAR, c.ink))
         fit_text(mut v, "folder", f.folder, words(12.5, MONO, c.soft))
         v.row("choices", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             fit_button(mut v, c, "keep", "Keep download", .Outlined, "", .KeepJob)

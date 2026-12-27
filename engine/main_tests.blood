@@ -90,8 +90,8 @@ test "library lifecycle, persistence, native and Wine launches" {
         assert std.sys.Stdio.Capture.stdout_text()? == ""
         assert std.sys.Stdio.Capture.stderr_text()? == ""
 
-        let library_path = std.path.join(data, "nazorashi/library.json")
-        let lock_path = std.path.join(data, "nazorashi/library.lock")
+        let library_path = std.path.join(data, "nozarashi/library.json")
+        let lock_path = std.path.join(data, "nozarashi/library.lock")
         let stored = std.sys.Fs.read_text(library_path)?
         let stored_games: Vec<Game> = std.json.decode<Vec<Game>>(stored)?
         assert stored_games.len() == 1u64
@@ -105,14 +105,14 @@ test "library lifecycle, persistence, native and Wine launches" {
         assert (lib_stat.mode & 511u16) == 384u16
         let lock_stat = std.sys.Fs.stat(lock_path)?
         assert (lock_stat.mode & 511u16) == 384u16
-        let dir_stat = std.sys.Fs.stat(std.path.join(data, "nazorashi"))?
+        let dir_stat = std.sys.Fs.stat(std.path.join(data, "nozarashi"))?
         assert (dir_stat.mode & 511u16) == 448u16
 
         clear_stdio()
         assert run_cli(["doctor"]) == 0u8
         let doc: Doctor = std.json.decode<Doctor>(std.sys.Stdio.Capture.stdout_text()?)?
         assert doc.wine == "wine-test 1.2"
-        assert doc.prefix == std.path.join(data, "nazorashi/wineprefix")
+        assert doc.prefix == std.path.join(data, "nozarashi/wineprefix")
         assert doc.library == library_path
 
         clear_stdio()
@@ -188,14 +188,14 @@ test "the shared prefix setting covers installs and added games, with errors kep
         std.sys.Env.Test.set("HOME", home)
         std.sys.Env.Test.set("XDG_DATA_HOME", data)
         std.sys.Env.Test.set("PATH", "$bin:/usr/bin:/bin")
-        let shared = std.path.join(data, "nazorashi/wineprefix")
+        let shared = std.path.join(data, "nozarashi/wineprefix")
 
         let pack = std.path.join(home, "A Game [FitGirl Repack] ' ; &")
         std.sys.Fs.create_dir_mode(pack, 448u32)?
         let setup = std.path.join(pack, "setup.exe")
         std.sys.Fs.write(setup, std.bytes.of_str("setup"))?
-        std.sys.Fs.make_dir_all(std.path.join(data, "nazorashi"))?
-        std.sys.Fs.write(std.path.join(data, "nazorashi/settings.json"), std.bytes.of_str("{\"own_prefix\":false}"))?
+        std.sys.Fs.make_dir_all(std.path.join(data, "nozarashi"))?
+        std.sys.Fs.write(std.path.join(data, "nozarashi/settings.json"), std.bytes.of_str("{\"own_prefix\":false}"))?
 
         clear_stdio()
         assert run_install(["install", setup.clone(), ""]) == 0u8
@@ -263,7 +263,7 @@ test "the shared prefix setting covers installs and added games, with errors kep
         clear_stdio()
         assert run_cli(["doctor"]) == 0u8
         let doc: Doctor = std.json.decode<Doctor>(std.sys.Stdio.Capture.stdout_text()?)?
-        assert doc.wine == "" && doc.prefix == shared && doc.library == std.path.join(data, "nazorashi/library.json")
+        assert doc.wine == "" && doc.prefix == shared && doc.library == std.path.join(data, "nozarashi/library.json")
         clear_stdio()
         assert run_cli(["add", setup.clone(), "Win", "", ""]) == 0u8
         clear_stdio()
@@ -350,7 +350,7 @@ test "damaged library and unknown commands fail without stdout" {
         std.sys.Env.Test.set("HOME", home)
         std.sys.Env.Test.set("XDG_DATA_HOME", data)
         std.sys.Env.Test.set("PATH", "/usr/bin:/bin")
-        let root = std.path.join(data, "nazorashi")
+        let root = std.path.join(data, "nozarashi")
         std.sys.Fs.make_dir_all(root)?
         let library = std.path.join(root, "library.json")
         std.sys.Fs.write(library, std.bytes.of_str("{not json"))?
@@ -492,7 +492,7 @@ test "candidate scan skips system folders, plumbing and symlinks and sorts by si
         assert run_cli(["candidates", ""]) == 0u8
         assert std.sys.Stdio.Capture.stdout_text()? == "[]\n"
 
-        let default_drive = std.path.join(home, "data/nazorashi/wineprefix/drive_c")
+        let default_drive = std.path.join(home, "data/nozarashi/wineprefix/drive_c")
         let default_game = std.path.join(default_drive, "Games/Default")
         std.sys.Fs.make_dir_all(default_game)?
         let default_exe = std.path.join(default_game, "Default.exe")
@@ -506,15 +506,97 @@ test "candidate scan skips system folders, plumbing and symlinks and sorts by si
     }
 }
 
+priv fn test_exists(path: str) -> bool needs { std.sys.Fs } {
+    let _st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+test "old data, state and cache folders are kept until new ones exist" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-folders")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        let state = std.path.join(home, "state")
+        let cache = std.path.join(home, "cache")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_STATE_HOME", state)
+        std.sys.Env.Test.set("XDG_CACHE_HOME", cache)
+        std.sys.Env.Test.set("PATH", "/usr/bin:/bin")
+        let old_data = std.path.join(data, "nazorashi")
+        let old_state = std.path.join(state, "nazorashi")
+        let old_cache = std.path.join(cache, "nazorashi")
+        let old_cover = std.path.join(old_cache, "covers/old.jpg")
+        std.sys.Fs.make_dir_all(std.path.join(old_cache, "covers"))?
+        std.sys.Fs.make_dir_all(old_data)?
+        std.sys.Fs.make_dir_all(old_state)?
+        std.sys.Fs.write(old_cover, std.bytes.of_str("old"))?
+
+        clear_stdio()
+        assert run_cli(["doctor"]) == 0u8
+        let old_doc: Doctor = std.json.decode<Doctor>(std.sys.Stdio.Capture.stdout_text()?)?;
+        assert old_doc.library == std.path.join(old_data, "library.json")
+        assert old_doc.prefix == std.path.join(old_data, "wineprefix")
+
+        clear_stdio()
+        assert run_cli(["library-save", "game-1", "{\"id\":\"game-1\"}"]) == 0u8
+        assert test_exists(std.path.join(old_state, "library-meta.json"))
+
+        clear_stdio()
+        assert run_cli(["cache-clear"]) == 0u8
+        assert !test_exists(old_cover)
+
+        std.sys.Fs.make_dir_all(std.path.join(old_cache, "covers"))?
+        std.sys.Fs.write(old_cover, std.bytes.of_str("old"))?
+        std.sys.Fs.make_dir_all(std.path.join(cache, "nozarashi/covers"))?
+        let new_cover = std.path.join(cache, "nozarashi/covers/new.jpg")
+        std.sys.Fs.write(new_cover, std.bytes.of_str("new"))?
+        clear_stdio()
+        assert run_cli(["cache-clear"]) == 0u8
+        assert !test_exists(new_cover)
+        assert test_exists(old_cover)
+
+        let new_data = std.path.join(data, "nozarashi")
+        std.sys.Fs.make_dir_all(new_data)?
+        clear_stdio()
+        assert run_cli(["doctor"]) == 0u8
+        let new_doc: Doctor = std.json.decode<Doctor>(std.sys.Stdio.Capture.stdout_text()?)?;
+        assert new_doc.library == std.path.join(new_data, "library.json")
+        assert new_doc.prefix == std.path.join(new_data, "wineprefix")
+
+        std.sys.Fs.make_dir_all(std.path.join(state, "nozarashi"))?
+        clear_stdio()
+        assert run_cli(["library-save", "game-2", "{\"id\":\"game-2\"}"]) == 0u8
+        assert test_exists(std.path.join(state, "nozarashi/library-meta.json"))
+    }
+}
+
 test "system game launchers resolve bare executables only from packaged desktop files" {
     provide { std.sys.SystemFs } {
         let dir = "/usr/share/applications"
         let info = source_desktop_parse("[Desktop Entry]\nType=Application\nCategories=Game;\nName=Sample\nExec=printf %f\n")
         assert source_system_game(info, dir) == "/usr/bin/printf"
         assert source_system_game(info, "/home/example/applications").is_empty()
-        for invalid in ["sh -c example", "env OTHER=1 game", "../bin/printf", "nazorashi"] {
+        for invalid in ["sh -c example", "env OTHER=1 game", "../bin/printf", "nozarashi", "nazorashi"] {
             let other = source_desktop_parse("[Desktop Entry]\nExec=$invalid\n")
             assert source_system_game(other, dir).is_empty()
         }
+    }
+}
+
+test "old and new app names are kept out of game sources" {
+    for name in ["io.github.aarsh21.Nozarashi.desktop", "io.github.nazorashi.Nazorashi.desktop", "nozarashi-0123.desktop", "nazorashi-0123.desktop"] {
+        assert source_own_desktop_file(name)
+    }
+    assert !source_own_desktop_file("Tide Pool.desktop")
+    for title in ["Nozarashi", "Nozarashi 0.6.0", "Nazorashi", "Nazorashi 0.6.0"] {
+        assert source_own_title(title)
+    }
+    assert !source_own_title("Tide Pool")
+    for name in ["nozarashi", "nozarashi-engine", "nozarashi-catalog", "nozarashi-transfer", "nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer"] {
+        assert source_skip_exe_name(name)
     }
 }

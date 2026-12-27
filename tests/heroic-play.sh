@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-engine=$(realpath "${ENGINE:-build/nazorashi-engine}")
+engine=$(realpath "${ENGINE:-build/nozarashi-engine}")
 root=$(mktemp -d)
 unset HEROIC_APP_NAME WINEPREFIX XDG_DATA_DIRS || true
 export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"

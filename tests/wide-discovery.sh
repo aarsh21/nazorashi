@@ -1,14 +1,14 @@
 #!/bin/sh
 set -eu
-engine=$(realpath "${ENGINE:-build/nazorashi-engine}")
+engine=$(realpath "${ENGINE:-build/nozarashi-engine}")
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_DIRS="$root/share" XDG_CACHE_HOME="$root/cache"
 unset WINEPREFIX
-export NAZORASHI_OFFLINE=1
+export NOZARASHI_OFFLINE=1
 dir="$HOME/Archive/Disks/2024/Keep"
-mkdir -p "$dir" "$XDG_DATA_HOME/nazorashi"
-printf '%s\n' '{"automatic":true,"folders":[]}' > "$XDG_DATA_HOME/nazorashi/discovery.json"
+mkdir -p "$dir" "$XDG_DATA_HOME/nozarashi"
+printf '%s\n' '{"automatic":true,"folders":[]}' > "$XDG_DATA_HOME/nozarashi/discovery.json"
 game() {
     mkdir -p "$(dirname "$1")"
     printf '%s\n' '#!/bin/sh' 'touch "$HOME/started"' > "$1"

@@ -172,7 +172,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
 }
 
 priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
-    sh.window_with(.Main, "Nazorashi", ui.app.WindowSpec {
+    sh.window_with(.Main, "Nozarashi", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 }, min: .Some(ui.app.Size { w: 760.0, h: 520.0 }), visible: !s.hidden }
         theme: if s.dark() { .Dark } else { .Light }
         motion: if s.calm { .Reduced } else { .Full }
@@ -457,7 +457,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
 }
 
 priv fn home_dir() -> str needs { std.sys.Fs, std.sys.Env } {
-    let set = std.sys.Env.var("NAZORASHI_BIN") ?? ""
+    let set = std.sys.Env.var("NOZARASHI_BIN") ?? ""
     if !set.is_empty() { return set }
     let exe = (try std.sys.Fs.read_link("/proc/self/exe")).ok() ?? ""
     std.path.parent(exe) ?? "."

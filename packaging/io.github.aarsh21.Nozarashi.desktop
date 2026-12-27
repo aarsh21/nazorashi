@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Nazorashi
+Name=Nozarashi
 GenericName=Game Launcher
 Comment=Install local repacks and play Linux and Windows games
-Exec=nazorashi
-Icon=io.github.nazorashi.Nazorashi
+Exec=nozarashi
+Icon=io.github.aarsh21.Nozarashi
 Terminal=false
 Categories=Game;
 Keywords=Games;Library;Wine;FitGirl;Repack;

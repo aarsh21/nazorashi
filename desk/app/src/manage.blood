@@ -788,7 +788,7 @@ priv fn uninstalling(s: S, mut v: ui.View<Msg>, c: Ink) {
             prose(mut v, "note", what_happens(p.kind), words(14.5, REGULAR, c.ink))
             prose(mut v, "path", p.path, words(12.5, MONO, c.ink))
             if !p.reason.is_empty() { prose(mut v, "reason", p.reason, words(13.5, REGULAR, c.soft)) }
-        } else { prose(mut v, "note", "Nazorashi can't uninstall this game. ${p.reason}", words(14.5, REGULAR, c.ink)) }
+        } else { prose(mut v, "note", "Nozarashi can't uninstall this game. ${p.reason}", words(14.5, REGULAR, c.ink)) }
     }
     said(s, mut v, c)
     choices(mut v) { mut v =>
@@ -965,7 +965,7 @@ priv fn grouping(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
 
 priv fn restoring(s: S, mut v: ui.View<Msg>, c: Ink) {
     let m = s.page.manage
-    prose(mut v, "note", "Saves with the same name are replaced by the backup. Other files stay. Nazorashi first keeps a copy of the current saves in its save-backups folder.", words(14.5, REGULAR, c.ink))
+    prose(mut v, "note", "Saves with the same name are replaced by the backup. Other files stay. Nozarashi first keeps a copy of the current saves in its save-backups folder.", words(14.5, REGULAR, c.ink))
     prose(mut v, "from", "From ${m.folders.remote}", words(12.5, MONO, c.ink))
     prose(mut v, "to", "To ${m.folders.saves}", words(12.5, MONO, c.ink))
     said(s, mut v, c)
@@ -1004,7 +1004,7 @@ priv fn tools(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
         group(mut v, c, "tools") { mut v =>
             tool_row(mut v, c, "folder", ic_folder(), "Open folder", short_path(s, install_root(g.path)), MONO, true, .Folder)
             tool_row(mut v, c, "log", ic_scroll_text(), "Log", "What the game printed the last time it ran", REGULAR, false, .Open { chore: .Log })
-            tool_row(mut v, c, "pin", ic_pin(), "Add to app menu", "Starts the game without opening Nazorashi", REGULAR, false, .Shortcut)
+            tool_row(mut v, c, "pin", ic_pin(), "Add to app menu", "Starts the game without opening Nozarashi", REGULAR, false, .Shortcut)
             if idle && g.source != "Steam" { tool_row(mut v, c, "move", ic_folder_input(), "Move to another folder", "Or another drive", REGULAR, false, .Open { chore: .Move }) }
             if s.page.manage.options.clone() is .Some(r) {
                 if idle && is_windows(g) && r.tools.contains("winetricks") && !through_steam(g, r.config.runner) {

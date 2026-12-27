@@ -4,7 +4,7 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
 export PATH="$root/bin:$PATH"
-engine=$(realpath "${NAZORASHI_ENGINE:-build/nazorashi-engine}")
+engine=$(realpath "${NOZARASHI_ENGINE:-build/nozarashi-engine}")
 mkdir -p "$root/bin" "$root/Games" "$root/Prefix"
 add() {
     "$engine" add "$1" "$2" "${3-}" ""

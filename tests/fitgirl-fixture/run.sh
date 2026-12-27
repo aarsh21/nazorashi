@@ -17,4 +17,4 @@ printf 'HOME: %s\n' "$HOME" >&2
 printf 'Search the catalog for Summit.\n' >&2
 printf 'Magnet: %s\n' "$(head -n 1 "$root/state/magnet-link")" >&2
 printf 'Check results with: sh %s %s\n' "$here/status.sh" "$root" >&2
-exec "$repo/build/nazorashi"
+exec "$repo/build/nozarashi"

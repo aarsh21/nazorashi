@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-engine=${NAZORASHI_ENGINE:-$PWD/build/nazorashi-engine}
+engine=${NOZARASHI_ENGINE:-$PWD/build/nozarashi-engine}
 if [ ! -x "$engine" ]; then
     echo "Build the engine first: $engine" >&2
     exit 1
@@ -21,7 +21,7 @@ trap cleanup EXIT
 
 host_home=${HOME:-}
 export HOME="$root/Home" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
-mkdir -p "$HOME" "$XDG_CACHE_HOME/nazorashi/tmp" "$root/bin" "$root/empty"
+mkdir -p "$HOME" "$XDG_CACHE_HOME/nozarashi/tmp" "$root/bin" "$root/empty"
 real_cp=$(command -v cp)
 real_mv=$(command -v mv)
 log="$root/tool.log"
@@ -53,7 +53,7 @@ if [ -f "$root/change-nested" ]; then
     printf ' changed' >> "\$source_dir/saves/slot"
 fi
 if [ -f "$root/lock-library" ]; then
-    chmod a-w "$XDG_DATA_HOME/nazorashi"
+    chmod a-w "$XDG_DATA_HOME/nozarashi"
 fi
 exec "$real_cp" "\$@"
 EOF
@@ -71,7 +71,7 @@ if [ -f "$root/collide-publish" ]; then
     printf 'intruder' > "\$last/keep.txt"
 fi
 if [ -f "$root/lock-library" ]; then
-    chmod a-w "$XDG_DATA_HOME/nazorashi"
+    chmod a-w "$XDG_DATA_HOME/nozarashi"
 fi
 if [ -f "$root/kill-publish" ]; then
     rm "$root/kill-publish"
@@ -166,10 +166,10 @@ try_cross() {
     [ -d "$base" ] && [ -w "$base" ] || return 1
     base_dev=$(stat -c %d "$base" 2>/dev/null) || return 1
     [ "$base_dev" != "$root_dev" ] || return 1
-    cross_root=$(mktemp -d "$base/nazorashi-cross-move.XXXXXX" 2>/dev/null) || return 1
+    cross_root=$(mktemp -d "$base/nozarashi-cross-move.XXXXXX" 2>/dev/null) || return 1
 }
 
-try_cross "${host_home:+$host_home/.cache/nazorashi/tmp}" || true
+try_cross "${host_home:+$host_home/.cache/nozarashi/tmp}" || true
 [ -n "$cross_root" ] || try_cross /var/tmp || true
 [ -n "$cross_root" ] || try_cross /tmp || true
 [ -n "$cross_root" ] || try_cross "/run/user/$uid" || true
@@ -248,7 +248,7 @@ test ! -e "$dir"
 plays "$id"
 "$engine" list | jq -e --arg dest "$target/$title" --arg id "$id" '.[] | select(.id == $id) | .path == ($dest+"/bin/game") and .cwd == $dest and .cover == ($dest+"/cover.jpg")' >/dev/null
 "$engine" library-meta | jq -e --arg path "$target/$title/saves" 'any(.saves == $path)' >/dev/null
-test ! -e "$XDG_DATA_HOME/nazorashi/move.json"
+test ! -e "$XDG_DATA_HOME/nozarashi/move.json"
 
 title='Collision'
 dir="$root/Games/$title"
@@ -281,7 +281,7 @@ if [ "$uid" -ne 0 ]; then
     token=$("$engine" move-plan "$id" "$target" | jq -er .token)
     touch "$root/lock-library"
     refuse move-game "$id" "$target" "$token"
-    chmod u+w "$XDG_DATA_HOME/nazorashi"
+    chmod u+w "$XDG_DATA_HOME/nozarashi"
     rm "$root/lock-library"
     test -x "$dir/bin/game"
     test ! -e "$target/$title"
@@ -399,7 +399,7 @@ if [ -n "$cross_root" ]; then
     test ! -e "$dir"
     plays "$id"
     assert_no_staging "$cross_target"
-    test -z "$(ls "$XDG_DATA_HOME/nazorashi/moves")"
+    test -z "$(ls "$XDG_DATA_HOME/nozarashi/moves")"
 
     title='Nested Saves'
     dir="$root/Games/$title"
@@ -462,7 +462,7 @@ if [ -n "$cross_root" ]; then
         token=$("$engine" move-plan "$id" "$cross_target" | jq -er .token)
         touch "$root/lock-library"
         refuse move-game "$id" "$cross_target" "$token"
-        chmod u+w "$XDG_DATA_HOME/nazorashi"
+        chmod u+w "$XDG_DATA_HOME/nozarashi"
         rm "$root/lock-library"
         test -x "$dir/bin/game"
         test ! -e "$cross_target/$title"

@@ -55,7 +55,7 @@ priv fn library_home() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn library_state_paths() -> LibraryState needs { std.sys.Env } fails { EngineError } {
+priv fn library_state_paths() -> LibraryState needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let base = match std.sys.Env.var_non_empty("XDG_STATE_HOME") {
         .Some(v) => if std.path.is_abs(v) && !has_nul(v) { std.path.normalize(v) } else { "" },
         .None => "",
@@ -69,7 +69,7 @@ priv fn library_state_paths() -> LibraryState needs { std.sys.Env } fails { Engi
     if root_base.is_empty() {
         fail EngineError { text: "Cannot find a state folder for the library." }
     }
-    let root = std.path.join(root_base, "nazorashi")
+    let root = app_folder(root_base)
     LibraryState {
         root: root.clone()
         file: std.path.join(root, "library-meta.json")
@@ -586,12 +586,12 @@ priv fn library_check_saves(state: LibraryState, meta: LibraryMeta) needs { std.
 
 priv fn library_cache_paths() -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
     let base = library_cache_base()?
-    let root = std.path.join(base, "nazorashi")
+    let root = app_folder(base)
     if !(std.sys.Fs.exists(root) ?? false) { return [] }
     let real = std.sys.Fs.resolve(root) catch {
         std.sys.IoError { .. } => fail EngineError { text: "Cannot check the artwork cache location." },
     }
-    let data = library_canonical_path(std.path.join(library_data_base()?, "nazorashi"))
+    let data = library_canonical_path(storage_paths()?.root)
     if real != root || library_dirs_overlap(data, real) {
         fail EngineError { text: "Keep the artwork cache separate from the library data folder." }
     }
@@ -691,12 +691,7 @@ priv fn library_existing_file(path: str) -> bool needs { std.sys.Fs } {
     st.kind is std.sys.FileKind.File
 }
 
-priv fn library_shortcut(id: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
-    let storage = storage_paths()?
-    let games = load_games(storage)?
-    let idx = require_game(games, id)?
-    let game = games[idx].clone()
+priv fn library_engine_program() -> str needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
     let launcher = std.sys.Process.self_path() catch {
         std.sys.IoError { .. } => fail EngineError { text: "Cannot find the launcher program." },
     }
@@ -707,11 +702,145 @@ priv fn library_shortcut(id: str)
     if !std.path.is_abs(engine_path) {
         fail EngineError { text: "Cannot find the launcher program." }
     }
+    engine_path
+}
+
+priv fn library_shortcut_marker(text: str, key: str) -> bool {
+    for line in text.lines() {
+        if line.trim() == "X-Nazorashi-Id=${key}" { return true }
+    }
+    false
+}
+
+priv fn library_shortcut_file(path: str, key: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || has_nul(path) { return false }
+    let info = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return false }
+    if !(info.kind is std.sys.FileKind.File) || info.len > 65536u64 { return false }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false,
+    }
+    library_shortcut_marker(text, key)
+}
+
+priv fn library_shortcut_path(base: str, prefix: str, key: str) -> str needs { std.sys.Fs } {
+    let path = std.path.join(base, "applications/${prefix}-${key}.desktop")
+    if library_shortcut_file(path, key) { path } else { "" }
+}
+
+priv fn library_owned_shortcuts(id: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    let base = library_data_base() catch { EngineError { .. } => return out }
+    let key = std.enc.hex_32(std.hash.blake3(id))
+    for prefix in ["nozarashi", "nazorashi"] {
+        let path = library_shortcut_path(base, prefix, key)
+        if !path.is_empty() { out.push(path) }
+    }
+    out
+}
+
+priv fn library_shortcut_key(name: str) -> str {
+    let rest = if ascii_starts_with(name, "nozarashi-") { name["nozarashi-".len()..name.len()].clone() }
+        else if ascii_starts_with(name, "nazorashi-") { name["nazorashi-".len()..name.len()].clone() }
+        else { return "" }
+    if !ascii_ends_with(rest, ".desktop") { return "" }
+    let key = rest[0..rest.len() - ".desktop".len()].clone()
+    if key.len() != 64u64 { return "" }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        let hex = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+        if !hex { return "" }
+    }
+    key
+}
+
+priv fn library_exec_token(text: str) -> Option<(u64, u64)> {
+    let at = 0u64
+    while at < text.len() {
+        let end = at
+        while end < text.len() && text.byte(end) != 10u8 && text.byte(end) != 13u8 { end += 1u64 }
+        if end - at >= 5u64 && ascii_starts_with(text[at..end].clone(), "Exec=") {
+            let pos = at + 5u64
+            while pos < end && (text.byte(pos) == 32u8 || text.byte(pos) == 9u8) { pos += 1u64 }
+            if pos < end && text.byte(pos) == 34u8 {
+                let i = pos + 1u64
+                let escape = false
+                while i < end {
+                    let b = text.byte(i)
+                    if escape { escape = false; i += 1u64; continue }
+                    if b == 92u8 { escape = true; i += 1u64; continue }
+                    if b == 34u8 { return .Some((pos, i + 1u64)) }
+                    i += 1u64
+                }
+                return .None
+            }
+            let i = pos
+            while i < end && text.byte(i) != 32u8 && text.byte(i) != 9u8 { i += 1u64 }
+            if i > pos { return .Some((pos, i)) }
+            return .None
+        }
+        if end >= text.len() { break }
+        at = end + 1u64
+    }
+    .None
+}
+
+priv fn library_repair_shortcut_text(text: str, engine_path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some((start, end)) = library_exec_token(text) else { return .None }
+    let program = source_exec_program(text[start..end].clone())
+    if program.is_empty() || base_name(program) != "nazorashi-engine" { return .None }
+    let present = std.sys.Fs.exists(program) catch { std.sys.IoError { .. } => true }
+    if present { return .None }
+    let before = text[0..start].clone()
+    let after = text[end..text.len()].clone()
+    .Some("$before${library_desktop_arg(engine_path)}$after")
+}
+
+priv fn library_write_shortcut(path: str, text: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+priv fn library_remove_shortcut(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+priv fn library_repair_shortcuts() needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let engine_path = library_engine_program() catch { EngineError { .. } => return }
+    let data = library_data_base() catch { EngineError { .. } => return }
+    let dir = std.path.join(data, "applications")
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for e in entries {
+        if !(e.kind is std.sys.FileKind.File) || !ascii_ends_with(e.name, ".desktop") { continue }
+        let key = library_shortcut_key(e.name)
+        if key.is_empty() { continue }
+        let path = std.path.join(dir, e.name)
+        let info = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
+        if !(info.kind is std.sys.FileKind.File) || info.len > 65536u64 { continue }
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        if !library_shortcut_marker(text, key) { continue }
+        let .Some(updated) = library_repair_shortcut_text(text, engine_path) else { continue }
+        if !library_write_shortcut(path, updated) { continue }
+    }
+}
+
+priv fn library_shortcut(id: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let storage = storage_paths()?
+    let games = load_games(storage)?
+    let idx = require_game(games, id)?
+    let game = games[idx].clone()
+    let engine_path = library_engine_program()?
     let data = library_data_base()?
     let dir = std.path.join(data, "applications")
     ensure_private_dir(dir)?
     let key = std.enc.hex_32(std.hash.blake3(id))
-    let file = std.path.join(dir, "nazorashi-${key}.desktop")
+    let file = std.path.join(dir, "nozarashi-${key}.desktop")
+    let old = std.path.join(dir, "nazorashi-${key}.desktop")
     let raw_title = if game.title.trim().is_empty() { default_title(game.path) } else { game.title.trim().clone() }
     let title = source_safe_title(raw_title, "Game")
     let icon = if library_existing_file(game.cover) { std.path.normalize(game.cover) } else { "" }
@@ -722,6 +851,9 @@ priv fn library_shortcut(id: str)
     }
     std.sys.Fs.write_atomic(file, std.bytes.of_str(content)) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot create the application shortcut: ${kind.message()}" },
+    }
+    if old != file && library_shortcut_file(old, key) {
+        let _ = library_remove_shortcut(old)
     }
 }
 

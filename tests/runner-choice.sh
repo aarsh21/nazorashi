@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-engine=$(realpath "${ENGINE:-build/nazorashi-engine}")
+engine=$(realpath "${ENGINE:-build/nozarashi-engine}")
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root/home" XDG_DATA_HOME="$root/data" XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/config"
@@ -93,13 +93,13 @@ mkdir -p "$newer" "$(dirname "$newer")/GE-Proton9-27"
 cp "$proton/proton" "$newer/proton"
 cp "$proton/proton" "$newer/../GE-Proton9-27/proton"
 run edit "$id" "$root/Games/Example/Game.exe" Example "$root/New" ''
-rm "$XDG_DATA_HOME/nazorashi/runtime/$id.json"
+rm "$XDG_DATA_HOME/nozarashi/runtime/$id.json"
 used() {
     rm -f "$HOME/umu-run" "$HOME/wine-run"
     run play "$id"
     if test -e "$HOME/umu-run"; then head -1 "$HOME/umu-run"; else echo wine; fi
 }
-set_default() { jq -nc --arg runner "$1" '{runner:$runner}' > "$XDG_DATA_HOME/nazorashi/settings.json"; }
+set_default() { jq -nc --arg runner "$1" '{runner:$runner}' > "$XDG_DATA_HOME/nozarashi/settings.json"; }
 test "$(used)" = "$newer"
 set_default "$proton/proton"
 test "$(used)" = "$proton"
@@ -127,14 +127,14 @@ rm "$HOME/.local/bin/umu-run"
 if run play "$id" 2>"$root/error"; then exit 1; fi
 grep -q 'umu-launcher' "$root/error"
 cmp "$root/error" "$(run runtime-list "$id" | jq -er .log)"
-rm "$XDG_DATA_HOME/nazorashi/runtime/$id.json" "$root/New/system.reg"
+rm "$XDG_DATA_HOME/nozarashi/runtime/$id.json" "$root/New/system.reg"
 set_default ''
 test "$(used)" = wine
 echo 'Default runner order and prefixes made by plain Wine passed.'
 
 printf '%s\n' '#!/bin/sh' ': > "$HOME/hud"' 'exec "$@"' > "$root/tools/mangohud"
 chmod +x "$root/tools/mangohud"
-echo '{"mangohud":true,"gamemode":true}' > "$XDG_DATA_HOME/nazorashi/settings.json"
+echo '{"mangohud":true,"gamemode":true}' > "$XDG_DATA_HOME/nozarashi/settings.json"
 run play "$id"
 test -e "$HOME/hud"
 rm "$HOME/hud"

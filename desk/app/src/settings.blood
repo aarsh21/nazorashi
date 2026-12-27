@@ -3,7 +3,7 @@ namespace desk
 const NAV: f32 = 180.0
 const SPLIT: f32 = 860.0
 const ROWS: f32 = 720.0
-const RELEASES: str = "https://github.com/aarsh21/nazorashi/releases/latest"
+const RELEASES: str = "https://github.com/aarsh21/nozarashi/releases/latest"
 
 @derive(Copy, Eq)
 pub enum Shelf { Look, Library, Playing, Windows, Downloads, Updates, About }
@@ -251,7 +251,7 @@ priv fn trouble(step: UpStep) -> str {
 
 pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: str) {
     match move tag {
-        .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nazorashi and open it again." },
+        .Reopened => if ok { s.prefs.leave = true } else { s.prefs.wrong = "The update is installed. Close Nozarashi and open it again." },
         .Paged => if !ok { s.say("The release page couldn't be opened", true) },
         .Umu { proton } => {
             let stopped = s.prefs.build.stopping
@@ -301,7 +301,7 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
                 if step == .Local && r.automatic && !s.prefs.looked { renew(mut s, .Auto) }
                 s.prefs.looked = true
                 if step == .Check && r.automatic && !r.managed && !r.latest.is_empty() && !r.ready { renew(mut s, .Stage) }
-                if step == .Auto && !r.latest.is_empty() && (r.ready || r.managed) && s.running.is_empty() { s.say("Nazorashi ${r.latest} is ${if r.ready { "ready" } else { "available" }}. See Updates in Settings.", false) }
+                if step == .Auto && !r.latest.is_empty() && (r.ready || r.managed) && s.running.is_empty() { s.say("Nozarashi ${r.latest} is ${if r.ready { "ready" } else { "available" }}. See Updates in Settings.", false) }
             } else {
                 if step != .Auto && !(step == .Stage && wrong.is_empty()) { s.prefs.wrong = "${trouble(step)} ${last_line(wrong)}" }
                 if step == .Stage || step == .Auto { renew(mut s, .Local) }
@@ -671,7 +671,7 @@ priv fn updates_section(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = p.report
     let busy = p.step == .Check || p.step == .Auto || p.step == .Stage || p.step == .Apply
     let wait = if r.ready && !r.managed { held(s) } else { "" }
-    section(mut v, c, "nazorashi", if p.known && !r.current.is_empty() { "Nazorashi ${r.current}" } else { "Nazorashi" }, "", |mut v| {
+    section(mut v, c, "nozarashi", if p.known && !r.current.is_empty() { "Nozarashi ${r.current}" } else { "Nozarashi" }, "", |mut v| {
         group_row(mut v, c, "state", true) { mut v =>
             v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                 let state = up_state(p)
@@ -697,7 +697,7 @@ priv fn updates_section(s: S, mut v: ui.View<Msg>, c: Ink) {
         if p.known && !p.fetch.on {
             let managed = r.managed
             let title = if managed { "Check for updates automatically" } else { "Download updates automatically" }
-            let note = if managed { "" } else { "They install when you restart Nazorashi from here" }
+            let note = if managed { "" } else { "They install when you restart Nozarashi from here" }
             switch_row(mut v, c, "automatic", title, note, r.automatic, false, .Settings { msg: .Automatic }, ic_refresh_cw())
         }
     })
@@ -824,7 +824,7 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
             })
         },
         .Library => {
-            section(mut v, c, "online", "Online details", "Nazorashi sends only what each service needs.", |mut v| {
+            section(mut v, c, "online", "Online details", "Nozarashi sends only what each service needs.", |mut v| {
                 switch_row(mut v, c, "online_art", "Covers and details from Steam", "Game titles are sent to Steam", s.settings.online_art, true, .Flag { name: "online_art" }, ic_download())
                 switch_row(mut v, c, "proton_ratings", "Ratings from ProtonDB", "The Steam app IDs of Windows games are sent to ProtonDB", s.settings.proton_ratings, false, .Flag { name: "proton_ratings" }, ic_gauge())
             })
@@ -837,7 +837,7 @@ priv fn rows(s: S, mut v: ui.View<Msg>, c: Ink) {
             v.spacer("after-launch", .Fixed(1.0), .Fixed(28.0))
             section(mut v, c, "background", "Background", "", |mut v| {
                 if s.tray.owned {
-                    let note = if !s.settings.background { "Closing the window quits Nazorashi" } else if s.tray.registered { "Reopen from the tray. Ctrl+Shift+W quits the app." } else { "Reopen from the app menu. Ctrl+Shift+W quits the app." }
+                    let note = if !s.settings.background { "Closing the window quits Nozarashi" } else if s.tray.registered { "Reopen from the tray. Ctrl+Shift+W quits the app." } else { "Reopen from the app menu. Ctrl+Shift+W quits the app." }
                     switch_row(mut v, c, "background", "Keep running when the window closes", note, s.settings.background, true, .Flag { name: "background" }, ic_panel_left())
                 } else {
                     group_row(mut v, c, "background", true) { mut v =>

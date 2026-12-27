@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-helper=${TRANSFER:-"$PWD/build/nazorashi-transfer"}
+helper=${TRANSFER:-"$PWD/build/nozarashi-transfer"}
 fixture=${LOOPBACK:-"$PWD/build/loopback"}
 if test "${1:-}" != isolated; then
     if ! unshare --user --map-root-user --net ip link set lo up; then

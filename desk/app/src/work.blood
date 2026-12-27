@@ -2,16 +2,27 @@ namespace desk
 
 pub const ART_LANES: u64 = 3
 
-pub fn data_dir() -> str needs { std.sys.Env } {
-    let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
-    if !base.is_empty() { return "$base/nazorashi" }
-    "${std.sys.Env.var("HOME") ?? ""}/.local/share/nazorashi"
+priv fn folder_present(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.Dir
 }
 
-pub fn cache_dir() -> str needs { std.sys.Env } {
+priv fn app_folder(base: str) -> str needs { std.sys.Fs } {
+    let old = std.path.join(base, "nazorashi")
+    let fresh = std.path.join(base, "nozarashi")
+    if folder_present(old) && !folder_present(fresh) { old } else { fresh }
+}
+
+pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let base = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if !base.is_empty() && std.path.is_abs(base) { return app_folder(std.path.normalize(base)) }
+    app_folder("${std.sys.Env.var("HOME") ?? ""}/.local/share")
+}
+
+pub fn cache_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     let base = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
-    if !base.is_empty() { return "$base/nazorashi/steam" }
-    "${std.sys.Env.var("HOME") ?? ""}/.cache/nazorashi/steam"
+    let folder = if !base.is_empty() && std.path.is_abs(base) { app_folder(std.path.normalize(base)) } else { app_folder("${std.sys.Env.var("HOME") ?? ""}/.cache") }
+    "$folder/steam"
 }
 
 pub fn read_note(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
@@ -99,13 +110,13 @@ priv fn watch_game(mut cmd: std.sys.Command, id: str, title: str, outbox: std.sy
 }
 
 priv fn tool(dir: str, move tag: Tag, args: Vec<str>, outbox: std.sync.Channel<Rep>, bell: i32) -> Rep needs { std.sys.Process, std.sys.Clock, std.os.EpollSys } {
-    let cmd = std.sys.command("$dir/nazorashi-${args[0]}")
+    let cmd = std.sys.command("$dir/nozarashi-${args[0]}")
     for i in 1..args.len() { std.sys.arg(mut cmd, args[i]) }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Capture
     let out = if tag is .Play { id, title } { watch_game(mut cmd, id, title, outbox, bell) } else { (try std.sys.Process.run_status(cmd)).ok() }
     let .Some(said) = move out else {
-        return .Said { tag: move tag, ok: false, out: "", wrong: "nazorashi-${args[0]} couldn't be started. It belongs in the same folder as this app." }
+        return .Said { tag: move tag, ok: false, out: "", wrong: "nozarashi-${args[0]} couldn't be started. It belongs in the same folder as this app." }
     }
     let ok = said.status is std.sys.Exit.Code { code } && went_well(args, code)
     .Said { tag: move tag, ok, out: said.stdout.clone(), wrong: said.stderr.clone() }

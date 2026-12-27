@@ -7,7 +7,7 @@ export XDG_DATA_HOME="$work/data"
 export XDG_CONFIG_HOME="$work/config"
 export XDG_CACHE_HOME="$work/cache"
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
-engine=${ENGINE:-"$PWD/build/nazorashi-engine"}
+engine=${ENGINE:-"$PWD/build/nozarashi-engine"}
 scan_root="$work/Scan Root"
 mkdir -p "$scan_root/nested"
 printf 's' > "$scan_root/setup.exe"
@@ -115,7 +115,7 @@ test "$("$engine" candidates "$work/missing prefix")" = '[]'
 mkdir -p "$work/empty prefix"
 test "$("$engine" candidates "$work/empty prefix")" = '[]'
 test "$("$engine" candidates '')" = '[]'
-default_drive="$XDG_DATA_HOME/nazorashi/wineprefix/drive_c"
+default_drive="$XDG_DATA_HOME/nozarashi/wineprefix/drive_c"
 default_game="$default_drive/Games/Default"
 mkdir -p "$default_game"
 default_exe="$default_game/Default.exe"

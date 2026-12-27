@@ -214,7 +214,7 @@ priv fn ri_api_command(curl: str, url: str) -> std.sys.Command needs { std.sys.E
     std.sys.arg(mut cmd, "--header")
     std.sys.arg(mut cmd, "Accept: application/vnd.github+json")
     std.sys.arg(mut cmd, "--header")
-    std.sys.arg(mut cmd, "User-Agent: nazorashi-runner-install")
+    std.sys.arg(mut cmd, "User-Agent: nozarashi-runner-install")
     std.sys.arg(mut cmd, "--")
     std.sys.arg(mut cmd, url)
     cmd.env = Option.Some(ri_env())

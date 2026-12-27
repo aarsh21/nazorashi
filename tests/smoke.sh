@@ -3,8 +3,8 @@ set -eu
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 export HOME="$root" XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
-engine="$PWD/build/nazorashi-engine"
-catalog="$PWD/build/nazorashi-catalog"
+engine="$PWD/build/nozarashi-engine"
+catalog="$PWD/build/nozarashi-catalog"
 pack="$root/A Game [FitGirl Repack] ' ; &"
 mkdir -p "$pack" "$root/bin"
 export PATH="$root/bin:$PATH"

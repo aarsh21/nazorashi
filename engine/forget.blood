@@ -1,16 +1,9 @@
 namespace engine
 
 priv fn owned_shortcut(id: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    let base = library_data_base() catch { EngineError { .. } => return "" }
-    let key = std.enc.hex_32(std.hash.blake3(id))
-    let path = std.path.join(base, "applications/nazorashi-${key}.desktop")
-    let info = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return "" }
-    if !(info.kind is .File) || info.len > 65536 { return "" }
-    let text = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => return "",
-        std.Malformed { .. } => return "",
-    }
-    if text.contains("\nX-Nazorashi-Id=$key\n") { path } else { "" }
+    let paths = library_owned_shortcuts(id)
+    if paths.is_empty() { return "" }
+    paths[0].clone()
 }
 
 priv fn forget_metadata(id: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
@@ -32,7 +25,10 @@ priv fn forget_game(id: str) needs { std.sys.Env, std.sys.Fs, std.sys.Random } f
     if !valid_game_id(id) { return }
     let config = (try runtime_config_path(id)).ok() ?? ""
     let log = (try runtime_log_path(id)).ok() ?? ""
-    for path in [owned_shortcut(id), config, log] {
+    let paths = library_owned_shortcuts(id)
+    paths.push(config)
+    paths.push(log)
+    for path in paths {
         if path.is_empty() { continue }
         let real = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => continue }
         if path != real { continue }

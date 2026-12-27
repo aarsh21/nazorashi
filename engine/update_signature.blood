@@ -1,7 +1,7 @@
 namespace engine
 
 const UPDATE_KEY: str = "f2fbd723e41096fc660c4d82fafc8269ee3c4dfc890377c8a5ea01097ebf358e"
-const UPDATE_UNSIGNED: str = "This update isn't signed by Nazorashi's maker, so it wasn't installed. Your current version is unchanged."
+const UPDATE_UNSIGNED: str = "This update isn't signed by Nozarashi's maker, so it wasn't installed. Your current version is unchanged."
 
 priv fn update_signed_text(version: str, digest: str, bytes: u64) -> str { "nazorashi-update 1\n$version\n$digest\n$bytes\n" }
 

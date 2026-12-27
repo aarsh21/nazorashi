@@ -29,7 +29,7 @@ for name in setup.exe data.bin fg-01.bin fg-optional-extra.bin; do
     fi
 done
 printf '\nDownloaded files:\n'
-downloaded=$(find "$root/home" \( -path "$root/home/.cache" -o -path "$root/home/.local/share/nazorashi/prefixes" \) -prune -o -type f \( -name setup.exe -o -name data.bin -o -name fg-01.bin -o -name fg-optional-extra.bin \) -print 2>/dev/null | sort)
+downloaded=$(find "$root/home" \( -path "$root/home/.cache" -o -path "$root/home/.local/share/nozarashi/prefixes" \) -prune -o -type f \( -name setup.exe -o -name data.bin -o -name fg-01.bin -o -name fg-optional-extra.bin \) -print 2>/dev/null | sort)
 if [ -z "$downloaded" ]; then
     printf '  (none under HOME yet)\n'
 else
@@ -56,7 +56,7 @@ if [ "$progress_found" = false ]; then
     printf '  (none yet)\n'
 fi
 printf '\nLibrary:\n'
-library="$root/home/.local/share/nazorashi/library.json"
+library="$root/home/.local/share/nozarashi/library.json"
 if [ -s "$library" ]; then
     if jq -e 'type == "array" and length > 0' "$library" >/dev/null 2>&1; then
         jq -r '.[] | "  \(.id)  \(.title)  \(.path)"' "$library"
@@ -67,7 +67,7 @@ else
     printf '  (no library.json yet)\n'
 fi
 printf '\nWine setup files:\n'
-prefixes="$root/home/.local/share/nazorashi/prefixes"
+prefixes="$root/home/.local/share/nozarashi/prefixes"
 if [ -d "$prefixes" ]; then
     prefix_files=$(find "$prefixes" -maxdepth 8 -type f \( -name play.exe -o -name played.txt -o -name unins000.exe \) -print 2>/dev/null | sort)
     if [ -z "$prefix_files" ]; then

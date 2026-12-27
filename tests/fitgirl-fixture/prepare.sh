@@ -18,7 +18,7 @@ if [ -d "$root" ] && [ -n "$(ls -A "$root" 2>/dev/null)" ] && [ ! -f "$root/stat
     printf 'Refusing to use a non-empty directory that is not a fixture root: %s\n' "$root" >&2
     exit 1
 fi
-for path in build/nazorashi build/nazorashi-engine build/nazorashi-catalog build/nazorashi-transfer build/loopback build/windows-test/setup.exe; do
+for path in build/nozarashi build/nozarashi-engine build/nozarashi-catalog build/nozarashi-transfer build/loopback build/windows-test/setup.exe; do
     if [ ! -f "$repo/$path" ]; then
         printf 'Missing %s/%s. Run make fitgirl-fixture first.\n' "$repo" "$path" >&2
         exit 1
@@ -28,10 +28,10 @@ mkdir -p "$root"
 root=$(cd "$root" && pwd)
 mkdir -p "$root/home" "$root/seed/Summit" "$root/bin" "$root/path" "$root/state" "$root/site" "$root/tmp"
 printf '%s\n' "$repo" > "$root/state/repo-root"
-ln -sfn "$repo/build/nazorashi" "$root/bin/nazorashi"
-ln -sfn "$repo/build/nazorashi-engine" "$root/bin/nazorashi-engine"
-ln -sfn "$repo/build/nazorashi-catalog" "$root/bin/nazorashi-catalog"
-install -m755 "$repo/tests/fitgirl-fixture/transfer.sh" "$root/bin/nazorashi-transfer"
+ln -sfn "$repo/build/nozarashi" "$root/bin/nozarashi"
+ln -sfn "$repo/build/nozarashi-engine" "$root/bin/nozarashi-engine"
+ln -sfn "$repo/build/nozarashi-catalog" "$root/bin/nozarashi-catalog"
+install -m755 "$repo/tests/fitgirl-fixture/transfer.sh" "$root/bin/nozarashi-transfer"
 ln -sfn "$repo/build/fonts" "$root/bin/fonts"
 ln -sfn "$repo/build/libwgpu_native.so" "$root/bin/libwgpu_native.so"
 install -m755 "$repo/tests/fitgirl-fixture/curl.sh" "$root/path/curl"

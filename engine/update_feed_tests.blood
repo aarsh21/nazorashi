@@ -8,7 +8,7 @@ priv fn uf_bool(value: bool) -> str {
 }
 
 priv fn uf_url(tag: str) -> str {
-    "https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz"
+    "https://github.com/aarsh21/nozarashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz"
 }
 
 priv fn uf_asset_raw(name: str, url: str, size: str, digest: str, state: str) -> str {
@@ -16,7 +16,7 @@ priv fn uf_asset_raw(name: str, url: str, size: str, digest: str, state: str) ->
 }
 
 priv fn uf_asset(tag: str, size: u64, digest: str, state: str) -> str {
-    uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "$size", "\"sha256:$digest\"", "\"$state\"")
+    uf_asset_raw("nozarashi-linux-x86_64.tar.gz", uf_url(tag), "$size", "\"sha256:$digest\"", "\"$state\"")
 }
 
 priv fn uf_release(tag: str, draft: bool, prerelease: bool, body: str, assets: str) -> str {
@@ -61,7 +61,7 @@ test "latest stable release returns bare version notes digest and size" {
 test "digest is normalized to lowercase and other assets are ignored" {
     let hash = UF_HASH
     let tag = "v2.0.0"
-    let other = uf_asset_raw("install.sh", "https://github.com/aarsh21/nazorashi/releases/download/$tag/install.sh", "999", "null", "\"uploaded\"")
+    let other = uf_asset_raw("install.sh", "https://github.com/aarsh21/nozarashi/releases/download/$tag/install.sh", "999", "null", "\"uploaded\"")
     let target = uf_asset(tag, 128u64 * 1024u64 * 1024u64, UF_UPPER, "uploaded")
     let release = update_feed(uf_release(tag, false, false, "Team notes", "[$other,$target]"), "1.9.9")?
     assert release.version == "2.0.0"
@@ -105,24 +105,25 @@ test "newer release needs one uploaded canonical archive" {
     assert uf_bad(uf_release(tag, false, false, "", "[]"), "0.1.0")
     assert uf_bad(uf_release(tag, false, false, "", "[$good,$good]"), "0.1.0")
     assert uf_bad(uf_release(tag, false, false, "", "[${uf_asset(tag, 100u64, UF_HASH, "starter")}]"), "0.1.0")
-    assert uf_bad(uf_release(tag, false, false, "", "[${uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "100", "\"sha256:$UF_HASH\"", "null")}]"), "0.1.0")
-    let wrong_name = uf_asset_raw("nazorashi-linux-aarch64.tar.gz", uf_url(tag), "100", "\"sha256:$UF_HASH\"", "\"uploaded\"")
+    assert uf_bad(uf_release(tag, false, false, "", "[${uf_asset_raw("nozarashi-linux-x86_64.tar.gz", uf_url(tag), "100", "\"sha256:$UF_HASH\"", "null")}]"), "0.1.0")
+    let wrong_name = uf_asset_raw("nozarashi-linux-aarch64.tar.gz", uf_url(tag), "100", "\"sha256:$UF_HASH\"", "\"uploaded\"")
     assert uf_bad(uf_release(tag, false, false, "", "[$wrong_name]"), "0.1.0")
     for url in [
-        "http://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz",
-        "https://evil.test/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz",
-        "https://github.com/aarsh21/nazorashi/releases/download/v1.2.4/nazorashi-linux-x86_64.tar.gz",
-        "https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz?x=1",
-        "https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz#x",
-        " https://github.com/aarsh21/nazorashi/releases/download/$tag/nazorashi-linux-x86_64.tar.gz",
+        "http://github.com/aarsh21/nozarashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz",
+        "https://evil.test/aarsh21/nozarashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz",
+        "https://github.com/aarsh21/nazorashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz",
+        "https://github.com/aarsh21/nozarashi/releases/download/v1.2.4/nozarashi-linux-x86_64.tar.gz",
+        "https://github.com/aarsh21/nozarashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz?x=1",
+        "https://github.com/aarsh21/nozarashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz#x",
+        " https://github.com/aarsh21/nozarashi/releases/download/$tag/nozarashi-linux-x86_64.tar.gz",
     ] {
-        let asset = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", url, "100", "\"sha256:$UF_HASH\"", "\"uploaded\"")
+        let asset = uf_asset_raw("nozarashi-linux-x86_64.tar.gz", url, "100", "\"sha256:$UF_HASH\"", "\"uploaded\"")
         assert uf_bad(uf_release(tag, false, false, "", "[$asset]"), "0.1.0")
     }
-    let missing_size = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "null", "\"sha256:$UF_HASH\"", "\"uploaded\"")
+    let missing_size = uf_asset_raw("nozarashi-linux-x86_64.tar.gz", uf_url(tag), "null", "\"sha256:$UF_HASH\"", "\"uploaded\"")
     assert uf_bad(uf_release(tag, false, false, "", "[$missing_size]"), "0.1.0")
     for size in ["0", "134217729", "18446744073709551616", "-1", "\"100\""] {
-        let asset = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), size, "\"sha256:$UF_HASH\"", "\"uploaded\"")
+        let asset = uf_asset_raw("nozarashi-linux-x86_64.tar.gz", uf_url(tag), size, "\"sha256:$UF_HASH\"", "\"uploaded\"")
         assert uf_bad(uf_release(tag, false, false, "", "[$asset]"), "0.1.0")
     }
     let max = uf_asset(tag, 134217728u64, UF_HASH, "uploaded")
@@ -132,7 +133,7 @@ test "newer release needs one uploaded canonical archive" {
 test "archive digest must be sha256 with 64 hex digits" {
     let tag = "v1.2.3"
     for digest in ["null", "\"\"", "\"md5:$UF_HASH\"", "\"SHA256:$UF_HASH\"", "\"sha256:abc\"", "\"sha256:${UF_HASH}0\"", "\"sha256:${UF_HASH[0..63]}g\"", "\"sha256:$UF_HASH \""] {
-        let asset = uf_asset_raw("nazorashi-linux-x86_64.tar.gz", uf_url(tag), "100", digest, "\"uploaded\"")
+        let asset = uf_asset_raw("nozarashi-linux-x86_64.tar.gz", uf_url(tag), "100", digest, "\"uploaded\"")
         assert uf_bad(uf_release(tag, false, false, "", "[$asset]"), "0.1.0")
     }
 }
@@ -205,14 +206,14 @@ test "empty or missing body produces empty notes" {
 }
 
 test "update file lists accept new assets and reject missing, duplicate and unsafe paths" {
-    let prefix = "nazorashi-linux-x86_64/build/"
+    let prefix = "nozarashi-linux-x86_64/build/"
     let listing = ""
-    for name in ["nazorashi", "nazorashi-engine", "nazorashi-catalog", "nazorashi-transfer", "libwgpu_native.so", "fonts/title.ttf", "art/cartridge.png"] {
+    for name in ["nozarashi", "nozarashi-engine", "nozarashi-catalog", "nozarashi-transfer", "libwgpu_native.so", "fonts/title.ttf", "extras/notice.txt"] {
         listing.push("$prefix$name\n")
     }
     assert (try update_files(listing)).is_ok()
     assert (try update_files("")).is_err()
-    for name in ["nazorashi", "art/../bad", "art//bad", "/bad", "art/./bad", "art/escape\\n"] {
+    for name in ["nozarashi", "extras/../bad", "extras//bad", "/bad", "extras/./bad", "extras/escape\\n"] {
         assert (try update_files("$listing$prefix$name\n")).is_err()
     }
 }
