@@ -14,13 +14,13 @@ const RETRY_LATER: u64 = 900_000_000_000
 pub const ART_MISS_AGE: u64 = 1_209_600
 
 @derive(Copy, Eq)
-pub enum Tab { Library, Page, Install, Settings }
+pub enum Tab { Library, Downloads, Page, Install, Settings }
 
 @derive(Copy, Eq)
-pub enum MenuKind { Sort, PageMore, Runners }
+pub enum MenuKind { Sort, PageMore, Limit, Runners }
 
 @derive(Copy, Eq)
-pub enum DialogKind { None, NewCollection, RemoveGame, HowTo }
+pub enum DialogKind { None, NewCollection, RemoveGame, SpeedLimit, ForgetDownload, HowTo }
 
 @derive(Copy, Eq)
 pub enum OverlayKind { None, Menu { menu: MenuKind }, Dialog { dialog: DialogKind }, Sidebar }
@@ -83,6 +83,7 @@ pub enum Msg {
     Install { msg: InstallMsg }
     Fit { msg: FitMsg }
     Settings { msg: SetMsg }
+    Downloads { msg: DownloadsMsg }
     Command { msg: CommandMsg }
     OpenMenu { menu: MenuKind, trigger: ui.Id }
     OpenDialog { dialog: DialogKind, trigger: ui.Id }
@@ -238,6 +239,7 @@ pub struct S {
     pub page: PageState = PageState {}
     pub install: InstallState = InstallState {}
     pub fit: FitState = FitState {}
+    pub downloads: DownloadsState = DownloadsState {}
     pub prefs: PrefState = PrefState {}
     pub command: CommandState = CommandState {}
 }
@@ -572,6 +574,9 @@ pub fn S.refresh_protect(mut s: S) {
             if i < s.install.found.len() { let _ = next.insert("find-${s.install.found[i].path}") }
         }
     }
+    if s.tab == .Downloads && fit_cover_shown(s) {
+        let _ = next.insert(fit_cover_key(s.fit.job_data.url.clone()))
+    }
     s.protect = next
 }
 
@@ -660,7 +665,14 @@ pub fn S.art_pump(mut s: S) {
             }
         }
     }
+    if s.tab == .Downloads && fit_cover_shown(s) {
+        s.want(fit_cover_key(s.fit.job_data.url.clone()), s.fit.job_data.cover.clone(), 300, 450)
+    }
     if !art_pending(s) { s.want_hero_area() }
+}
+
+priv fn fit_cover_shown(s: S) -> bool {
+    (s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.job == .Paused || s.fit.job == .Failed) && !s.fit.job_data.url.is_empty() && !s.fit.job_data.cover.is_empty()
 }
 
 pub fn S.detail_stale(s: S, when: u64) -> bool { s.now > 0 && dc_stale(when, s.now) }

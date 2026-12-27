@@ -144,8 +144,8 @@ priv fn look(mut s: S) {
 
 priv fn look_downloads(mut s: S) { if !s.install.home.is_empty() { s.tool(.Install { tag: .Setups }, ["engine", "scan", "${s.install.home}/Downloads"]) } }
 
-priv fn watch_setup(mut s: S) {
-    if s.install.running.is_empty() || !s.install.landing.is_empty() || s.install.watching || s.tab != .Install { return }
+pub fn watch_setup(mut s: S) {
+    if s.install.running.is_empty() || !s.install.landing.is_empty() || s.install.watching || (s.tab != .Install && s.tab != .Downloads) { return }
     s.install.watching = true
     s.tool(.Install { tag: .Ticked }, ["engine", "install-progress"])
 }
@@ -202,7 +202,7 @@ priv fn add_program(mut s: S, path: str) {
     let source = if s.install.setup.facts.store.is_empty() { "Installed" } else { s.install.setup.facts.store.clone() }
     let title = if r.title.is_empty() { s.install.setup.title.clone() } else { r.title.clone() }
     let same = path == r.best
-    let cover = if s.fit.installable() && s.install.setup.path == s.fit.setup { s.fit.covers.get_cloned(s.fit.listing_at) ?? "" } else { "" }
+    let cover = if s.fit.installable() && s.install.setup.path == s.fit.job_data.setup { s.fit.job_data.cover.clone() } else { "" }
     let one = Find { source, title, path: path.clone(), prefix: r.prefix.clone(), cover, launch: if same { r.launch.clone() } else { "" }, cwd: if same { r.cwd.clone() } else { "" } }
     s.install.running = s.install.setup.path.clone()
     s.install.setup.progress.step = "finish"
@@ -212,7 +212,7 @@ priv fn add_program(mut s: S, path: str) {
 
 priv fn landed(mut s: S) {
     if s.install.landing.is_empty() { return }
-    if s.fit.installable() && s.install.setup.path == s.fit.setup {
+    if s.fit.installable() && s.install.setup.path == s.fit.job_data.setup {
         fit_clear_job(mut s)
         s.fit.screen = .Browse
         fit_save(mut s)
@@ -240,7 +240,7 @@ priv fn start_setup(mut s: S, path: str) {
     let whole = if file.starts_with("~/") { "${s.install.home}${file[1..file.len()]}" } else { "$file" }
     s.install.programs = []
     s.install.problem = ""
-    let title = if whole == s.fit.setup && !s.fit.title.is_empty() { fit_game_title(s.fit.title) } else { setup_title(whole) }
+    let title = if whole == s.fit.job_data.setup && !s.fit.job_data.title.is_empty() { fit_game_title(s.fit.job_data.title) } else { setup_title(whole) }
     s.install.setup = SetupRun { path: whole.clone(), title }
     read_setup(mut s)
 }
@@ -402,11 +402,15 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
             add_next(mut s)
         },
         .Landed { path } => {
+            let done_title = if !s.install.setup.title.is_empty() { s.install.setup.title.clone() } else { setup_title(s.install.setup.path.clone()) }
             landed(mut s)
             let .Some(games) = parse_games(out) else {
                 s.say("Your library couldn't be refreshed", true)
                 return
             }
+            let done_game = ""
+            for g in games { if g.path == path { done_game = g.id.clone() } }
+            downloads_note_setup(mut s, done_title, done_game)
             let here = s.tab == .Install
             if here {
                 s.query = ""
@@ -438,14 +442,14 @@ pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong:
                 s.install.path = short(s, path)
                 return
             }
-            if path != s.fit.setup && !f.title.is_empty() && fold(f.title) != "setup" { s.install.setup.title = f.title.clone() }
+            if path != s.fit.job_data.setup && !f.title.is_empty() && fold(f.title) != "setup" { s.install.setup.title = f.title.clone() }
             if fill { s.install.setup.folder = short(s, f.folder) }
             s.install.setup.facts = f
             s.install.setup.known = true
             s.install.setup.checking_folder = false
             if s.install.setup.auto_install {
                 let facts = s.install.setup.facts
-                if path == s.fit.setup && s.fit.installable() && facts.kind == "windows" && facts.bytes > 0 && s.install.total == 0 && setup_wall(facts).is_empty() && setup_doubt(facts).is_empty() {
+                if path == s.fit.job_data.setup && s.fit.installable() && facts.kind == "windows" && facts.bytes > 0 && s.install.total == 0 && setup_wall(facts).is_empty() && setup_doubt(facts).is_empty() {
                     run_setup(mut s, false)
                 } else {
                     s.install.setup.auto_install = false

@@ -19,6 +19,34 @@ priv fn fit_remove_quiet(path: str) needs { std.sys.Fs } {
     let _ = gone
 }
 
+pub fn fit_drop_job_files(home: str, progress: str, stop: str) needs { std.sys.Fs } {
+    if fit_file_in_store(home, progress) {
+        fit_remove_quiet(progress.clone())
+        fit_remove_quiet("${progress}.limit")
+    }
+    if fit_file_in_store(home, stop) {
+        fit_remove_quiet(stop)
+    }
+}
+
+priv fn fit_limit_name(name: str) -> bool {
+    let prefix = "progress-"
+    let suffix = ".json.limit"
+    if !name.starts_with(prefix) || !name.ends_with(suffix) { return false }
+    if name.len() <= prefix.len() + suffix.len() { return false }
+    !name.contains("/") && !name.contains("\\")
+}
+
+pub fn fit_clear_limit_files(store: str) needs { std.sys.Fs } {
+    if store.is_empty() { return }
+    let entries = std.sys.Fs.list(store) catch { std.sys.IoError { .. } => return }
+    for entry in entries {
+        if entry.kind is std.sys.FileKind.File && fit_limit_name(entry.name) {
+            fit_remove_quiet(std.path.join(store, entry.name))
+        }
+    }
+}
+
 priv fn fit_ancestors_safe(path: str) -> bool needs { std.sys.Fs } {
     let parts = path.split("/")
     let at = ""
@@ -299,6 +327,7 @@ pub fn fit_job_work(
     outbox: std.sync.Channel<Rep>,
     bell: i32,
 ) -> Rep needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.EpollSys } {
+    defer fit_drop_job_files(home, progress.clone(), stop.clone())
     let expected = (try std.json.decode<Vec<FitFile>>(expect)).ok() ?? []
     if expected.is_empty() || !fit_abs_path(folder) {
         return .FitDone { token, code: 1, out: "", wrong: "The download settings are incomplete. Go back and check the files and destination." }
@@ -332,8 +361,6 @@ pub fn fit_job_work(
     }
     let (code, out, wrong) = fit_watch(child, stop, progress, token, outbox, bell)
     fit_emit_progress(token, progress, outbox, bell)
-    fit_remove_quiet(progress)
-    fit_remove_quiet(stop)
     if code == 3 {
         return .FitDone { token, code: 3, out: "", wrong: "" }
     }

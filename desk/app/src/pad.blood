@@ -412,8 +412,8 @@ pub fn pad_steer(mut s: S, stops: Vec<Stop>, press: Press) -> bool {
 }
 
 priv fn next_tab(tab: Tab, by: i64) -> i32 {
-    let at: i64 = match tab { .Library | .Page => 0, .Install => 1, .Settings => 2 }
-    match (at + by + 3) % 3 { 0 => 49, 1 => 50, _ => 44 }
+    let at: i64 = match tab { .Library | .Page => 0, .Downloads => 1, .Install => 2, .Settings => 3 }
+    match (at + by + 4) % 4 { 0 => 49, 1 => 52, 2 => 50, _ => 44 }
 }
 
 priv fn focus_of(mut r: ui.app.Runner<Win, Msg>) -> ui.Id {

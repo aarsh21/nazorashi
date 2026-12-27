@@ -10,6 +10,7 @@ priv fn go(mut s: S, to: Tab) {
         install_open(mut s)
         if s.install.place == .FitGirl { fit_open(mut s) }
     }
+    if to == .Downloads { watch_setup(mut s) }
     if to == .Library { s.tool(.List, ["engine", "list"]) }
 }
 
@@ -106,6 +107,15 @@ priv fn overlay_focus_ids(s: S) -> Vec<ui.Id> {
                 out.push(dialog_button_id("safe"))
                 out.push(dialog_button_id("confirm"))
             },
+            .SpeedLimit => {
+                out.push(dialog_field_id("value"))
+                out.push(dialog_button_id("safe"))
+                out.push(dialog_button_id("confirm"))
+            },
+            .ForgetDownload => {
+                out.push(dialog_button_id("safe"))
+                out.push(dialog_button_id("confirm"))
+            },
             .HowTo => {
                 for id in how_focus_ids(s) { out.push(id) }
             },
@@ -161,7 +171,8 @@ priv fn open_menu(mut s: S, menu: MenuKind, trigger: ui.Id, mut cmds: ui.Cmds<Ms
 priv fn dialog_start(s: S, dialog: DialogKind) -> ui.Id {
     match dialog {
         .NewCollection => dialog_field_id("field"),
-        .RemoveGame => dialog_button_id("safe"),
+        .RemoveGame | .ForgetDownload => dialog_button_id("safe"),
+        .SpeedLimit => dialog_field_id("value"),
         .HowTo => how_focus_first(s),
         .None => ui.NO_KEY,
     }
@@ -245,6 +256,7 @@ priv fn menu_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
             update(mut s, .Sort { name }, mut cmds)
         },
         .Menu { menu: .PageMore } => page_menu_pick(mut s, at, mut cmds),
+        .Menu { menu: .Limit } => downloads_limit_pick(mut s, at, mut cmds),
         .Menu { menu: .Runners } => {
             let items = runner_menu(s)
             if at < items.len() && !items[at].disabled {
@@ -440,23 +452,15 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         },
         .Fit { msg } => {
             let focus_search = msg is .FocusSearch
-            let focus_keep = msg is .FocusKeep
-            let ask_reset = msg is .AskReset
             let drop_focus = msg is .Pick { .. } || msg is .Search || msg is .FileStep { .. }
             fit_update(mut s, move msg)
             if focus_search && s.tab == .Install && s.install.place == .FitGirl && s.fit.screen == .Browse {
                 cmds.focus(fit_search_id(s))
             }
-            if focus_keep && s.fit.confirm_reset {
-                cmds.focus(fit_keep_id(s))
-            }
-            if ask_reset && s.fit.confirm_reset {
-                cmds.focus(fit_keep_id(s))
-                cmds.after(std.time.millis(20), .Fit { msg: .FocusKeep })
-            }
             if drop_focus { cmds.focus(ui.Id.none()) }
         },
         .Settings { msg } => settings_update(mut s, move msg),
+        .Downloads { msg } => downloads_update(mut s, move msg, mut cmds),
         .Command { msg } => command_update(mut s, move msg, mut cmds),
     }
     if s.page.manage.focus is .Some(id) {

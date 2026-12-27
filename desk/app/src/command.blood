@@ -75,7 +75,11 @@ test "a name match comes before a keyword match" {
     let s = S {}
     s.command.query = "speed"
     let speed = commands(s)
-    assert speed.len() > 1 && speed[0].key == "land-speed_limit"
+    assert speed.len() > 1 && speed[0].key == "land-speed_limit" && speed[0].msg is .Go { tab: .Downloads }
+    s.tab = .Settings
+    let cmds = ui.Cmds.new<Msg>()
+    command_update(mut s, .Run { at: 0 }, mut cmds)
+    assert s.tab == .Downloads
     s.command.query = "compat"
     let compat = commands(s)
     assert !compat.is_empty() && compat[0].key == "land-compatibility"
@@ -160,6 +164,7 @@ priv fn actions(s: S) -> Vec<Command> {
         all.push(Command { key: "play", text: if on { "Stop ${g.title}" } else { "Play ${g.title}" }, hint: "", glyph: if on { ic_square() } else { ic_play() }, keywords: "launch start run", msg: if on { Msg.Stop } else { Msg.Play } })
     }
     all.push(Command { key: "add", text: "Add games", hint: "Ctrl 2", glyph: ic_plus(), keywords: "find install setup scan folder", msg: .Go { tab: .Install } })
+    all.push(Command { key: "downloads", text: "Downloads", hint: "Ctrl 4", glyph: ic_download(), keywords: "download install files transfers speed limit", msg: .Go { tab: .Downloads } })
     all.push(Command { key: "settings", text: "Settings", hint: "Ctrl ,", glyph: ic_settings(), keywords: "options preferences configure", msg: .Settings { msg: .Show { shelf: .General } } })
     let other = if s.dark() { "light" } else { "dark" }
     all.push(Command { key: "theme-switch", text: if other == "light" { "Use the light theme" } else { "Use the dark theme" }, hint: "", glyph: if other == "light" { ic_sun() } else { ic_moon() }, keywords: "dark light night color appearance theme", msg: .Theme { name: other } })
@@ -172,14 +177,14 @@ priv fn actions(s: S) -> Vec<Command> {
     all.push(setting("close", "Close Nozarashi's window", ic_app_window(), "close window game starts playtime after launch minimize", .Playing, "close"))
     all.push(setting("discord", "Show friends what I'm playing", ic_message_square(), "discord rich presence status friends activity share", .Playing, "discord"))
     all.push(setting("gamescope", "Give every game a screen of its own", ic_monitor(), "gamescope screen size resolution wrong display window", .Playing, "gamescope", true))
-    let win = if windows_ready(s) { "Windows games are ready" } else { "Get Windows games ready" }
-    all.push(setting("windows", win, ic_app_window(), "wine proton umu runner compatibility windows games download", .Windows, "windows"))
+    let win = if windows_ready(s) { WINDOWS_READY } else { "Get it ready" }
+    all.push(setting("windows", win, ic_app_window(), "wine proton umu runner compatibility windows games download get it ready", .Windows, "windows"))
     all.push(setting("compatibility", "Compatibility tool", ic_sliders_horizontal(), "compatibility runner default automatic tool", .Windows, "compatibility", true))
     all.push(setting("own_prefix", "Keep each game's Windows files separate", ic_folder(), "own prefix separate windows folder", .Windows, "own_prefix", true))
     all.push(setting("covers", "Covers and descriptions", ic_image(), "online steam privacy artwork details internet covers metadata", .Privacy, "covers"))
     all.push(setting("ratings", "How well games run on Linux", ic_circle_check(), "proton protondb ratings privacy steam compatibility windows online", .Privacy, "ratings"))
     all.push(setting("updates", "Check for updates", ic_refresh_cw(), "updates version upgrade automatic software", .Updates, "updates"))
-    all.push(setting("speed_limit", "Speed limit", ic_download(), "download bandwidth limit speed network updates proton artwork", .Updates, "speed_limit", true))
+    all.push(Command { key: "land-speed_limit", text: "Speed limit", hint: "", glyph: ic_download(), keywords: "download bandwidth limit speed network updates proton artwork", msg: .Go { tab: .Downloads } })
     all.push(setting("version", "Version", ic_info(), "version number release current", .Updates, "version", true))
     all.push(setting("library", "Library file", ic_database(), "library file data storage folder", .Updates, "library", true))
     all.push(setting("artwork", "Artwork folder", ic_image(), "artwork covers pictures images folder", .Updates, "artwork", true))

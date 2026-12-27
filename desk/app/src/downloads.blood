@@ -1,0 +1,1097 @@
+namespace desk
+
+const CONTENT_W: f32 = 720.0
+const ITEM_PAD_X: f32 = 16.0
+const ITEM_PAD_Y: f32 = 12.0
+const ITEM_GAP: f32 = 14.0
+const THUMB_W: f32 = 44.0
+const THUMB_H: f32 = 62.0
+const DONE_MOST: u64 = 12
+
+pub struct DoneItem {
+    pub kind: str = ""
+    pub title: str = ""
+    pub game: str = ""
+    pub name: str = ""
+}
+
+pub struct DownloadsState {
+    pub open_details: Set<str> = Set.new()
+    pub amount: str = ""
+    pub trouble: str = ""
+    pub done: Vec<DoneItem> = []
+}
+
+pub enum DownloadsMsg {
+    Limit { bytes: u64 },
+    CustomAmount { text: str },
+    CustomApply,
+    ToggleDetails { key: str },
+    FitAgree,
+    ForgetConfirm,
+    DismissSetup,
+    DismissRunner,
+    DismissUpdate,
+    SetupAgain,
+    SetupShow,
+    ShowWindows,
+    ShowUpdates,
+}
+
+pub fn downloads_limit_button_id() -> ui.Id {
+    ui.key("root").child("frame").child("space").child("panel").child("top").child("bar").child("actions").child("limit")
+}
+
+fn dl_limit_words(bytes: u64) -> str {
+    let cents = (bytes + 5000) / 10000
+    let rest = cents % 100
+    if rest == 0 { return "${cents / 100}" }
+    if rest % 10 == 0 { "${cents / 100}.${rest / 10}" } else { "${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest" }
+}
+
+fn dl_speed_words(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${bytes / 1000} kB/s" }
+    let tenths = (bytes + 50_000) / 100_000
+    if tenths % 10 == 0 { "${tenths / 10} MB/s" } else { "${tenths / 10}.${tenths % 10} MB/s" }
+}
+
+pub fn download_limit_label(bytes: u64) -> str {
+    if bytes == 0 { "No limit" } else { "${dl_limit_words(bytes)} MB/s" }
+}
+
+fn dl_limit_from(text: str) -> Option<u64> {
+    let amount = std.num.parse_f64(text.trim().replace(",", ".")) ?? 0.0
+    if amount >= 0.01 && amount <= 10000.0 { .Some((amount * 1000000.0 + 0.5).to_u64()) } else { .None }
+}
+
+pub fn download_limit_value(s: S) -> u64 { speed_limit(s.settings.download_limit) }
+
+priv fn set_limit(mut s: S, bytes: u64) {
+    s.settings.download_limit = if bytes == 0 { .Null } else { .Number { value: std.json.Number { text: "$bytes" } } }
+    s.keep_settings()
+    s.say("Speed limit: ${download_limit_label(bytes)}", false)
+}
+
+pub fn downloads_limit_items(s: S) -> Vec<MenuItem> {
+    let now = download_limit_value(s)
+    let custom = now != 0 && now != 1_000_000 && now != 5_000_000 && now != 20_000_000
+    let out: Vec<MenuItem> = []
+    out.push(MenuItem { key: "none", text: "No limit", checked: now == 0 })
+    out.push(MenuItem { key: "one", text: "1 MB/s", checked: now == 1_000_000 })
+    out.push(MenuItem { key: "five", text: "5 MB/s", checked: now == 5_000_000 })
+    out.push(MenuItem { key: "twenty", text: "20 MB/s", checked: now == 20_000_000 })
+    out.push(MenuItem { key: "custom", text: "Custom…", checked: custom })
+    out
+}
+
+pub fn downloads_limit_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
+    if at == 0 { set_limit(mut s, 0) }
+    else if at == 1 { set_limit(mut s, 1_000_000) }
+    else if at == 2 { set_limit(mut s, 5_000_000) }
+    else if at == 3 { set_limit(mut s, 20_000_000) }
+    else if at == 4 {
+        let now = download_limit_value(s)
+        let custom = now != 0 && now != 1_000_000 && now != 5_000_000 && now != 20_000_000
+        s.downloads.amount = if custom { dl_limit_words(now) } else { "" }
+        s.downloads.trouble = ""
+        s.overlay = OpenOverlay {}
+        update(mut s, .OpenDialog { dialog: .SpeedLimit, trigger: downloads_limit_button_id() }, mut cmds)
+        return
+    } else {
+        s.overlay = OpenOverlay {}
+        return
+    }
+    s.overlay = OpenOverlay {}
+    cmds.focus(downloads_limit_button_id())
+}
+
+pub fn downloads_update(mut s: S, move msg: DownloadsMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Limit { bytes } => set_limit(mut s, bytes),
+        .CustomAmount { text } => {
+            s.downloads.amount = move text
+            s.downloads.trouble = ""
+        },
+        .CustomApply => {
+            let .Some(bytes) = dl_limit_from(s.downloads.amount) else {
+                s.downloads.trouble = "Enter a number from 0.01 to 10000."
+                return
+            }
+            set_limit(mut s, bytes)
+            s.downloads.amount = ""
+            s.downloads.trouble = ""
+            s.overlay = OpenOverlay {}
+            cmds.focus(downloads_limit_button_id())
+        },
+        .ToggleDetails { key } => {
+            if !s.downloads.open_details.remove(key.clone()) { let _ = s.downloads.open_details.insert(key) }
+        },
+        .FitAgree => {
+            if s.fit.job == .Paused || s.fit.job == .Failed {
+                s.fit.job_data.agree = !s.fit.job_data.agree
+            }
+        },
+        .ForgetConfirm => {
+            if s.fit.job == .Paused || s.fit.job == .Failed || s.fit.job == .Complete {
+                fit_forget(mut s)
+                s.say("Download forgotten. Files stay on disk.", false)
+            }
+            s.overlay = OpenOverlay {}
+            cmds.focus(downloads_limit_button_id())
+        },
+        .DismissSetup => {
+            if s.install.running.is_empty() {
+                s.install.setup = SetupRun {}
+                s.install.programs = []
+                s.install.problem = ""
+            }
+        },
+        .DismissRunner => {
+            if !s.prefs.build.on {
+                s.prefs.unbuilt = ""
+                s.prefs.ready_stopped = false
+            }
+        },
+        .DismissUpdate => {
+            if update_failed(s) { s.prefs.wrong = "" }
+        },
+        .SetupAgain => {
+            s.tab = .Install
+            s.install.place = .Setup
+            s.scroll_to = .Some(0.0)
+            install_update(mut s, .Again)
+        },
+        .SetupShow => {
+            s.tab = .Install
+            s.install.place = .Setup
+            s.scroll_to = .Some(0.0)
+        },
+        .ShowWindows => {
+            s.tab = .Settings
+            settings_update(mut s, .Show { shelf: .Windows })
+            s.scroll_to = .Some(0.0)
+        },
+        .ShowUpdates => {
+            s.tab = .Settings
+            settings_update(mut s, .Show { shelf: .Updates })
+            s.scroll_to = .Some(0.0)
+        },
+    }
+}
+
+pub fn downloads_keys(s: S, mut v: ui.View<Msg>) {
+    if s.fit.job == .Starting || s.fit.job == .Downloading {
+        if !s.fit.job_data.pausing { v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Fit { msg: .Pause }) }
+    } else if s.fit.job == .Paused || s.fit.job == .Failed {
+        if s.fit.job_data.agree && !s.fit.job_data.pausing { v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Fit { msg: .Resume }) }
+    }
+}
+
+pub fn downloads_note_setup(mut s: S, title: str, game: str) {
+    let clean = if title.trim().is_empty() { "The setup" } else { title.trim().clone() }
+    let kept: Vec<DoneItem> = []
+    let old = std.mem.take(mut s.downloads.done)
+    for item in move old {
+        let same = item.kind == "setup" && ((!game.is_empty() && item.game == game) || item.title == clean)
+        if !same { kept.push(move item) }
+    }
+    kept.push(DoneItem { kind: "setup", title: clean, game: game.clone() })
+    if kept.len() > DONE_MOST { let _ = try kept.remove(0) }
+    s.downloads.done = move kept
+}
+
+pub fn downloads_note_tool(mut s: S, raw: str) {
+    let name = if raw.is_empty() || raw == "Windows tools" || raw == "Windows support" { "Windows support" }
+        else if raw == "umu" || raw == "umu-launcher" { "umu-launcher" }
+        else if raw.starts_with("GE-Proton") { "GE-Proton" }
+        else { raw.clone() }
+    let kept: Vec<DoneItem> = []
+    let old = std.mem.take(mut s.downloads.done)
+    for item in move old {
+        let same = item.kind == "tools" && item.name == name
+        if !same { kept.push(move item) }
+    }
+    kept.push(DoneItem { kind: "tools", name })
+    if kept.len() > DONE_MOST { let _ = try kept.remove(0) }
+    s.downloads.done = move kept
+}
+
+priv fn time_left_words(secs: u64) -> str {
+    if secs < 60 { return "Under a minute left" }
+    if secs < 3600 { return "${(secs + 59) / 60} min left" }
+    let h = secs / 3600
+    let m = secs % 3600 / 60
+    if m == 0 { "${h} h left" } else { "${h} h $m min left" }
+}
+
+fn fit_percent(p: FitProgress) -> str {
+    if p.total > 0 { "${std.num.min(p.ppm / 10000, 100)}%" } else { "" }
+}
+
+fn fetch_percent(n: FetchNow) -> str {
+    if n.stage == "fetch" && n.total > 0 { "${std.num.min(n.done * 100 / n.total, 100)}%" } else { "" }
+}
+
+fn stable_fit_rate(s: S) -> u64 {
+    let j = s.fit.job_data
+    let p = j.progress
+    if s.fit.job != .Downloading || j.pausing || p.phase != "Downloading" || p.total <= p.done || p.rate == 0 || j.rates.len() < 3 { return 0 }
+    let n = std.num.min(j.rates.len(), 4)
+    let start = j.rates.len() - n
+    let sum: u64 = 0
+    let least = std.u64.MAX
+    let most: u64 = 0
+    for i in start..j.rates.len() {
+        let r = j.rates[i]
+        if r == 0 { return 0 }
+        sum += r
+        least = std.num.min(least, r)
+        most = std.num.max(most, r)
+    }
+    let avg = sum / n
+    if avg == 0 || most - least > avg * 3 / 10 { 0 } else { avg }
+}
+
+fn fit_time_left(s: S) -> str {
+    let rate = stable_fit_rate(s)
+    if rate == 0 { return "" }
+    let p = s.fit.job_data.progress
+    time_left_words((p.total - p.done + rate - 1) / rate)
+}
+
+fn fetch_time_left(n: FetchNow) -> str {
+    if n.stage != "fetch" || n.total <= n.done || n.speed == 0 { return "" }
+    time_left_words((n.total - n.done + n.speed - 1) / n.speed)
+}
+
+pub fn downloads_badge(s: S) -> str {
+    let fit = s.fit.job_data.progress
+    if s.fit.job == .Starting || s.fit.job == .Downloading {
+        let pct = fit_percent(fit)
+        if !pct.is_empty() { return pct }
+    }
+    if !s.install.running.is_empty() {
+        let p = s.install.setup.progress
+        if p.total > 0 && p.step == "setup" { return "${setup_done_percent(p)}%" }
+    }
+    if s.prefs.build.on {
+        let pct = fetch_percent(s.prefs.build.now)
+        if !pct.is_empty() { return pct }
+    }
+    if s.prefs.fetch.on {
+        let pct = fetch_percent(s.prefs.fetch.now)
+        if !pct.is_empty() { return pct }
+    }
+    if s.fit.job == .Paused {
+        let pct = fit_percent(fit)
+        if !pct.is_empty() { return pct }
+    }
+    ""
+}
+
+fn setup_in_progress(s: S) -> bool {
+    !s.install.running.is_empty()
+}
+
+fn setup_needs_attention(s: S) -> bool {
+    s.install.running.is_empty() && (s.install.setup.ended || !s.install.problem.is_empty())
+}
+
+fn runner_in_progress(s: S) -> bool {
+    windows_state(s) == "getting"
+}
+
+fn runner_needs_attention(s: S) -> bool {
+    let state = windows_state(s)
+    state == "failed" || state == "stopped"
+}
+
+fn update_fetch_shown(s: S) -> bool {
+    s.prefs.fetch.on && (s.prefs.step == .Stage || !s.prefs.fetch.now.stage.is_empty() || !s.prefs.fetch.now.name.is_empty())
+}
+
+fn update_failed(s: S) -> bool {
+    s.prefs.step == .Idle && s.prefs.wrong.starts_with("The update didn't download.")
+}
+
+fn update_in_progress(s: S) -> bool {
+    s.prefs.step == .Apply || update_fetch_shown(s)
+}
+
+fn update_needs_attention(s: S) -> bool {
+    update_failed(s)
+}
+
+fn fit_in_progress(s: S) -> bool {
+    s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.job == .Paused
+}
+
+fn fit_needs_attention(s: S) -> bool {
+    s.fit.job == .Failed
+}
+
+fn has_in_progress(s: S) -> bool {
+    fit_in_progress(s) || setup_in_progress(s) || runner_in_progress(s) || update_in_progress(s)
+}
+
+fn has_needs_attention(s: S) -> bool {
+    fit_needs_attention(s) || setup_needs_attention(s) || runner_needs_attention(s) || update_needs_attention(s)
+}
+
+fn setup_for_fit_active(s: S) -> bool {
+    !s.install.running.is_empty() && !s.fit.job_data.setup.is_empty() && s.install.setup.path == s.fit.job_data.setup
+}
+
+fn fit_finished_shown(s: S) -> bool {
+    s.fit.job == .Complete && s.fit.installable() && !setup_for_fit_active(s)
+}
+
+fn update_ready_shown(s: S) -> bool {
+    s.prefs.step == .Idle && s.prefs.report.ready && !s.prefs.report.managed
+}
+
+pub fn downloads_has_progress(s: S) -> bool {
+    has_in_progress(s) || has_needs_attention(s)
+}
+
+pub fn downloads_has_finished(s: S) -> bool {
+    fit_finished_shown(s) || update_ready_shown(s) || !s.downloads.done.is_empty()
+}
+
+pub fn downloads_empty(s: S) -> bool { !downloads_has_progress(s) && !downloads_has_finished(s) }
+
+fn update_wait(s: S) -> str {
+    if !s.running.is_empty() { return "A game is running. Quit it to restart." }
+    busy(s)
+}
+
+priv fn dl_item(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, top: bool, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        if !first {
+            let line = v.style(ui.Style { bg: .Some(c.rule) })
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+        }
+        v.row("body", ui.Box {
+            w: .Fill, min_h: 56.0, gap: ITEM_GAP, align: if top { .Start } else { .Center },
+            pad: ui.Insets { left: ITEM_PAD_X, top: ITEM_PAD_Y, right: ITEM_PAD_X, bottom: ITEM_PAD_Y },
+        }) { mut v => body(mut v) }
+    }
+}
+
+priv fn dl_icon(mut v: ui.View<Msg>, c: Ink, glyph: str, color: ui.Color) {
+    let icon = v.style(icon_look(c, 18.0, color))
+    v.text_box("icon", glyph, .Fixed(18.0), .Hug, icon)
+    v.decorative()
+}
+
+priv fn details_toggle(s: S, mut v: ui.View<Msg>, c: Ink, key: str) -> bool {
+    let open = s.downloads.open_details.contains(key)
+    button_inline(mut v, c, "details", if open { "Hide details" } else { "Details" }, .Quiet, .Regular, "", if open { ic_chevron_up() } else { ic_chevron_down() }, .Downloads { msg: .ToggleDetails { key: key.clone() } })
+    open
+}
+
+priv fn detail_line(mut v: ui.View<Msg>, c: Ink, key: str, name: str, value: str) {
+    v.row(key, ui.Box { w: .Fill, gap: 12.0, align: .Start }) { mut v =>
+        let said = v.style(fitting(name, words(12.0, REGULAR, c.soft)))
+        v.text_box("name", name, .Fixed(86.0), .Hug, said)
+        let text = v.style(fitting(value, words(12.0, MONO, c.soft)))
+        v.text_box("value", value, .Fill, .Hug, text)
+    }
+}
+
+priv fn dl_details(mut v: ui.View<Msg>, c: Ink, key: str, open: bool, body: |mut ui.View<Msg>| -> ()) {
+    if !open { return }
+    v.col(key, ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 2.0 } }) { mut v => body(mut v) }
+}
+
+priv fn dl_cover(s: S, title: str, url: str, mut v: ui.View<Msg>) {
+    let image = s.picture(fit_cover_key(url))
+    let look = v.style(ui.Style { radius: 5.0, clip_children: true, gradient: .Some(ui.Gradient { from: sky_of(title), to: ground_of(title), vertical: true }) })
+    v.stack("fit-cover", ui.Box { w: .Fixed(THUMB_W), h: .Fixed(THUMB_H), style: look }) { mut v =>
+        if image.is_none() {
+            let sun = v.style(ui.Style { corners: .Circle, bg: .Some(cover_sun()) })
+            v.col("dawn", ui.Box { h: .Fill, align: .End, justify: .Start, pad: ui.Insets.all(8.0) }) { mut v =>
+                v.rect("sun", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: sun })
+            }
+        } else {
+            let fade = v.style(ui.Style { radius: 5.0, fade_enter: true })
+            v.image_styled("art", ui.Size { w: THUMB_W, h: THUMB_H }, image, fade)
+        }
+    }
+}
+
+priv fn dl_check(mut v: ui.View<Msg>, c: Ink, key: str, on: bool, text: str, note: str, move msg: Msg) {
+    let row_id = v.scope_id().child(key)
+    let look = v.style(ui.Style {
+        radius: 6.0, hover_bg: .Some(c.hover), pressed_bg: .Some(c.press),
+        border_w: 1.5, border: .Some(ui.Color.clear()),
+        pressed_border: .Some(if c.still && row_id == c.focused { c.focus } else { ui.Color.clear() }),
+        transition: turn(c),
+    })
+    v.row(key, ui.Box { w: .Fill, min_h: 32.0, gap: 10.0, align: .Center, style: look }) { mut v =>
+        v.on_click(msg)
+        v.describe(if on { ui.CHECKED } else { 0 }, SAYS_CHECKBOX)
+        checkbox(mut v, c, "check", on)
+        v.col("words", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+            let said = v.style(fitting(text, words(13.0, REGULAR, c.ink)))
+            v.text_box("text", text, .Fill, .Hug, said)
+            if !note.is_empty() {
+                let hint = v.style(fitting(note, words(12.5, REGULAR, c.soft)))
+                v.text_box("note", note, .Fill, .Hug, hint)
+            }
+        }
+    }
+}
+
+priv fn fit_auto_block(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let j = s.fit.job_data
+    let problem = fit_auto_problem(s, j.files.clone())
+    if !problem.is_empty() && !j.auto_install {
+        let said = v.style(fitting(problem, words(12.5, REGULAR, c.soft)))
+        v.text_box("auto-problem", problem, .Fill, .Hug, said)
+        return
+    }
+    dl_check(mut v, c, "fit-auto", j.auto_install, "Install after download and add to library", "Only choose this if you trust the installer. It runs with default options in Wine and can access your files.", .Fit { msg: .AutoInstall })
+}
+
+priv fn fit_consent(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let note = v.style(fitting("BitTorrent peers can see your IP address, and you may upload parts of the game to others.", words(12.5, REGULAR, c.soft)))
+    v.text_box("peers-note", "BitTorrent peers can see your IP address, and you may upload parts of the game to others.", .Fill, .Hug, note)
+    dl_check(mut v, c, "fit-agree", s.fit.job_data.agree, "I have permission to download and share these files.", "", .Downloads { msg: .FitAgree })
+}
+
+priv fn dl_fit(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let j = s.fit.job_data
+    let p = j.progress
+    let job = s.fit.job
+    let pct = fit_percent(p)
+    let paused = job == .Paused
+    let failed = job == .Failed
+    let pausing = j.pausing
+    let left = if pausing {
+        "Pausing…"
+    } else if paused {
+        if p.total > 0 { "Paused · ${size_words(p.done)} of ${size_words(p.total)}" } else { "Paused" }
+    } else if failed {
+        ""
+    } else if p.total > 0 {
+        "${size_words(p.done)} of ${size_words(p.total)}"
+    } else if !p.phase.is_empty() {
+        p.phase.clone()
+    } else if job == .Starting {
+        "Starting download…"
+    } else {
+        "Downloading"
+    }
+    let speed = if job == .Downloading && !pausing && p.rate > 0 { dl_speed_words(p.rate) } else { "" }
+    let time = fit_time_left(s)
+    let right = if !speed.is_empty() && !time.is_empty() { "$speed · $time" } else { speed.clone() }
+    dl_item(mut v, c, "fit-item", first, true) { mut v =>
+        dl_cover(s, j.title, j.url, mut v)
+        v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                let said = v.style(fitting(j.title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", j.title, .Fill, .Hug, said)
+                if !pct.is_empty() {
+                    let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.ink) })
+                    v.text_box("percent", pct, .Hug, .Hug, number)
+                }
+                if job == .Starting || job == .Downloading {
+                    if !pausing { icon_button(mut v, c, "pause", ic_pause(), "Pause", .Outlined, .Regular, .Fit { msg: .Pause }) }
+                } else if paused {
+                    if j.agree {
+                        button(mut v, c, "resume", "Resume", .Outlined, .Regular, "", .Fit { msg: .Resume })
+                    } else {
+                        let hint = v.style(fitting("Tick the box below to resume.", words(12.0, REGULAR, c.soft)))
+                        v.text_box("resume-hint", "Tick the box below to resume.", .Hug, .Hug, hint)
+                        button_unavailable(mut v, c, "resume", "Resume", .Outlined, .Regular, "")
+                    }
+                } else if failed {
+                    if j.agree {
+                        button(mut v, c, "retry", "Retry", .Outlined, .Regular, ic_refresh_cw(), .Fit { msg: .Resume })
+                    } else {
+                        let hint = v.style(fitting("Tick the box below to retry.", words(12.0, REGULAR, c.soft)))
+                        v.text_box("retry-hint", "Tick the box below to retry.", .Hug, .Hug, hint)
+                        button_unavailable(mut v, c, "retry", "Retry", .Outlined, .Regular, ic_refresh_cw())
+                    }
+                }
+            }
+            if p.total > 0 {
+                v.spacer("bar-gap", .Fixed(1.0), .Fixed(4.0))
+                progress_bar(mut v, c, "bar", p.ppm.to_f32() / 1_000_000.0, .Fill)
+            }
+            if !left.is_empty() || !right.is_empty() {
+                v.spacer("stats-gap", .Fixed(1.0), .Fixed(6.0))
+                v.row("stats", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    let said = v.style(fitting(left, words(12.0, MONO, c.soft)))
+                    v.text_box("left", left, .Fill, .Hug, said)
+                    if !right.is_empty() {
+                        let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
+                        v.text_box("right", right, .Hug, .Hug, number)
+                    }
+                }
+            }
+            if failed {
+                v.spacer("fail-gap", .Fixed(1.0), .Fixed(6.0))
+                let why = if j.fail.is_empty() { "The download failed. Check your connection and retry." } else { j.fail.clone() }
+                let bad = v.style(fitting(why, words(13.0, REGULAR, c.bad)))
+                v.text_box("fail", why, .Fill, .Hug, bad)
+            }
+            if paused || failed {
+                v.spacer("consent-gap", .Fixed(1.0), .Fixed(8.0))
+                if !j.agree { fit_consent(s, mut v, c) }
+                else { dl_check(mut v, c, "fit-agree", true, "I have permission to download and share these files.", "", .Downloads { msg: .FitAgree }) }
+                v.spacer("auto-gap", .Fixed(1.0), .Fixed(4.0))
+                fit_auto_block(s, mut v, c)
+            } else {
+                v.spacer("auto-gap", .Fixed(1.0), .Fixed(6.0))
+                fit_auto_block(s, mut v, c)
+            }
+            v.spacer("details-gap", .Fixed(1.0), .Fixed(2.0))
+            let open = false
+            v.row("fit-tools", ui.Box { w: .Fill, gap: 16.0, align: .Center }) { mut v =>
+                open = details_toggle(s, mut v, c, "fitgirl")
+                if paused || failed {
+                    let trigger = v.scope_id().child("forget")
+                    button_inline(mut v, c, "forget", "Forget download…", .Quiet, .Regular, "", "", .OpenDialog { dialog: .ForgetDownload, trigger })
+                }
+            }
+            dl_details(mut v, c, "details-body", open) { mut v =>
+                detail_line(mut v, c, "peers", "Peers", if p.peers > 0 { count(p.peers.to_u64(), "peer", "peers") } else { "No peers yet" })
+                detail_line(mut v, c, "bytes", "Downloaded", if p.total > 0 { "${p.done} of ${p.total} bytes" } else { "${p.done} bytes" })
+                detail_line(mut v, c, "folder", "Folder", j.folder)
+                detail_line(mut v, c, "phase", "Transfer", if p.phase.is_empty() { "Starting" } else { p.phase.clone() })
+            }
+        }
+    }
+}
+
+priv fn short_fit_path(s: S, path: str) -> str { short_path(s, path) }
+
+priv fn dl_setup(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let r = s.install.setup
+    if !s.install.running.is_empty() {
+        let stopping = s.install.stopping
+        let landing = !s.install.landing.is_empty()
+        let title = if !r.title.is_empty() { r.title.clone() } else if !r.path.is_empty() { setup_title(r.path.clone()) } else { "Setup" }
+        let stage = if stopping { "Waiting for the installer to close" } else if landing { "Adding to your library" } else { setup_stage(r) }
+        let written = if !landing && !stopping && r.progress.written > 0 { size_words(r.progress.written) } else { "" }
+        let note = if written.is_empty() { stage.clone() } else { "$stage · $written written" }
+        let p = r.progress
+        dl_item(mut v, c, "setup-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_hard_drive(), c.soft)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                    v.text_box("title", title, .Fill, .Hug, said)
+                    if stopping {
+                        let soft = v.style(words(12.5, REGULAR, c.soft))
+                        v.text_box("stopping", "Stopping…", .Hug, .Hug, soft)
+                    } else if !landing {
+                        button(mut v, c, "stop", "Stop", .Outlined, .Regular, "", .Install { msg: .Halt })
+                    }
+                }
+                if p.total > 0 && p.step == "setup" {
+                    v.spacer("bar-gap", .Fixed(1.0), .Fixed(4.0))
+                    progress_bar(mut v, c, "bar", setup_done_percent(p).to_f32() / 100.0, .Fill)
+                }
+                v.spacer("note-gap", .Fixed(1.0), .Fixed(6.0))
+                let said = v.style(fitting(note, words(12.5, REGULAR, c.soft)))
+                v.text_box("note", note, .Fill, .Hug, said)
+                let open = details_toggle(s, mut v, c, "setup")
+                dl_details(mut v, c, "details-body", open) { mut v =>
+                    detail_line(mut v, c, "file", "Setup file", short_fit_path(s, r.path))
+                    let to = if !r.facts.folder.is_empty() { r.facts.folder.clone() } else { r.end.folder.clone() }
+                    if !to.is_empty() { detail_line(mut v, c, "to", "Install to", short_fit_path(s, to)) }
+                    detail_line(mut v, c, "stage", "Stage", stage)
+                    if !p.step.is_empty() { detail_line(mut v, c, "progress", "Progress", setup_figures(p)) }
+                }
+            }
+        }
+        return
+    }
+    if r.ended {
+        let name = if !r.title.is_empty() { r.title.clone() } else if !r.path.is_empty() { setup_title(r.path.clone()) } else { "The setup" }
+        let title = if r.stopped { "Setup stopped" } else { "${name} wasn't installed" }
+        let why = setup_ended_text(r)
+        let left_note = if r.end.left > 0 {
+            "${size_words(r.end.left)} was left in ${short_fit_path(s, r.end.folder)}"
+        } else if r.stopped || !r.end.folder.is_empty() {
+            "It left no new files behind."
+        } else {
+            ""
+        }
+        dl_item(mut v, c, "setup-item", first, true) { mut v =>
+            dl_icon(mut v, c, if r.stopped { ic_hard_drive() } else { ic_triangle_alert() }, if r.stopped { c.soft } else { c.bad })
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", title, .Fill, .Hug, said)
+                v.spacer("why-gap", .Fixed(1.0), .Fixed(4.0))
+                let bad = v.style(fitting(why, words(13.0, REGULAR, if r.stopped { c.soft } else { c.bad })))
+                v.text_box("why", why, .Fill, .Hug, bad)
+                if !left_note.is_empty() {
+                    v.spacer("left-gap", .Fixed(1.0), .Fixed(4.0))
+                    let soft = v.style(fitting(left_note, words(12.5, MONO, c.soft)))
+                    v.text_box("left", left_note, .Fill, .Hug, soft)
+                }
+                v.spacer("acts-gap", .Fixed(1.0), .Fixed(10.0))
+                v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    if !r.path.is_empty() {
+                        button(mut v, c, "again", "Try again", .Outlined, .Regular, "", .Downloads { msg: .SetupAgain })
+                    }
+                    if r.end.left > 0 {
+                        button(mut v, c, "folder", "Open folder", .Outlined, .Regular, "", .Install { msg: .Show { path: r.end.folder.clone() } })
+                    }
+                    if !r.end.log.is_empty() && !r.stopped {
+                        button(mut v, c, "log", "Open log", .Quiet, .Regular, "", .Install { msg: .Show { path: r.end.log.clone() } })
+                    }
+                    button(mut v, c, "dismiss", "Dismiss", .Quiet, .Regular, "", .Downloads { msg: .DismissSetup })
+                }
+                let open = details_toggle(s, mut v, c, "setup")
+                dl_details(mut v, c, "details-body", open) { mut v =>
+                    if !r.path.is_empty() { detail_line(mut v, c, "file", "Setup file", short_fit_path(s, r.path)) }
+                    if !r.end.folder.is_empty() { detail_line(mut v, c, "folder", "Folder", short_fit_path(s, r.end.folder)) }
+                    if !r.end.log.is_empty() { detail_line(mut v, c, "log", "Log", short_fit_path(s, r.end.log)) }
+                }
+            }
+        }
+        return
+    }
+    if !s.install.problem.is_empty() {
+        let title = "The game couldn't be added"
+        dl_item(mut v, c, "setup-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_triangle_alert(), c.bad)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", title, .Fill, .Hug, said)
+                v.spacer("why-gap", .Fixed(1.0), .Fixed(4.0))
+                let bad = v.style(fitting(s.install.problem, words(13.0, REGULAR, c.bad)))
+                v.text_box("why", s.install.problem, .Fill, .Hug, bad)
+                v.spacer("acts-gap", .Fixed(1.0), .Fixed(10.0))
+                v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, c, "show", "Show", .Outlined, .Regular, "", .Downloads { msg: .SetupShow })
+                    button(mut v, c, "dismiss", "Dismiss", .Quiet, .Regular, "", .Downloads { msg: .DismissSetup })
+                }
+            }
+        }
+    }
+}
+
+pub fn windows_get_ready_msg() -> Msg {
+    .Settings { msg: .Build { proton: true } }
+}
+
+priv fn dl_runner(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let state = windows_state(s)
+    let b = s.prefs.build
+    if state == "getting" {
+        let now = b.now
+        let name = build_name(s, b)
+        let fetch = now.stage == "fetch"
+        let pct = fetch_percent(now)
+        let stage = build_stage(s, b)
+        let left = if fetch {
+            if now.total > 0 { "$stage · ${size_words(now.done)} of ${size_words(now.total)}" }
+            else if now.done > 0 { "$stage · ${size_words(now.done)}" }
+            else { stage }
+        } else {
+            stage
+        }
+        let speed = if fetch && now.speed > 0 { speed_words(now.speed) } else { "" }
+        let time = if fetch { fetch_time_left(now) } else { "" }
+        let right = if !speed.is_empty() && !time.is_empty() { "$speed · $time" } else { speed.clone() }
+        dl_item(mut v, c, "runner-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_download(), c.soft)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    let said = v.style(fitting(WINDOWS_GETTING, words(13.5, MEDIUM, c.ink)))
+                    v.text_box("title", WINDOWS_GETTING, .Fill, .Hug, said)
+                    if !pct.is_empty() {
+                        let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.ink) })
+                        v.text_box("percent", pct, .Hug, .Hug, number)
+                    }
+                    if b.stopping {
+                        let soft = v.style(words(12.5, REGULAR, c.soft))
+                        v.text_box("stopping", "Stopping", .Hug, .Hug, soft)
+                    } else {
+                        button(mut v, c, "stop", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "runner" } })
+                    }
+                }
+                if fetch && now.total > 0 {
+                    v.spacer("bar-gap", .Fixed(1.0), .Fixed(4.0))
+                    progress_bar(mut v, c, "bar", now.done.to_f32() / now.total.to_f32(), .Fill)
+                }
+                v.spacer("stats-gap", .Fixed(1.0), .Fixed(6.0))
+                v.row("stats", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    let said = v.style(fitting(left, words(12.0, MONO, c.soft)))
+                    v.text_box("left", left, .Fill, .Hug, said)
+                    if !right.is_empty() {
+                        let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
+                        v.text_box("right", right, .Hug, .Hug, number)
+                    }
+                }
+                v.spacer("details-gap", .Fixed(1.0), .Fixed(2.0))
+                let open = details_toggle(s, mut v, c, "runner")
+                dl_details(mut v, c, "details-body", open) { mut v =>
+                    detail_line(mut v, c, "stage", "Stage", if now.stage.is_empty() { "Starting" } else { now.stage.clone() })
+                    detail_line(mut v, c, "file", "Component", name)
+                    detail_line(mut v, c, "bytes", "Downloaded", if now.total > 0 { "${now.done} of ${now.total} bytes" } else { "${now.done} bytes" })
+                }
+            }
+        }
+        return
+    }
+    if state == "failed" {
+        let title = windows_failed_title(s)
+        let label = if has_partial(s) || s.prefs.ready_stopped { "Continue" } else { "Try again" }
+        dl_item(mut v, c, "runner-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_triangle_alert(), c.bad)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", title, .Fill, .Hug, said)
+                v.spacer("why-gap", .Fixed(1.0), .Fixed(4.0))
+                let bad = v.style(fitting(s.prefs.unbuilt, words(13.0, REGULAR, c.bad)))
+                v.text_box("why", s.prefs.unbuilt, .Fill, .Hug, bad)
+                v.spacer("acts-gap", .Fixed(1.0), .Fixed(10.0))
+                v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, c, "retry", label, .Outlined, .Regular, "", windows_get_ready_msg())
+                    button(mut v, c, "dismiss", "Dismiss", .Quiet, .Regular, "", .Downloads { msg: .DismissRunner })
+                }
+            }
+        }
+        return
+    }
+    if state == "stopped" {
+        dl_item(mut v, c, "runner-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_download(), c.soft)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                let said = v.style(fitting(WINDOWS_STOPPED, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", WINDOWS_STOPPED, .Fill, .Hug, said)
+                v.spacer("note-gap", .Fixed(1.0), .Fixed(4.0))
+                let note = v.style(fitting(WINDOWS_STOPPED_NOTE, words(12.5, REGULAR, c.soft)))
+                v.text_box("note", WINDOWS_STOPPED_NOTE, .Fill, .Hug, note)
+                v.spacer("acts-gap", .Fixed(1.0), .Fixed(10.0))
+                v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, c, "continue", "Continue", .Outlined, .Regular, "", windows_get_ready_msg())
+                    button(mut v, c, "dismiss", "Dismiss", .Quiet, .Regular, "", .Downloads { msg: .DismissRunner })
+                }
+            }
+        }
+    }
+}
+
+priv fn dl_update(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let p = s.prefs
+    let r = p.report
+    if p.step == .Apply {
+        let title = if r.latest.is_empty() { "Nozarashi update" } else { "Nozarashi ${r.latest}" }
+        dl_item(mut v, c, "update-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_refresh_cw(), c.soft)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", title, .Fill, .Hug, said)
+                v.spacer("note-gap", .Fixed(1.0), .Fixed(6.0))
+                let soft = v.style(words(12.5, REGULAR, c.soft))
+                v.text_box("note", "Installing the update", .Fill, .Hug, soft)
+            }
+        }
+        return
+    }
+    if update_fetch_shown(s) {
+        let now = p.fetch.now
+        let title = if now.name.is_empty() { "Nozarashi update" } else { "Nozarashi ${now.name}" }
+        let fetch = now.stage == "fetch"
+        let pct = fetch_percent(now)
+        let left = if fetch {
+            if now.total > 0 { "${size_words(now.done)} of ${size_words(now.total)}" }
+            else if now.done > 0 { size_words(now.done) }
+            else { "Starting download…" }
+        } else if p.step == .Stage {
+            "Starting download…"
+        } else {
+            "Checking for updates"
+        }
+        let speed = if fetch && now.speed > 0 { dl_speed_words(now.speed) } else { "" }
+        let time = if fetch { fetch_time_left(now) } else { "" }
+        let right = if !speed.is_empty() && !time.is_empty() { "$speed · $time" } else { speed.clone() }
+        dl_item(mut v, c, "update-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_refresh_cw(), c.soft)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                    v.text_box("title", title, .Fill, .Hug, said)
+                    if !pct.is_empty() {
+                        let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.ink) })
+                        v.text_box("percent", pct, .Hug, .Hug, number)
+                    }
+                    if fetch && !p.fetch.stopping {
+                        button(mut v, c, "stop", "Stop", .Outlined, .Regular, "", .Settings { msg: .Halt { kind: "update" } })
+                    } else if p.fetch.stopping {
+                        let soft = v.style(words(12.5, REGULAR, c.soft))
+                        v.text_box("stopping", "Stopping…", .Hug, .Hug, soft)
+                    }
+                }
+                if fetch && now.total > 0 {
+                    v.spacer("bar-gap", .Fixed(1.0), .Fixed(4.0))
+                    progress_bar(mut v, c, "bar", now.done.to_f32() / now.total.to_f32(), .Fill)
+                }
+                v.spacer("stats-gap", .Fixed(1.0), .Fixed(6.0))
+                v.row("stats", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    let said = v.style(fitting(left, words(12.0, MONO, c.soft)))
+                    v.text_box("left", left, .Fill, .Hug, said)
+                    if !right.is_empty() {
+                        let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
+                        v.text_box("right", right, .Hug, .Hug, number)
+                    }
+                }
+                v.spacer("details-gap", .Fixed(1.0), .Fixed(2.0))
+                let open = details_toggle(s, mut v, c, "update")
+                dl_details(mut v, c, "details-body", open) { mut v =>
+                    detail_line(mut v, c, "stage", "Stage", if now.stage.is_empty() { "Starting" } else { now.stage.clone() })
+                    detail_line(mut v, c, "bytes", "Downloaded", if now.total > 0 { "${now.done} of ${now.total} bytes" } else { "${now.done} bytes" })
+                    let version = if !now.name.is_empty() { now.name.clone() } else { r.latest.clone() }
+                    if !version.is_empty() { detail_line(mut v, c, "version", "Version", version) }
+                }
+            }
+        }
+        return
+    }
+    if update_failed(s) {
+        let title = "Nozarashi update"
+        dl_item(mut v, c, "update-item", first, true) { mut v =>
+            dl_icon(mut v, c, ic_triangle_alert(), c.bad)
+            v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+                v.text_box("title", title, .Fill, .Hug, said)
+                v.spacer("why-gap", .Fixed(1.0), .Fixed(4.0))
+                let bad = v.style(fitting(p.wrong, words(13.0, REGULAR, c.bad)))
+                v.text_box("why", p.wrong, .Fill, .Hug, bad)
+                v.spacer("acts-gap", .Fixed(1.0), .Fixed(10.0))
+                v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, c, "retry", "Try again", .Outlined, .Regular, "", .Settings { msg: .Renew })
+                    button(mut v, c, "dismiss", "Dismiss", .Quiet, .Regular, "", .Downloads { msg: .DismissUpdate })
+                }
+            }
+        }
+    }
+}
+
+priv fn game_by_id(s: S, id: str) -> Option<Game> {
+    if id.is_empty() { return .None }
+    for g in s.games { if g.id == id { return .Some(g.clone()) } }
+    .None
+}
+
+priv fn dl_done_setup(s: S, title: str, game: str, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    dl_item(mut v, c, "done-setup-$game-$title", first, false) { mut v =>
+        dl_icon(mut v, c, ic_check(), c.soft)
+        v.col("main", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+            v.text_box("title", title, .Fill, .Hug, said)
+            let soft = v.style(fitting("Installed and added to your library", words(12.5, REGULAR, c.soft)))
+            v.text_box("note", "Installed and added to your library", .Fill, .Hug, soft)
+        }
+        if game_by_id(s, game) is .Some(g) {
+            if s.is_running(g.id) {
+                button(mut v, c, "show", "Show", .Quiet, .Regular, "", .Open { id: g.id.clone() })
+            } else {
+                button(mut v, c, "play", "Play", .Outlined, .Regular, ic_play(), .Launch { id: g.id.clone() })
+            }
+        } else {
+            button(mut v, c, "library", "Show library", .Quiet, .Regular, "", .Browse { only: false, collection: "" })
+        }
+    }
+}
+
+pub fn dl_tool_title(s: S, name: str) -> str {
+    if windows_ready(s) { WINDOWS_READY } else if name == "Windows support" { "Windows support updated" } else { "$name installed" }
+}
+
+pub fn dl_tool_note(s: S, name: str) -> str {
+    if windows_ready(s) { "$name installed" } else { WINDOWS_NOT_READY }
+}
+
+priv fn dl_done_tool(s: S, name: str, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let title = dl_tool_title(s, name)
+    let note = dl_tool_note(s, name)
+    dl_item(mut v, c, "done-tool-$name", first, false) { mut v =>
+        dl_icon(mut v, c, ic_check(), c.soft)
+        v.col("main", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+            v.text_box("title", title, .Fill, .Hug, said)
+            let soft = v.style(fitting(note, words(12.5, REGULAR, c.soft)))
+            v.text_box("note", note, .Fill, .Hug, soft)
+        }
+        button(mut v, c, "show", "Show", .Quiet, .Regular, "", .Downloads { msg: .ShowWindows })
+    }
+}
+
+priv fn dl_fit_done(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let j = s.fit.job_data
+    let note = if j.chosen_bytes > 0 { "Download complete · ${size_words(j.chosen_bytes)}" } else { "Download complete" }
+    dl_item(mut v, c, "done-fit", first, false) { mut v =>
+        dl_icon(mut v, c, ic_check(), c.soft)
+        v.col("main", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+            let said = v.style(fitting(j.title, words(13.5, MEDIUM, c.ink)))
+            v.text_box("title", j.title, .Fill, .Hug, said)
+            v.spacer("note-gap", .Fixed(1.0), .Fixed(3.0))
+            let soft = v.style(fitting(note, words(12.5, REGULAR, c.soft)))
+            v.text_box("note", note, .Fill, .Hug, soft)
+            if !j.fail.is_empty() {
+                v.spacer("fail-gap", .Fixed(1.0), .Fixed(4.0))
+                let bad = v.style(fitting(j.fail, words(12.5, REGULAR, c.bad)))
+                v.text_box("fail", j.fail, .Fill, .Hug, bad)
+            }
+            v.spacer("trust-gap", .Fixed(1.0), .Fixed(6.0))
+            let trust = v.style(fitting("Only install files you trust. This setup can access your files through Wine.", words(12.5, REGULAR, c.soft)))
+            v.text_box("trust", "Only install files you trust. This setup can access your files through Wine.", .Fill, .Hug, trust)
+        }
+        v.col("acts", ui.Box { w: .Hug, gap: 6.0, align: .End }) { mut v =>
+            button(mut v, c, "review", "Review setup", .Outlined, .Regular, "", .Fit { msg: .Install })
+            let trigger = v.scope_id().child("forget")
+            button(mut v, c, "forget", "Forget download…", .Quiet, .Regular, "", .OpenDialog { dialog: .ForgetDownload, trigger })
+        }
+    }
+}
+
+priv fn dl_update_done(s: S, mut v: ui.View<Msg>, c: Ink, first: bool) {
+    let r = s.prefs.report
+    let title = if r.latest.is_empty() { "Update ready" } else { "Nozarashi ${r.latest} is ready" }
+    let wait = update_wait(s)
+    let note = if wait.is_empty() { "The update is downloaded and ready to install" } else { wait.clone() }
+    dl_item(mut v, c, "done-update", first, false) { mut v =>
+        dl_icon(mut v, c, ic_check(), c.soft)
+        v.col("main", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let said = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
+            v.text_box("title", title, .Fill, .Hug, said)
+            let soft = v.style(fitting(note, words(12.5, REGULAR, c.soft)))
+            v.text_box("note", note, .Fill, .Hug, soft)
+        }
+        if wait.is_empty() {
+            button(mut v, c, "restart", "Restart to update", .Outlined, .Regular, "", .Settings { msg: .Renew })
+        } else {
+            button(mut v, c, "show", "Show", .Quiet, .Regular, "", .Downloads { msg: .ShowUpdates })
+        }
+    }
+}
+
+priv fn progress_section(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("progress", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        let said = v.style(words(13.5, SEMIBOLD, c.ink))
+        v.text_box("heading", "In progress", .Fill, .Hug, said)
+        group(mut v, c, "items") { mut v =>
+            let first = true
+            if fit_in_progress(s) { dl_fit(s, mut v, c, first); first = false }
+            if setup_in_progress(s) { dl_setup(s, mut v, c, first); first = false }
+            if runner_in_progress(s) { dl_runner(s, mut v, c, first); first = false }
+            if update_in_progress(s) { dl_update(s, mut v, c, first); first = false }
+        }
+    }
+}
+
+priv fn attention_section(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("attention", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        let said = v.style(words(13.5, SEMIBOLD, c.ink))
+        v.text_box("heading", "Needs attention", .Fill, .Hug, said)
+        group(mut v, c, "items") { mut v =>
+            let first = true
+            if fit_needs_attention(s) { dl_fit(s, mut v, c, first); first = false }
+            if setup_needs_attention(s) { dl_setup(s, mut v, c, first); first = false }
+            if runner_needs_attention(s) { dl_runner(s, mut v, c, first); first = false }
+            if update_needs_attention(s) { dl_update(s, mut v, c, first); first = false }
+        }
+    }
+}
+
+priv fn finished_section(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.col("finished", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        let said = v.style(words(13.5, SEMIBOLD, c.ink))
+        v.text_box("heading", "Finished", .Fill, .Hug, said)
+        group(mut v, c, "items") { mut v =>
+            let first = true
+            let count = s.downloads.done.len()
+            for step in 0..count {
+                let at = count - 1 - step
+                let kind = s.downloads.done[at].kind.clone()
+                if kind == "setup" {
+                    let title = s.downloads.done[at].title.clone()
+                    let game = s.downloads.done[at].game.clone()
+                    dl_done_setup(s, title, game, mut v, c, first)
+                } else {
+                    let name = s.downloads.done[at].name.clone()
+                    dl_done_tool(s, name, mut v, c, first)
+                }
+                first = false
+            }
+            if fit_finished_shown(s) { dl_fit_done(s, mut v, c, first); first = false }
+            if update_ready_shown(s) { dl_update_done(s, mut v, c, first); first = false }
+        }
+    }
+}
+
+pub fn downloads(s: S, mut v: ui.View<Msg>, c: Ink) {
+    v.scroll("downloads", ui.Box { h: .Fill }) { mut v =>
+        v.col("content", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: GUTTER, right: GUTTER, bottom: 40.0 } }) { mut v =>
+            let w = std.num.min(std.num.max(s.wide - GUTTER * 2.0, 280.0), CONTENT_W)
+            v.col("inner", ui.Box { w: .Fixed(w), gap: 28.0 }) { mut v =>
+                if downloads_empty(s) {
+                    empty_state(mut v, c, "empty", ic_download(), "No downloads yet", "Downloads from FitGirl, game setups and updates appear here while they run and when they finish.", "Add games", .Some(.Go { tab: .Install }))
+                } else {
+                    if has_in_progress(s) { progress_section(s, mut v, c) }
+                    if has_needs_attention(s) { attention_section(s, mut v, c) }
+                    if downloads_has_finished(s) { finished_section(s, mut v, c) }
+                }
+            }
+        }
+    }
+}
+
+pub fn downloads_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let trigger = v.scope_id().child("limit")
+    button_trailing(mut v, c, "limit", download_limit_label(download_limit_value(s)), .Outlined, .Regular, ic_gauge(), ic_chevron_down(), .OpenMenu { menu: .Limit, trigger })
+}
+
+pub fn downloads_speed_dialog(s: S, mut v: ui.View<Msg>, c: Ink) {
+    dialog_frame(s, mut v, c, "Custom speed limit", 460.0) { mut v =>
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+        let said = v.style(words(13.5, REGULAR, c.soft))
+        v.text_box("text", "Set the download speed from 0.01 to 10000 MB/s. This limit covers every download.", .Fill, .Hug, said)
+        v.spacer("field-gap", .Fixed(1.0), .Fixed(14.0))
+        v.col("name", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let label_style = v.style(words(13.5, MEDIUM, c.ink))
+            v.text_box("label", "Speed limit in MB/s", .Fill, .Hug, label_style)
+            text_field(mut v, c, s, "value", "Custom speed limit", "2.5", s.downloads.amount, "", MONO, .Fill, 36.0, |move text| .Downloads { msg: .CustomAmount { text: move text } }, .Some(.Downloads { msg: .CustomApply }))
+        }
+        if !s.downloads.trouble.is_empty() {
+            v.spacer("trouble-gap", .Fixed(1.0), .Fixed(8.0))
+            let bad = v.style(words(13.0, REGULAR, c.bad))
+            v.text_box("trouble", s.downloads.trouble, .Fill, .Hug, bad)
+        }
+        v.spacer("acts-gap", .Fixed(1.0), .Fixed(20.0))
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            button(mut v, c, "safe", "Cancel", .Outlined, .Regular, "", .Overlay { msg: .Close })
+            button(mut v, c, "confirm", "Set limit", .Main, .Regular, "", .Downloads { msg: .CustomApply })
+        }
+    }
+}
+
+pub fn downloads_forget_dialog(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let j = s.fit.job_data
+    let name = if j.title.is_empty() { "this download" } else { j.title.clone() }
+    let title = "Forget the download for $name?"
+    dialog_frame(s, mut v, c, title, 460.0) { mut v =>
+        v.spacer("gap", .Fixed(1.0), .Fixed(6.0))
+        let said = v.style(words(13.5, REGULAR, c.ink))
+        v.text_box("text", "Nozarashi will forget the saved progress. You won’t be able to resume this download. Files already on disk will stay in this folder:", .Fill, .Hug, said)
+        if !j.folder.is_empty() {
+            v.spacer("folder-gap", .Fixed(1.0), .Fixed(10.0))
+            let path = v.style(fitting(j.folder, words(12.5, MONO, c.soft)))
+            v.text_box("folder", j.folder, .Fill, .Hug, path)
+        }
+        v.spacer("acts-gap", .Fixed(1.0), .Fixed(20.0))
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, justify: .End }) { mut v =>
+            button(mut v, c, "safe", "Keep download", .Outlined, .Regular, "", .Overlay { msg: .Close })
+            button(mut v, c, "confirm", "Forget download", .Destructive, .Regular, "", .Downloads { msg: .ForgetConfirm })
+        }
+    }
+}

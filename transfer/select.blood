@@ -10,6 +10,7 @@ pub struct Options {
     pub download: u64 = 0
     pub upload: u64 = 0
     pub skip: Vec<u64> = []
+    pub limit: str = ""
 }
 
 @derive(std.Json)

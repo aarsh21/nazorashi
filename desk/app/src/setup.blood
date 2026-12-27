@@ -122,6 +122,21 @@ priv fn stage(r: SetupRun) -> str {
     }
 }
 
+pub fn setup_stage(r: SetupRun) -> str { stage(r) }
+
+pub fn setup_figures(p: SetupProgress) -> str { figures(p) }
+
+pub fn setup_done_percent(p: SetupProgress) -> u64 { done_part(p) }
+
+pub fn setup_ended_text(r: SetupRun) -> str {
+    if r.stopped {
+        return stopped_step(r)
+    }
+    let head = failed_step(r)
+    let rest = if r.wrong.starts_with("The installer ") { "It ${r.wrong[14..r.wrong.len()]}" } else { r.wrong.clone() }
+    "$head $rest".trim().clone()
+}
+
 priv fn failed_step(r: SetupRun) -> str {
     match r.end.step {
         "setup" => "The installer failed.",
@@ -230,7 +245,7 @@ pub fn setup_going(s: S, mut v: ui.View<Msg>, c: Ink) {
 pub fn setup_ending(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = s.install.setup
     v.col("ending", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
-        setup_note(mut v, "why", if r.stopped { stopped_step(r) } else { "${failed_step(r)} ${if r.wrong.starts_with("The installer ") { "It ${r.wrong[14..r.wrong.len()]}" } else { r.wrong.clone() }}" }, REGULAR, if r.stopped { c.soft } else { c.bad })
+        setup_note(mut v, "why", setup_ended_text(r), REGULAR, if r.stopped { c.soft } else { c.bad })
         if r.end.left > 0 { setup_note(mut v, "left", "${size_words(r.end.left)} was left in ${short(s, r.end.folder)}", REGULAR, c.soft) }
         else if !r.end.folder.is_empty() || r.stopped { setup_note(mut v, "left", "It left no new files behind.", REGULAR, c.soft) }
         setup_note(mut v, "path", short(s, r.path), MONO, c.soft)

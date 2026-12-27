@@ -1,7 +1,7 @@
 namespace desk
 
 @derive(Copy, Eq)
-pub enum FitScreen { Browse, Detail, Peer, Files, Download, Done }
+pub enum FitScreen { Browse, Detail, Peer, Files }
 
 @derive(Copy, Eq)
 pub enum FitJobState { None, Starting, Downloading, Paused, Complete, Failed }
@@ -64,6 +64,7 @@ pub struct FitOptions {
     pub download: u64 = 0
     pub upload: u64 = 0
     pub skip: Vec<u64> = []
+    pub limit: str = ""
 }
 
 @derive(std.Json)
@@ -79,6 +80,32 @@ pub struct FitSaved {
     pub progress: FitProgress = FitProgress {}
     pub setup: str = ""
     pub fail: str = ""
+    pub cover: str = ""
+}
+
+pub struct FitJobData {
+    pub title: str = ""
+    pub url: str = ""
+    pub magnet: str = ""
+    pub destination: str = ""
+    pub folder: str = ""
+    pub cover: str = ""
+    pub cap: u64 = 0
+    pub files: Vec<FitChoice> = []
+    pub chosen_bytes: u64 = 0
+    pub progress: FitProgress = FitProgress {}
+    pub setup: str = ""
+    pub fail: str = ""
+    pub agree: bool = false
+    pub auto_install: bool = false
+    pub pausing: bool = false
+    pub owns_job: bool = false
+    pub token: u64 = 0
+    pub progress_path: str = ""
+    pub stop_path: str = ""
+    pub limit_path: str = ""
+    pub limit_sent: u64 = std.u64.MAX
+    pub rates: Vec<u64> = []
 }
 
 pub struct FitState {
@@ -108,35 +135,26 @@ pub struct FitState {
     pub file_at: u64 = 0
     pub chosen_bytes: u64 = 0
     pub destination: str = ""
-    pub cap: u64 = 0
-    pub job: FitJobState = .None
-    pub progress: FitProgress = FitProgress {}
-    pub pausing: bool = false
-    pub folder: str = ""
-    pub setup: str = ""
     pub fail: str = ""
-    pub confirm_reset: bool = false
     pub store: str = ""
     pub home: str = ""
     pub session: u64 = 0
-    pub owns_job: bool = false
     pub browse_place: f32 = 0.0
     pub browse_serial: u64 = 0
     pub cover_serial: u64 = 0
     pub detail_serial: u64 = 0
     pub resolve_serial: u64 = 0
     pub files_serial: u64 = 0
-    pub job_token: u64 = 0
     pub finding_stop: str = ""
-    pub job_stop: str = ""
-    pub job_progress: str = ""
     pub contact_wait: bool = false
+    pub job: FitJobState = .None
+    pub job_token: u64 = 0
+    pub job_data: FitJobData = FitJobData {}
 }
 
 pub enum FitMsg {
     Query { text: str }
     FocusSearch
-    FocusKeep
     Search
     Clear
     Period { name: str }
@@ -154,7 +172,6 @@ pub enum FitMsg {
     FileStep { by: i64 }
     FileHere
     Destination { text: str }
-    Cap { kib: u64 }
     AutoInstall
     Start
     Pause
@@ -162,9 +179,6 @@ pub enum FitMsg {
     Retry
     Cancel
     Install
-    AskReset
-    KeepJob
-    Reset
 }
 
 pub enum FitTag {
@@ -183,10 +197,4 @@ pub fn fit_shot_key(path: str) -> str { "fit-shot-$path" }
 
 pub fn fit_shot_big_key(path: str) -> str { "fit-shot-big-$path" }
 
-pub fn fit_cap_label(kib: u64) -> str {
-    if kib == 0 { return "Unlimited" }
-    if kib % 1024 == 0 { return "${kib / 1024} MB/s" }
-    "$kib kB/s"
-}
-
-pub fn FitState.installable(s: FitState) -> bool { s.job == .Complete && !s.setup.is_empty() }
+pub fn FitState.installable(s: FitState) -> bool { s.job == .Complete && !s.job_data.setup.is_empty() }

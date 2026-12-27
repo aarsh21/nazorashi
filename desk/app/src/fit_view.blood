@@ -2,7 +2,6 @@ namespace desk
 
 pub const FIT_FILES_TOP: f32 = 320.0
 const FIT_ROW: f32 = 56.0
-const CAPS: [u64; 5] = [0, 1024, 5120, 10240, 25600]
 
 priv fn fit_button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, glyph: str, move msg: FitMsg) {
     button(mut v, c, key, text, kind, .Regular, glyph, .Fit { msg: move msg })
@@ -148,6 +147,10 @@ priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
             if f.resolving {
                 label(mut v, "resolving", "Looking for a download…", words(14.0, REGULAR, c.soft))
                 fit_button(mut v, c, "cancel", "Cancel", .Outlined, "", .Cancel)
+            } else if fit_has_job(s) {
+                let busy = v.style(words(14.0, REGULAR, c.soft))
+                v.text_box("busy", fit_busy_message(s), .Fill, .Hug, busy)
+                button(mut v, c, "downloads", "Open Downloads", .Outlined, .Regular, "", .Go { tab: .Downloads })
             } else if !f.fail.is_empty() && f.detail.is_none() {
                 fit_button(mut v, c, "retry", "Retry", .Outlined, "", .Retry)
             } else {
@@ -168,11 +171,6 @@ priv fn fit_detail(s: S, mut v: ui.View<Msg>, c: Ink) {
 }
 
 priv fn fit_peers(f: FitState, mut v: ui.View<Msg>, c: Ink) {
-    let resume = f.job == .Paused || f.job == .Failed
-    if resume {
-        fit_text(mut v, "destination", f.folder, words(12.5, MONO, c.soft))
-        label(mut v, "saved", "${size_words(f.progress.done)} of ${size_words(f.chosen_bytes)} downloaded", words(12.5, MONO, c.ink))
-    }
     if f.finding || f.contact_wait || f.resolving {
         label(mut v, "busy", if f.resolving { "Looking for a download…" } else { "Waiting for the file list…" }, words(14.0, MEDIUM, c.ink))
         if f.finding || f.resolving { fit_button(mut v, c, "cancel", "Cancel", .Outlined, "", .Cancel) }
@@ -183,7 +181,7 @@ priv fn fit_peers(f: FitState, mut v: ui.View<Msg>, c: Ink) {
         check_row(mut v, c, "agree", "I have permission to download and share these files.", "", f.agree, true, .Fit { msg: .Agree })
     }
     if f.agree {
-        let action = if resume { "Contact peers and resume" } else if !f.files.is_empty() { "Review files" } else { "Contact peers" }
+        let action = if !f.files.is_empty() { "Review files" } else { "Contact peers" }
         fit_button(mut v, c, "contact", action, .Main, "", .Contact)
     }
 }
@@ -205,7 +203,7 @@ priv fn fit_file(mut v: ui.View<Msg>, c: Ink, file: FitChoice, here: bool, first
     }
 }
 
-priv fn fit_auto_problem_text(s: S) -> str { fit_auto_problem(s) }
+priv fn fit_auto_problem_text(s: S) -> str { fit_auto_problem(s, s.fit.files.clone()) }
 
 priv fn fit_auto_choice(s: S, mut v: ui.View<Msg>, c: Ink) {
     let problem = fit_auto_problem_text(s)
@@ -219,31 +217,12 @@ priv fn fit_auto_choice(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn cap_at(kib: u64) -> u64 {
-    for i in 0..CAPS.len() { if CAPS[i] == kib { return i } }
-    0
-}
-
-priv fn cap_options() -> [Segment; 5] {
-    [
-        Segment { key: "0", text: fit_cap_label(0) },
-        Segment { key: "1024", text: fit_cap_label(1024) },
-        Segment { key: "5120", text: fit_cap_label(5120) },
-        Segment { key: "10240", text: fit_cap_label(10240) },
-        Segment { key: "25600", text: fit_cap_label(25600) },
-    ]
-}
-
 priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
     v.col("setup", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
         v.row("destination", ui.Box { w: .Fill, gap: 16.0, align: .Center }) { mut v =>
             v.text_box("name", "Download to", .Fixed(100.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
             text_field(mut v, c, s, "folder", "Download folder", "Absolute folder path", f.destination, ic_folder(), MONO, .Fill, 36.0, |move text| .Fit { msg: .Destination { text: move text } })
-        }
-        v.row("limit", ui.Box { w: .Fill, gap: 16.0, align: .Center }) { mut v =>
-            v.text_box("name", "Speed limit", .Fixed(100.0), .Fixed(20.0), v.style(words(13.5, MEDIUM, c.ink)))
-            segmented(mut v, c, "cap", cap_options(), cap_at(f.cap), |i| .Fit { msg: .Cap { kib: CAPS[i] } })
         }
         fit_auto_choice(s, mut v, c)
         let line = v.style(ui.Style { bg: .Some(c.rule) })
@@ -267,58 +246,6 @@ priv fn fit_files(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn fit_transfer(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let f = s.fit
-    let p = f.progress
-    let status = if f.pausing { "Pausing…" } else if f.job == .Paused { "Paused" } else if f.job == .Failed { "Download stopped" } else if f.job == .Starting || p.phase.is_empty() { "Starting download…" } else { p.phase.clone() }
-    v.col("transfer", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
-        v.row("status", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 12.0 }) { mut v =>
-            label(mut v, "state", status, words(15.0, SEMIBOLD, c.ink))
-            if p.total > 0 { label(mut v, "percent", "${p.ppm / 10000}%", words(13.0, MONO_MEDIUM, c.ink)) }
-            v.space()
-            if !f.pausing {
-                if f.job == .Paused { fit_button(mut v, c, "resume", "Resume", .Main, ic_play(), .Resume) }
-                else if f.job == .Failed { fit_button(mut v, c, "retry", "Retry", .Main, ic_refresh_cw(), .Retry) }
-                else if f.job == .Downloading || f.job == .Starting { fit_button(mut v, c, "pause", "Pause", .Outlined, ic_pause(), .Pause) }
-            }
-        }
-        if p.total > 0 { progress_bar(mut v, c, "progress", p.ppm.to_f32() / 1_000_000.0, .Fill) }
-        v.row("stats", ui.Box { w: .Fill, gap: 20.0, align: .Center }) { mut v =>
-            if p.total > 0 { label(mut v, "bytes", "${size_words(p.done)} of ${size_words(p.total)}", words(12.5, MONO, c.ink)) }
-            if f.job == .Downloading && !f.pausing {
-                label(mut v, "rate", "${size_words(p.rate)}/s", words(12.5, MONO, c.soft))
-                label(mut v, "peers", count(p.peers.to_u64(), "peer", "peers"), words(12.5, MONO, c.soft))
-            }
-            v.space()
-            if f.cap > 0 { label(mut v, "limit", "Limit  ${fit_cap_label(f.cap)}", words(12.0, MONO, c.soft)) }
-        }
-        fit_text(mut v, "folder", f.folder, words(12.5, MONO, c.soft))
-        fit_auto_choice(s, mut v, c)
-        if f.job == .Paused || f.job == .Failed { fit_button(mut v, c, "files", "Review files", .Outlined, "", .Back) }
-    }
-}
-
-priv fn fit_finished(f: FitState, mut v: ui.View<Msg>, c: Ink) {
-    label(mut v, "complete", "Download complete", words(15.0, SEMIBOLD, c.ink))
-    fit_text(mut v, "path", if f.installable() { f.setup } else { f.folder }, words(12.5, MONO, c.soft))
-    if f.installable() {
-        fit_text(mut v, "trust", "Only install files you trust. This setup can access your files through Wine. A complete download doesn’t mean the program is safe.", words(14.0, REGULAR, c.ink))
-        fit_button(mut v, c, "install", "Review setup", .Main, "", .Install)
-    } else { fit_text(mut v, "missing", "No setup program found. Check the download folder and choose From a setup file.", words(14.0, REGULAR, c.soft)) }
-}
-
-priv fn fit_forget(f: FitState, mut v: ui.View<Msg>, c: Ink) {
-    v.col("choices-box", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
-        fit_text(mut v, "title", "Forget the download for ${f.title}?", words(26.0, SERIF, c.ink))
-        fit_text(mut v, "warning", "Nozarashi will forget the saved progress. You won’t be able to resume this download. Files already on disk will stay in this folder:", words(14.0, REGULAR, c.ink))
-        fit_text(mut v, "folder", f.folder, words(12.5, MONO, c.soft))
-        v.row("choices", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            fit_button(mut v, c, "keep", "Keep download", .Outlined, "", .KeepJob)
-            fit_button(mut v, c, "forget", "Forget download", .Destructive, "", .Reset)
-        }
-    }
-}
-
 pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
     let f = s.fit
     if f.screen == .Browse { fit_search(s, f, mut v, c) }
@@ -338,14 +265,8 @@ pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
             } else { fit_grid(s, mut v, c) }
         } else {
             v.col("body", ui.Box { w: .Fill, gap: 16.0, pad: ui.Insets { left: GUTTER, right: GUTTER, top: 4.0, bottom: 36.0 } }) { mut v =>
-                if f.confirm_reset {
-                    v.col("confirm", ui.Box { w: .Fixed(std.num.min(s.wide - GUTTER * 2.0, 640.0)) }) { mut v => fit_forget(f, mut v, c) }
-                    return
-                }
                 v.col("inner", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
-                    if f.screen == .Done {
-                        v.row("top-actions", ui.Box { w: .Fill }) { mut v => fit_button(mut v, c, "games", "Browse FitGirl", .Outlined, ic_store(), .Reset) }
-                    } else if f.screen != .Browse && f.screen != .Download && !f.finding && !f.resolving {
+                    if f.screen != .Browse && !f.finding && !f.resolving {
                         v.row("top-actions", ui.Box { w: .Fill }) { mut v => fit_button(mut v, c, "back", "Back", .Quiet, ic_arrow_left(), .Back) }
                     }
                     if f.screen != .Browse && f.screen != .Detail { fit_text(mut v, "title", f.title, words(if s.wide < 820.0 { 32.0 } else { 40.0 }, SERIF, c.ink)) }
@@ -355,13 +276,6 @@ pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
                         .Detail => fit_detail(s, mut v, c),
                         .Peer => fit_peers(f, mut v, c),
                         .Files => fit_files(s, mut v, c),
-                        .Download => fit_transfer(s, mut v, c),
-                        .Done => fit_finished(f, mut v, c),
-                    }
-                    if f.job == .Paused || f.job == .Failed {
-                        v.row("forget-row", ui.Box { w: .Fill }) { mut v =>
-                            fit_button(mut v, c, "ask", "Forget download…", .Quiet, "", .AskReset)
-                        }
                     }
                 }
             }
@@ -371,10 +285,6 @@ pub fn fit_view(s: S, mut v: ui.View<Msg>, c: Ink) {
 
 pub fn fit_keys(s: S, mut v: ui.View<Msg>) {
     let f = s.fit
-    if f.confirm_reset {
-        v.key(.Enter, ui.Mods {}, .Fit { msg: .KeepJob })
-        return
-    }
     if f.screen == .Browse && !f.browsing {
         let ctrl = ui.Mods { cmd: true }
         if f.page > 1 { v.key(.Left, ctrl, .Fit { msg: .Page { by: 0 - 1 } }) }
@@ -397,8 +307,5 @@ pub fn fit_keys(s: S, mut v: ui.View<Msg>) {
         v.key(.Up, ui.Mods {}, .Fit { msg: .FileStep { by: 0 - 1 } })
         v.key(.Down, ui.Mods {}, .Fit { msg: .FileStep { by: 1 } })
         if f.file_at < f.files.len() && f.files[f.file_at].optional { v.key(.Space, ui.Mods { cmd: true }, .Fit { msg: .FileHere }) }
-    } else if f.screen == .Download && !f.pausing {
-        if f.job == .Downloading { v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Fit { msg: .Pause }) }
-        if f.job == .Paused { v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Fit { msg: .Resume }) }
     }
 }

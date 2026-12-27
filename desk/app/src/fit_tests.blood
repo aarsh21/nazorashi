@@ -33,7 +33,6 @@ test "fit paths, magnets, options and sizes are bounded and classified" {
     assert fit_destination_path("/home/u", "relative") == ""
     assert fit_destination_path("/home/u", "/") == ""
     assert fit_plan_folder("/home/u/Games", "Summit") == "/home/u/Games/Summit"
-    assert fit_cap_bytes(0) == 0 && fit_cap_bytes(512) == 524288 && fit_cap_bytes(9_000_000) == 2_097_151 * 1024
     let files: Vec<FitFile> = [
         FitFile { index: 0, path: "Summit/setup.exe", bytes: 10 },
         FitFile { index: 1, path: "Summit/fg-01.bin", bytes: 20 },
@@ -189,67 +188,100 @@ test "starting a download writes unique stop path and persists resumable state" 
     ]
     s.fit.chosen_bytes = 300
     fit_update(mut s, .Start)
-    assert s.fit.job == .Starting && s.fit.screen == .Download && s.fit.owns_job
-    assert s.fit.folder == "/home/u/Downloads/Summit"
-    assert s.fit.job_progress == "/data/fitgirl/progress-77-1.json"
-    assert s.fit.job_stop == "/data/fitgirl/progress-77-1.json.stop"
+    assert s.fit.job == .Starting && s.fit.screen == .Browse && s.tab == .Downloads
+    assert s.fit.job_data.owns_job && s.fit.job_data.chosen_bytes == 300
+    assert s.fit.job_data.folder == "/home/u/Downloads/Summit"
+    assert s.fit.job_data.progress_path == "/data/fitgirl/progress-77-1.json"
+    assert s.fit.job_data.stop_path == "/data/fitgirl/progress-77-1.json.stop"
+    assert s.fit.job_data.limit_path == "/data/fitgirl/progress-77-1.json.limit"
     if s.out[0] is .FitJob { token, folder, progress, stop, options, expect, resume, .. } {
         assert token == 1 && progress == "/data/fitgirl/progress-77-1.json" && stop == "/data/fitgirl/progress-77-1.json.stop"
         assert folder == "/home/u/Downloads/Summit" && !resume
         let opts = std.json.decode<FitOptions>(options)?
-        assert opts.skip == [2] && opts.download == 0
+        assert opts.skip == [2] && opts.download == 0 && opts.limit == "/data/fitgirl/progress-77-1.json.limit"
         let expect_files = std.json.decode<Vec<FitFile>>(expect)?
         assert expect_files.len() == 2 && expect_files[1].path == "Summit/fg-01.bin"
     } else {
         assert false
     }
     fit_progress(mut s, 1, FitProgress { phase: "Downloading", done: 50, total: 300, rate: 5, peers: 2, ppm: 166666 })
-    assert s.fit.progress.done == 50 && s.fit.progress.peers == 2
+    assert s.fit.job_data.progress.done == 50 && s.fit.job_data.progress.peers == 2
+    assert s.fit.job_data.rates == [5]
     fit_done(mut s, 1, 0, "/home/u/Downloads/Summit/Summit/setup.exe", "")
-    assert s.fit.job == .Complete && s.fit.screen == .Done && s.fit.installable()
-    assert s.fit.setup == "/home/u/Downloads/Summit/Summit/setup.exe"
+    assert s.fit.job == .Complete && s.fit.screen == .Browse && s.fit.installable()
+    assert s.fit.job_data.setup == "/home/u/Downloads/Summit/Summit/setup.exe"
+    assert s.fit.job_data.progress.done == 300 && s.fit.job_data.progress.ppm == 1_000_000
 }
 
 test "progress, pause and completion are tied to the current job token" {
     let s = S {}
     s.fit.job = .Starting
-    s.fit.job_token = 3
-    s.fit.screen = .Download
+    s.fit.job_data.token = 3
     fit_progress(mut s, 2, FitProgress { phase: "Downloading", done: 5, total: 10, rate: 1, peers: 1, ppm: 500000 })
-    assert s.fit.job == .Starting && s.fit.progress.done == 0
+    assert s.fit.job == .Starting && s.fit.job_data.progress.done == 0
     fit_progress(mut s, 3, FitProgress { phase: "Downloading", done: 5, total: 10, rate: 1, peers: 1, ppm: 500000 })
-    assert s.fit.job == .Downloading && s.fit.progress.done == 5
+    assert s.fit.job == .Downloading && s.fit.job_data.progress.done == 5
+    s.fit.job_data.pausing = true
     fit_done(mut s, 3, 3, "", "")
-    assert s.fit.job == .Paused && s.fit.fail.is_empty()
+    assert s.fit.job == .Paused && s.fit.job_data.fail.is_empty() && !s.fit.job_data.pausing
     fit_done(mut s, 3, 1, "", "The download failed. Check your connection and retry.")
     assert s.fit.job == .Paused
 }
 
-test "reset asks first, escape keeps the job, and reset reselects listed games" {
+test "a failed download keeps the helper's plain reason and stops the job" {
+    let s = S {}
+    s.fit.job = .Downloading
+    s.fit.job_data.token = 4
+    s.fit.job_data.agree = true
+    s.fit.job_data.folder = "/games/Summit"
+    fit_done(mut s, 4, 1, "", "No space left in the download folder.")
+    assert s.fit.job == .Failed && s.fit.job_data.fail == "No space left in the download folder."
+    assert fit_has_job(s)
+    let empty = S {}
+    empty.fit.job = .Downloading
+    empty.fit.job_data.token = 5
+    fit_done(mut empty, 5, 2, "", "")
+    assert empty.fit.job == .Failed && empty.fit.job_data.fail.contains("refused the download settings")
+}
+
+test "one unfinished job stays while browsing and blocks starting another" {
     let a = fit_test_listing("Alpha", "alpha")
     let b = fit_test_listing("Beta", "beta")
     let s = S {}
     s.fit.listings = [a.clone(), b.clone()]
-    s.fit.screen = .Download
-    s.fit.job = .Paused
-    s.fit.agree = true
+    s.fit.listing_at = 1
     s.fit.selected = b.url.clone()
     s.fit.title = b.title.clone()
-    s.fit.browse_place = 120.0
-    s.fit.fail = "The download failed. Check your connection and retry."
-    fit_update(mut s, .AskReset)
-    assert s.fit.confirm_reset && s.scroll_to is .Some(v) && v == 0.0
-    assert s.fit.fail == "The download failed. Check your connection and retry."
-    fit_update(mut s, .Back)
-    assert !s.fit.confirm_reset && s.fit.screen == .Download && s.fit.job == .Paused
-    assert s.fit.fail == "The download failed. Check your connection and retry."
-    fit_update(mut s, .AskReset)
-    fit_update(mut s, .KeepJob)
-    assert !s.fit.confirm_reset && s.fit.fail == "The download failed. Check your connection and retry."
-    fit_update(mut s, .AskReset)
-    fit_update(mut s, .Reset)
-    assert !s.fit.confirm_reset && s.fit.job == .None && s.fit.screen == .Browse && s.fit.fail.is_empty()
-    assert s.fit.selected == b.url && s.fit.title == "Beta" && s.fit.listing_at == 1
+    s.fit.job = .Paused
+    s.fit.job_data.title = "Alpha"
+    s.fit.job_data.folder = "/games/Alpha"
+    s.fit.screen = .Browse
+    fit_update(mut s, .Pick { at: 0 })
+    assert s.fit.job == .Paused && s.fit.job_data.title == "Alpha" && s.fit.listing_at == 0
+    assert s.fit.selected == a.url
+    s.fit.screen = .Detail
+    fit_update(mut s, .Peer)
+    assert s.fit.screen == .Detail && s.fit.fail.contains("Downloads")
+    assert s.fit.fail.contains("Alpha") && s.fit.fail.contains("paused")
+    s.fit.fail = ""
+    s.fit.job = .Complete
+    fit_update(mut s, .Peer)
+    assert s.fit.screen == .Detail && s.fit.fail.contains("ready in Downloads")
+    assert s.fit.fail.contains("Alpha")
+    s.fit.job = .Paused
+    s.fit.screen = .Files
+    s.fit.agree = true
+    s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }]
+    s.fit.magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
+    s.out.clear()
+    fit_update(mut s, .Start)
+    assert s.fit.job == .Paused && s.out.is_empty() && s.fit.fail.contains("Downloads")
+    assert s.fit.fail.contains("Alpha") && s.fit.fail.contains("paused")
+    s.fit.screen = .Browse
+    s.fit.job = .None
+    s.fit.listing_at = 1
+    s.fit.selected = b.url.clone()
+    s.fit.title = "Beta"
     s.out.clear()
     fit_update(mut s, .OpenHere)
     assert s.fit.screen == .Detail && s.fit.detail_loading
@@ -259,15 +291,37 @@ test "reset asks first, escape keeps the job, and reset reselects listed games" 
         assert false
     }
     s.fit.screen = .Peer
-    s.fit.job = .None
     s.fit.agree = true
     s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }]
-    s.fit.selected = b.url.clone()
-    s.fit.title = "Beta"
-    s.fit.magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
     s.out.clear()
     fit_update(mut s, .Contact)
     assert s.fit.screen == .Files && s.out.is_empty()
+}
+
+test "busy message names the game and explains what frees the slot" {
+    let s = S {}
+    s.fit.job_data.title = "Alpha – v1.0 + DLC"
+    s.fit.job_data.url = "https://fitgirl-repacks.site/alpha/"
+    s.fit.selected = "https://fitgirl-repacks.site/beta/"
+    s.fit.job = .Downloading
+    let down = fit_busy_message(s)
+    assert down.contains("Alpha") && !down.contains("This game")
+    assert down.contains("downloading") && down.contains("Finish") && down.contains("pause") && down.contains("forget")
+    s.fit.job = .Paused
+    let paused = fit_busy_message(s)
+    assert paused.contains("Alpha") && paused.contains("paused") && paused.contains("Resume") && paused.contains("forget")
+    s.fit.job = .Failed
+    let failed = fit_busy_message(s)
+    assert failed.contains("Alpha") && failed.contains("failed") && failed.contains("Retry") && failed.contains("forget")
+    s.fit.job = .Complete
+    let ready = fit_busy_message(s)
+    assert ready.contains("Alpha") && ready.contains("ready") && ready.contains("Review") && ready.contains("forget")
+    s.fit.selected = s.fit.job_data.url.clone()
+    let same_ready = fit_busy_message(s)
+    assert same_ready.starts_with("This game is already in Downloads")
+    s.fit.job = .Paused
+    let same_paused = fit_busy_message(s)
+    assert same_paused.starts_with("This game is already in Downloads") && same_paused.contains("Resume")
 }
 
 test "FitGirl segment opens once and Ctrl+G/O stay available through install_keys" {
@@ -285,23 +339,21 @@ test "FitGirl segment opens once and Ctrl+G/O stay available through install_key
 test "a finished download is inspected before a single install with its catalog title" {
     let s = S { tab: .Install }
     s.install.place = .FitGirl
-    s.fit.screen = .Done
     s.fit.job = .Complete
-    s.fit.title = "Summit"
-    s.fit.setup = "/games/repack/setup.exe"
-    fit_update(mut s, .Install)
+    s.fit.job_data.title = "Summit"
+    s.fit.job_data.setup = "/games/repack/setup.exe"
     fit_update(mut s, .Install)
     install_update(mut s, .Run)
     assert s.install.place == .Setup && s.install.running.is_empty() && s.out.len() == 1
-    assert s.out[0] is .Tool { args, .. } && args[1] == "inspect" && args[2] == s.fit.setup
-    install_answer(mut s, .Read { path: s.fit.setup.clone(), folder: "" }, true, "{\"title\":\"repack\"}", "")
+    assert s.out[0] is .Tool { args, .. } && args[1] == "inspect" && args[2] == s.fit.job_data.setup
+    install_answer(mut s, .Read { path: s.fit.job_data.setup.clone(), folder: "" }, true, "{\"title\":\"repack\"}", "")
     assert s.install.setup.known && s.install.setup.title == "Summit" && s.out.len() == 1
     install_update(mut s, .Run)
     install_update(mut s, .RowHere)
     let starts: u64 = 0
     for req in s.out {
         if req is .Tool { args, .. } && args[1] == "install" {
-            assert args[2] == s.fit.setup && args[4].contains("Summit")
+            assert args[2] == s.fit.job_data.setup && args[4].contains("Summit")
             starts += 1
         }
     }
@@ -311,8 +363,17 @@ test "a finished download is inspected before a single install with its catalog 
 test "automatic install runs once after inspection and takes the game and cover to the library" {
     let s = S { tab: .Install, collection: "Racing" }
     s.install.place = .FitGirl
-    s.fit = FitState { screen: .Download, title: "Summit + Ridge, v1.2 + Extras", job: .Downloading, job_token: 1, folder: "/games", files: [FitChoice { index: 0, path: "setup.exe", bytes: 100 }], covers: ["/cache/summit.jpg"] }
+    s.fit.job = .Downloading
+    s.fit.job_data = FitJobData {
+        title: "Summit + Ridge, v1.2 + Extras",
+        folder: "/games",
+        cover: "/cache/summit.jpg",
+        files: [FitChoice { index: 0, path: "setup.exe", bytes: 100 }],
+        chosen_bytes: 100,
+        token: 1,
+    }
     fit_update(mut s, .AutoInstall)
+    assert s.fit.job_data.auto_install
     fit_done(mut s, 1, 0, "/games/setup.exe", "")
     assert s.install.place == .Setup && !s.install.setup.known && s.install.running.is_empty()
     for _ in 0..2 { install_answer(mut s, .Read { path: "/games/setup.exe", folder: "" }, true, "{\"bytes\":100,\"free\":200,\"need\":180}", "") }
@@ -331,12 +392,19 @@ test "automatic install runs once after inspection and takes the game and cover 
     let games: Vec<Game> = [game]
     install_answer(mut s, .Landed { path: "/wine/play.exe" }, true, std.json.encode(games), "")
     assert s.tab == .Library && s.selected == "summit" && s.order.len() == 1 && s.fit.job == .None
+    assert s.downloads.done.len() == 1 && s.downloads.done[0].game == "summit"
 }
 
 test "an inspection warning cancels automatic installation even after checking again" {
     let s = S { tab: .Install }
     s.install.place = .FitGirl
-    s.fit = FitState { screen: .Download, job: .Downloading, job_token: 1, folder: "/games", files: [FitChoice { index: 0, path: "setup.exe", bytes: 100 }] }
+    s.fit.job = .Downloading
+    s.fit.job_data = FitJobData {
+        folder: "/games",
+        files: [FitChoice { index: 0, path: "setup.exe", bytes: 100 }],
+        chosen_bytes: 100,
+        token: 1,
+    }
     fit_update(mut s, .AutoInstall)
     fit_done(mut s, 1, 0, "/games/setup.exe", "")
     install_answer(mut s, .Read { path: "/games/setup.exe", folder: "" }, true, "{\"bytes\":100,\"incomplete\":true}", "")
@@ -355,6 +423,7 @@ test "re-resolving a different magnet discards cached files" {
     s.fit.job = .None
     s.fit.selected = url.clone()
     s.fit.magnet = old
+    s.fit.auto_install = true
     s.fit.resolve_serial = 2
     s.fit.files = [
         FitChoice { index: 0, path: "Summit/setup.exe", bytes: 10, optional: false, selected: true },
@@ -362,12 +431,8 @@ test "re-resolving a different magnet discards cached files" {
     ]
     s.fit.file_at = 1
     s.fit.chosen_bytes = 30
-    s.fit.folder = "/games/Summit"
-    s.fit.setup = "/games/Summit/setup.exe"
-    s.fit.progress = FitProgress { phase: "Downloading", done: 5, total: 30, rate: 1, peers: 1, ppm: 166666 }
     fit_answer(mut s, FitTag.Resolve { serial: 2, url: url.clone() }, true, new.clone(), "")
-    assert s.fit.magnet == new && s.fit.files.is_empty() && s.fit.file_at == 0 && s.fit.chosen_bytes == 0
-    assert s.fit.folder.is_empty() && s.fit.setup.is_empty() && s.fit.progress.total == 0
+    assert s.fit.magnet == new && s.fit.files.is_empty() && s.fit.file_at == 0 && s.fit.chosen_bytes == 0 && !s.fit.auto_install
     s.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 10, optional: false, selected: true }]
     s.fit.chosen_bytes = 10
     s.fit.resolve_serial = 3
@@ -435,25 +500,96 @@ test "quit does not overwrite a job file owned by another instance" {
         std.sys.Fs.write("/data/fitgirl/job.json", std.bytes.of_str("keep"))?
         let other = S {}
         other.fit.store = "/data/fitgirl"
-        other.fit.owns_job = false
+        other.fit.job_data.owns_job = false
         fit_quit(mut other)
         assert std.sys.Fs.read_text("/data/fitgirl/job.json")? == "keep"
         let mine = S {}
         mine.fit.store = "/data/fitgirl"
         mine.fit.session = 5
-        mine.fit.owns_job = true
         mine.fit.job = .Downloading
-        mine.fit.title = "Summit"
-        mine.fit.selected = "https://fitgirl-repacks.site/summit/"
-        mine.fit.magnet = fit_test_magnet("0123456789abcdef0123456789abcdef01234567")
-        mine.fit.destination = "/games"
-        mine.fit.folder = "/games/Summit"
-        mine.fit.files = [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }]
-        mine.fit.job_progress = "/data/fitgirl/progress-5-1.json"
-        mine.fit.job_stop = "/data/fitgirl/progress-5-1.json.stop"
+        mine.fit.job_data = FitJobData {
+            title: "Summit",
+            url: "https://fitgirl-repacks.site/summit/",
+            magnet: fit_test_magnet("0123456789abcdef0123456789abcdef01234567"),
+            destination: "/games",
+            folder: "/games/Summit",
+            files: [FitChoice { index: 0, path: "Summit/setup.exe", bytes: 1 }],
+            chosen_bytes: 1,
+            owns_job: true,
+            token: 1,
+            progress_path: "/data/fitgirl/progress-5-1.json",
+            stop_path: "/data/fitgirl/progress-5-1.json.stop",
+        }
         fit_quit(mut mine)
         assert std.sys.Fs.exists("/data/fitgirl/progress-5-1.json.stop")?
         let saved = std.json.decode<FitSaved>(std.sys.Fs.read_text("/data/fitgirl/job.json")?)?
         assert saved.state == "paused" && saved.folder == "/games/Summit"
+        assert saved.title == "Summit" && saved.files.len() == 1
+    }
+}
+
+test "FitGirl job cleanup removes progress, stop and limit files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/fitgirl")?
+        std.sys.Fs.write("/data/fitgirl/job.json", std.bytes.of_str("keep"))?
+        std.sys.Fs.write("/data/fitgirl/progress-1-1.json", std.bytes.of_str("{}"))?
+        std.sys.Fs.write("/data/fitgirl/progress-1-1.json.stop", std.bytes.of_str(""))?
+        std.sys.Fs.write("/data/fitgirl/progress-1-1.json.limit", std.bytes.of_str("0"))?
+        std.sys.Fs.make_dir_all("/data/other")?
+        std.sys.Fs.write("/data/other/progress-1-1.json.limit", std.bytes.of_str("0"))?
+        fit_drop_job_files("/data", "/data/fitgirl/progress-1-1.json", "/data/fitgirl/progress-1-1.json.stop")
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-1-1.json")?
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-1-1.json.stop")?
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-1-1.json.limit")?
+        assert std.sys.Fs.exists("/data/fitgirl/job.json")?
+        fit_drop_job_files("/data", "/data/other/progress-1-1.json", "/etc/passwd")
+        assert std.sys.Fs.exists("/data/other/progress-1-1.json.limit")?
+    }
+}
+
+test "old FitGirl limit files are cleared at start without touching other files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/fitgirl")?
+        for name in ["progress-10-2.json.limit", "progress-3-4.json", "progress-3-4.json.stop", "job.json", "other.limit", "progress-.json.limit"] {
+            std.sys.Fs.write("/data/fitgirl/$name", std.bytes.of_str("x"))?
+        }
+        fit_clear_limit_files("/data/fitgirl")
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-10-2.json.limit")?
+        assert std.sys.Fs.exists("/data/fitgirl/progress-3-4.json")?
+        assert std.sys.Fs.exists("/data/fitgirl/progress-3-4.json.stop")?
+        assert std.sys.Fs.exists("/data/fitgirl/job.json")?
+        assert std.sys.Fs.exists("/data/fitgirl/other.limit")?
+        assert std.sys.Fs.exists("/data/fitgirl/progress-.json.limit")?
+    }
+}
+
+test "FitGirl job cleanup runs when validation fails" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.os.EpollSys } {
+        std.sys.Fs.make_dir_all("/data/fitgirl")?
+        std.sys.Fs.write("/data/fitgirl/progress-1-1.json", std.bytes.of_str("{}"))?
+        std.sys.Fs.write("/data/fitgirl/progress-1-1.json.stop", std.bytes.of_str(""))?
+        std.sys.Fs.write("/data/fitgirl/progress-1-1.json.limit", std.bytes.of_str("0"))?
+        let outbox = std.sync.Channel.new<Rep>(4)
+        let rep = fit_job_work("/bin", "/data", 1, fit_test_magnet("0123456789abcdef0123456789abcdef01234567"), "/games/Summit", "/data/fitgirl/progress-1-1.json", "/data/fitgirl/progress-1-1.json.stop", "{}", "[]", false, outbox, -1)
+        std.sync.Channel.release(move outbox)
+        if rep is .FitDone { code, .. } { assert code == 1 } else { assert false }
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-1-1.json")?
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-1-1.json.stop")?
+        assert !std.sys.Fs.exists("/data/fitgirl/progress-1-1.json.limit")?
+    }
+}
+
+test "an older saved FitGirl job loads with its own limit and stays paused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/fitgirl")?
+        let saved = "{\"title\":\"Summit\",\"url\":\"https://fitgirl-repacks.site/summit/\",\"magnet\":\"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\",\"destination\":\"/games\",\"folder\":\"/games/Summit\",\"cap\":5120,\"files\":[{\"index\":0,\"path\":\"Summit/setup.exe\",\"bytes\":10,\"optional\":false,\"selected\":true}],\"state\":\"downloading\",\"progress\":{\"phase\":\"Downloading\",\"done\":5,\"total\":10,\"rate\":2,\"peers\":0,\"ppm\":500000},\"setup\":\"\",\"fail\":\"\"}"
+        std.sys.Fs.write("/data/fitgirl/job.json", std.bytes.of_str(saved))?
+        let s = S {}
+        s.fit.store = "/data/fitgirl"
+        fit_load(mut s)
+        assert s.fit.job == .Paused && s.fit.job_data.cap == 5120
+        assert s.fit.job_data.title == "Summit" && s.fit.job_data.url == "https://fitgirl-repacks.site/summit/"
+        assert s.fit.job_data.chosen_bytes == 10 && s.fit.job_data.progress.done == 5
+        assert !s.fit.job_data.agree && s.fit.job_data.cover.is_empty() && s.fit.fail.is_empty()
     }
 }

@@ -24,19 +24,49 @@ priv fn button_font(big: bool) -> ui.Font {
 }
 
 pub fn button(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, size: ButtonSize, glyph: str, move msg: Msg) {
-    button_row(mut v, c, key, text, .Hug, kind, size, glyph, "", move msg)
+    button_row(mut v, c, key, text, .Hug, kind, size, glyph, "", .None, move msg)
 }
 
 pub fn button_trailing(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, size: ButtonSize, glyph: str, trail: str, move msg: Msg) {
-    button_row(mut v, c, key, text, .Hug, kind, size, glyph, trail, move msg)
+    button_row(mut v, c, key, text, .Hug, kind, size, glyph, trail, .None, move msg)
 }
 
-priv fn button_row(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, kind: ButtonKind, size: ButtonSize, glyph: str, trail: str, move msg: Msg) {
+pub fn button_inline(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, size: ButtonSize, glyph: str, trail: str, move msg: Msg) {
+    button_row(mut v, c, key, text, .Hug, kind, size, glyph, trail, .Some(0.0), move msg)
+}
+
+pub fn button_unavailable(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: ButtonKind, size: ButtonSize, glyph: str) {
+    let big = size is .Big
+    let h: f32 = if big { 40.0 } else { 32.0 }
+    let side: f32 = if big { 18.0 } else { 16.0 }
+    let base = button_look(c, kind, big, false)
+    base.opacity = 0.45
+    let look = v.style(base)
+    let fg = button_fg(c, kind)
+    let font = button_font(big)
+    let gap: f32 = if glyph.is_empty() { 0.0 } else { 8.0 }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(h), align: .Center, justify: .Center, gap, style: look }) { mut v =>
+        v.describe(ui.DISABLED, "")
+        if !glyph.is_empty() {
+            let icon = v.style(icon_look(c, side, fg))
+            v.text_box("icon", glyph, .Fixed(side), .Hug, icon)
+            v.decorative()
+        }
+        if !text.is_empty() {
+            let said = v.style(fitting(text, ui.Style { font, color: .Some(fg) }))
+            v.text_box("text", text, .Hug, .Hug, said)
+        }
+    }
+}
+
+priv fn button_row(mut v: ui.View<Msg>, c: Ink, key: str, text: str, w: ui.Sizing, kind: ButtonKind, size: ButtonSize, glyph: str, trail: str, pad_x: Option<f32>, move msg: Msg) {
     let big = size is .Big
     let h: f32 = if big { 40.0 } else { 32.0 }
     let side: f32 = if big { 18.0 } else { 16.0 }
     let id = v.scope_id().child(key)
-    let look = v.style(button_look(c, kind, big, id == c.focused))
+    let base = button_look(c, kind, big, id == c.focused)
+    if pad_x is .Some(px) { base.pad = ui.Insets.xy(px, 0.0) }
+    let look = v.style(base)
     let fg = button_fg(c, kind)
     let font = button_font(big)
     let gap: f32 = if glyph.is_empty() && trail.is_empty() { 0.0 } else { 8.0 }

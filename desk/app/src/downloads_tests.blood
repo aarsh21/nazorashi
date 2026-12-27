@@ -1,0 +1,186 @@
+namespace desk
+
+test "download speed limits use one setting and plain labels" {
+    let s = S {}
+    assert download_limit_label(0) == "No limit"
+    assert download_limit_label(1_000_000) == "1 MB/s"
+    assert download_limit_label(5_000_000) == "5 MB/s"
+    assert download_limit_label(20_000_000) == "20 MB/s"
+    assert download_limit_label(2_500_000) == "2.5 MB/s"
+    assert download_limit_label(50_000) == "0.05 MB/s"
+    let cmds = ui.Cmds.new<Msg>()
+    downloads_update(mut s, .CustomAmount { text: "2.5" }, mut cmds)
+    downloads_update(mut s, .CustomApply, mut cmds)
+    assert download_limit_value(s) == 2_500_000 && s.downloads.amount.is_empty() && s.downloads.trouble.is_empty()
+    let items = downloads_limit_items(s)
+    assert items.len() == 5 && items[0].text == "No limit" && items[1].text == "1 MB/s" && items[4].checked
+    downloads_limit_pick(mut s, 2, mut cmds)
+    assert download_limit_value(s) == 5_000_000 && s.overlay.kind is .None
+    let chosen = downloads_limit_items(s)
+    assert chosen[2].checked && !chosen[4].checked
+    downloads_update(mut s, .CustomAmount { text: "fast" }, mut cmds)
+    downloads_update(mut s, .CustomApply, mut cmds)
+    assert download_limit_value(s) == 5_000_000 && s.downloads.trouble.contains("0.01")
+}
+
+test "download badges show the live percentage and finished items stay newest first" {
+    let s = S {}
+    assert downloads_badge(s) == ""
+    s.fit.job = .Downloading
+    s.fit.job_data.progress = FitProgress { phase: "Downloading", done: 50, total: 100, rate: 2, peers: 2, ppm: 500000 }
+    assert downloads_badge(s) == "50%"
+    s.install.running = "/games/setup.exe"
+    s.install.setup.progress = SetupProgress { step: "setup", seconds: 1, written: 25, total: 100 }
+    assert downloads_badge(s) == "50%"
+    s.fit.job = .Paused
+    assert downloads_badge(s) == "25%"
+    s.prefs.build = Fetch { on: true, now: FetchNow { stage: "fetch", name: "GE-Proton-test", done: 100, total: 200, speed: 2 } }
+    assert downloads_badge(s) == "25%"
+    s.install.running = ""
+    s.install.setup.progress = SetupProgress {}
+    assert downloads_badge(s) == "50%"
+    s.prefs.build = Fetch {}
+    assert downloads_badge(s) == "50%"
+    s.fit.job = .None
+    s.fit.job_data.progress = FitProgress {}
+    s.prefs.fetch = Fetch { on: true, now: FetchNow { stage: "fetch", name: "9.8.7", done: 10, total: 100, speed: 1 } }
+    assert downloads_badge(s) == "10%"
+    downloads_note_setup(mut s, "Tide Pool", "tide")
+    downloads_note_setup(mut s, "Other", "other")
+    downloads_note_setup(mut s, "Tide Pool", "tide")
+    assert s.downloads.done.len() == 2 && s.downloads.done[1].title == "Tide Pool"
+    downloads_note_tool(mut s, "GE-Proton-test-x86_64")
+    downloads_note_tool(mut s, "umu")
+    assert s.downloads.done.len() == 4 && s.downloads.done[2].name == "GE-Proton" && s.downloads.done[3].name == "umu-launcher"
+    downloads_note_tool(mut s, "umu-launcher")
+    assert s.downloads.done.len() == 4 && s.downloads.done[3].name == "umu-launcher"
+}
+
+test "only a failed update download appears in Downloads" {
+    let s = S {}
+    s.prefs.step = .Idle
+    for wrong in [
+        "Couldn't check for updates. GitHub failed.",
+        "Update settings couldn't be read. No file.",
+        "That setting wasn't saved. Disk full.",
+        "The update wasn't installed. File missing.",
+        "The update is installed. Close Nozarashi and open it again.",
+    ] {
+        s.prefs.wrong = wrong.clone()
+        assert !downloads_has_progress(s) && downloads_empty(s)
+    }
+    s.prefs.wrong = "The update didn't download. Check your connection."
+    assert downloads_has_progress(s) && !downloads_empty(s)
+}
+
+test "dismiss clears finished failures and keeps running work" {
+    let s = S {}
+    let cmds = ui.Cmds.new<Msg>()
+    s.install.setup = SetupRun { path: "/games/Tide Pool.sh", title: "Tide Pool", ended: true, stopped: true, progress: SetupProgress { step: "setup", written: 5, total: 10 } }
+    s.install.problem = "The game couldn't be added."
+    s.install.programs = ["/games/game.exe"]
+    assert downloads_has_progress(s) && !downloads_empty(s)
+    downloads_update(mut s, .DismissSetup, mut cmds)
+    assert s.install.setup.path.is_empty() && !s.install.setup.ended && s.install.setup.progress.written == 0
+    assert s.install.problem.is_empty() && s.install.programs.is_empty() && downloads_empty(s)
+    s.install.running = "/games/Tide Pool.sh"
+    s.install.setup = SetupRun { path: "/games/Tide Pool.sh", ended: true }
+    downloads_update(mut s, .DismissSetup, mut cmds)
+    assert s.install.setup.ended && !s.install.running.is_empty()
+    s.install.running = ""
+    s.install.setup = SetupRun {}
+    s.prefs.unbuilt = "The download failed."
+    assert downloads_has_progress(s)
+    downloads_update(mut s, .DismissRunner, mut cmds)
+    assert s.prefs.unbuilt.is_empty() && downloads_empty(s)
+    s.prefs.build = Fetch { on: true }
+    s.prefs.unbuilt = "Still building."
+    downloads_update(mut s, .DismissRunner, mut cmds)
+    assert s.prefs.unbuilt == "Still building." && s.prefs.build.on
+    s.prefs.build = Fetch {}
+    s.prefs.unbuilt = ""
+    s.prefs.wrong = "The update didn't download. No network."
+    downloads_update(mut s, .DismissUpdate, mut cmds)
+    assert s.prefs.wrong.is_empty() && downloads_empty(s)
+    s.prefs.wrong = "Couldn't check for updates. No network."
+    downloads_update(mut s, .DismissUpdate, mut cmds)
+    assert s.prefs.wrong == "Couldn't check for updates. No network."
+}
+
+test "Windows retry asks for the full setup and shares Settings state" {
+    let s = S { doctor_known: true }
+    assert windows_get_ready_msg() is .Settings { msg: .Build { proton: true } }
+    let cmds = ui.Cmds.new<Msg>()
+    settings_update(mut s, .Build { proton: true })
+    assert s.prefs.build.on && s.prefs.unbuilt.is_empty() && windows_state(s) == "getting"
+    settings_answer(mut s, .Umu { proton: true }, false, "", "The download server refused the file.")
+    assert !s.prefs.build.on && !s.prefs.unbuilt.is_empty()
+    assert windows_state(s) == "failed" && windows_failed_title(s) == WINDOWS_NOT_READY
+    settings_update(mut s, .Build { proton: true })
+    assert s.prefs.build.on && s.prefs.unbuilt.is_empty() && windows_state(s) == "getting"
+    s.prefs.build.stopping = true
+    settings_answer(mut s, .Built, false, "", "")
+    s.prefs.ready_wait = false
+    assert !s.prefs.build.on && s.prefs.unbuilt.is_empty() && s.prefs.ready_stopped
+    assert windows_state(s) == "stopped" && downloads_has_progress(s)
+    downloads_update(mut s, .DismissRunner, mut cmds)
+    assert !s.prefs.ready_stopped && windows_state(s) == "offer" && downloads_empty(s)
+    settings_update(mut s, .Build { proton: true })
+    assert s.prefs.build.on && windows_state(s) == "getting" && !s.prefs.ready_stopped
+}
+
+test "finished Windows tools only claim Windows games are ready when a runner exists" {
+    let s = S {}
+    assert dl_tool_title(s, "umu-launcher") == "umu-launcher installed"
+    assert dl_tool_note(s, "umu-launcher") == WINDOWS_NOT_READY
+    s.doctor_known = true
+    s.doctor.runners = [Runner { name: "GE-Proton", path: "/r/proton", kind: "proton" }]
+    assert dl_tool_title(s, "GE-Proton") == WINDOWS_READY
+    assert dl_tool_note(s, "GE-Proton") == "GE-Proton installed"
+    assert dl_tool_title(s, "umu-launcher") == WINDOWS_READY
+}
+
+test "Downloads asks for and protects its FitGirl cover" {
+    let s = S {}
+    s.tab = .Downloads
+    s.fit.job = .Paused
+    s.fit.job_data.url = "https://fitgirl-repacks.site/summit/"
+    s.fit.job_data.cover = "/cache/summit.jpg"
+    s.refresh_protect()
+    let key = fit_cover_key(s.fit.job_data.url.clone())
+    assert s.protect.contains(key.clone())
+    s.out = []
+    s.art_pump()
+    let asked = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key: k, path, w, h } && k == key {
+            assert path == "/cache/summit.jpg" && w == 300 && h == 450
+            asked = true
+        }
+    }
+    assert asked
+    s.fit.job = .None
+    s.fit.job_data = FitJobData {}
+    s.refresh_protect()
+    assert !s.protect.contains(key)
+}
+
+test "FitGirl follows the global speed limit file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/data/fitgirl")?
+        let s = S {}
+        s.fit.job = .Downloading
+        s.fit.job_data.limit_path = "/data/fitgirl/limit.json"
+        s.settings.download_limit = .Number { value: std.json.Number { text: "5000000" } }
+        fit_sync_limit(mut s)
+        assert std.sys.Fs.read_text("/data/fitgirl/limit.json")? == "5000000"
+        assert s.fit.job_data.limit_sent == 5_000_000
+        s.settings.download_limit = .Null
+        fit_sync_limit(mut s)
+        assert std.sys.Fs.read_text("/data/fitgirl/limit.json")? == "0"
+        s.fit.job = .Paused
+        s.settings.download_limit = .Number { value: std.json.Number { text: "1000000" } }
+        fit_sync_limit(mut s)
+        assert std.sys.Fs.read_text("/data/fitgirl/limit.json")? == "0"
+    }
+}

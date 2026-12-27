@@ -80,15 +80,15 @@ fn parent() -> str needs { std.sys.Fs } {
 }
 
 pub fn run(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
-    run_inner(move params, path, move settings)?
+    run_inner(move params, path, move settings, 0, "")?
 }
 
 pub fn run_with(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings, options: Options) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
     apply_options(mut params, options.clone())
-    run_inner(move params, path, move settings)?
+    run_inner(move params, path, move settings, options.download, options.limit)?
 }
 
-fn run_inner(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
+fn run_inner(move params: btorrent.AddTorrent, path: str, move settings: btorrent.Settings, initial_limit: u64, watch: str) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, btorrent.device.Device } fails { btorrent.Error } {
     let owner = parent()
     if stopped(path) { return 3 }
     std.sys.Fs.make_dir_all(params.save_path) catch {
@@ -103,8 +103,20 @@ fn run_inner(move params: btorrent.AddTorrent, path: str, move settings: btorren
         let torrent = session.add(move params)?.torrent
         let began = std.sys.Clock.now()
         let checked = false
+        let applied = initial_limit
         loop {
             let _ = session.wait_alerts(500_000_000)?
+            if !watch.is_empty() {
+                let text = std.sys.Fs.read_text(watch) catch {
+                    std.sys.IoError { .. } => "",
+                    std.Malformed { .. } => "",
+                }
+                let wanted = std.num.parse_u64(text.trim()) ?? applied
+                if wanted != applied {
+                    let changed: Result<(), btorrent.Error> = try { session.set_limits(torrent, wanted, 0)? }
+                    if changed.is_ok() { applied = wanted }
+                }
+            }
             if stopped(path) || parent() != owner { return 3 }
             let now = session.status(torrent)?
             if now.error is .Some(e) { std.sys.Stdio.eprintln(e.message); return 1 }

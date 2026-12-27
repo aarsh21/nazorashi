@@ -25,10 +25,6 @@ pub enum SetMsg {
     Step { by: i64 }
     Automatic
     Renew
-    Limit { bytes: u64 }
-    Custom
-    Amount { text: str }
-    Keep
     Build { proton: bool }
     Halt { kind: str }
     Watch
@@ -88,8 +84,6 @@ pub struct PrefState {
     pub fetch: Fetch = Fetch {}
     pub build: Fetch = Fetch {}
     pub unbuilt: str = ""
-    pub custom: bool = false
-    pub amount: str = ""
     pub adv: Option<Shelf> = .None
     pub distro: str = ""
     pub pkg: Map<str, PkgState> = Map.new()
@@ -382,7 +376,18 @@ pub fn chosen_runner_missing(s: S) -> bool {
     true
 }
 
+pub const WINDOWS_GETTING: str = "Getting Windows games ready"
+pub const WINDOWS_READY: str = "Windows games are ready to play"
+pub const WINDOWS_READY_NOTE: str = "Nozarashi picks the best way to run each one."
+pub const WINDOWS_NOT_READY: str = "Windows games aren't ready yet"
+pub const WINDOWS_STOPPED: str = "Getting Windows games ready stopped"
+pub const WINDOWS_STOPPED_NOTE: str = "Your download is kept. Continue when you're ready."
+
 pub fn windows_ready(s: S) -> bool { s.doctor_known && has_runner_now(s) }
+
+pub fn windows_failed_title(s: S) -> str {
+    if windows_ready(s) { "Windows support didn't update" } else { WINDOWS_NOT_READY }
+}
 
 pub fn has_proton(s: S) -> bool {
     for one in s.doctor.runners { if one.kind == "proton" { return true } }
@@ -546,18 +551,6 @@ pub fn settings_update(mut s: S, move msg: SetMsg) {
             else if !r.ready { renew(mut s, .Stage) }
             else if held(s).is_empty() { renew(mut s, .Apply) }
         },
-        .Limit { bytes } => {
-            s.prefs.custom = false
-            s.prefs.amount = ""
-            limit_to(mut s, bytes)
-        },
-        .Custom => s.prefs.custom = true,
-        .Amount { text } => s.prefs.amount = move text,
-        .Keep => if limit_from(s.prefs.amount) is .Some(bytes) {
-            s.prefs.custom = true
-            s.prefs.amount = ""
-            limit_to(mut s, bytes)
-        },
         .Build { proton } => if !s.prefs.build.on {
             s.prefs.build = Fetch { on: true }
             s.prefs.unbuilt = ""
@@ -591,28 +584,10 @@ priv fn land_scroll(shelf: Shelf, row: str) -> f32 {
         .Windows => if row == "compatibility" || row == "own_prefix" { 160.0 } else { 0.0 },
         .Updates => match row {
             "version" | "library" | "artwork" => 140.0,
-            "speed_limit" => 230.0,
             _ => 0.0,
         },
         _ => 0.0,
     }
-}
-
-priv fn limit_to(mut s: S, bytes: u64) {
-    s.settings.download_limit = if bytes == 0 { .Null } else { .Number { value: std.json.Number { text: "$bytes" } } }
-    s.keep_settings()
-}
-
-priv fn limit_from(text: str) -> Option<u64> {
-    let amount = std.num.parse_f64(text.trim().replace(",", ".")) ?? 0.0
-    if amount >= 0.01 && amount <= 10000.0 { .Some((amount * 1000000.0 + 0.5).to_u64()) } else { .None }
-}
-
-pub fn short_limit(bytes: u64) -> str {
-    let cents = (bytes + 5000) / 10000
-    let rest = cents % 100
-    if rest == 0 { return "${cents / 100}" }
-    if rest % 10 == 0 { "${cents / 100}.${rest / 10}" } else { "${cents / 100}.${if rest < 10 { "0" } else { "" }}$rest" }
 }
 
 pub fn speed_words(bytes: u64) -> str {
@@ -621,9 +596,6 @@ pub fn speed_words(bytes: u64) -> str {
 }
 
 test "speed limits read and write as megabytes a second" {
-    assert limit_from("2.5") == .Some(2500000) && limit_from(" 0,05 ") == .Some(50000) && limit_from("0.01") == .Some(10000) && limit_from("10000") == .Some(10000000000)
-    for bad in ["", "0", "-1", "fast", "0.009", "10001", "nan", "inf"] { assert limit_from(bad) is .None }
-    assert short_limit(2500000) == "2.5" && short_limit(20000000) == "20" && short_limit(50000) == "0.05" && short_limit(1230000) == "1.23"
     assert speed_words(999999) == "999 kB/s" && speed_words(4850000) == "4.8 MB/s" && speed_words(48500000) == "48 MB/s"
 }
 
@@ -1032,13 +1004,13 @@ pub fn runner_menu(s: S) -> Vec<MenuItem> {
     out
 }
 
-priv fn build_name(s: S, b: Fetch) -> str {
+pub fn build_name(s: S, b: Fetch) -> str {
     if b.now.name == "umu" || b.now.name.starts_with("umu-") { return "umu-launcher" }
     if !b.now.name.is_empty() { return b.now.name.clone() }
     if !s.doctor.umu { "umu-launcher" } else { "GE-Proton" }
 }
 
-priv fn build_stage(s: S, b: Fetch) -> str {
+pub fn build_stage(s: S, b: Fetch) -> str {
     let label = build_name(s, b)
     match b.now.stage {
         "fetch" => "Downloading $label",
@@ -1048,16 +1020,16 @@ priv fn build_stage(s: S, b: Fetch) -> str {
     }
 }
 
-priv fn build_meter(s: S, b: Fetch) -> str {
+pub fn build_meter(s: S, b: Fetch) -> str {
     if b.now.stage == "fetch" {
         let amount = if b.now.total > 0 { "${size_words(b.now.done)} of ${size_words(b.now.total)}" } else { "${size_words(b.now.done)} downloaded" }
         if b.now.speed > 0 { "$amount · ${speed_words(b.now.speed)}" } else { amount }
     } else { build_stage(s, b) }
 }
 
-priv fn has_partial(s: S) -> bool { s.doctor.partial > 0 || s.doctor.umu_partial > 0 }
+pub fn has_partial(s: S) -> bool { s.doctor.partial > 0 || s.doctor.umu_partial > 0 }
 
-priv fn windows_state(s: S) -> str {
+pub fn windows_state(s: S) -> str {
     if s.prefs.build.on { return "getting" }
     if !s.prefs.unbuilt.is_empty() { return "failed" }
     if windows_ready(s) { return "ready" }
@@ -1095,7 +1067,7 @@ priv fn windows_offer_body(s: S, mut v: ui.View<Msg>, c: Ink) {
         v.decorative()
         v.col("words", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             let name = v.style(words(13.5, MEDIUM, c.ink))
-            v.text_box("title", "Getting Windows games ready", .Fill, .Fixed(18.0), name)
+            v.text_box("title", WINDOWS_GETTING, .Fill, .Fixed(18.0), name)
             if b.now.stage == "fetch" && b.now.total > 0 {
                 progress_bar(mut v, c, "bar", b.now.done.to_f32() / b.now.total.to_f32(), .Fill)
             } else {
@@ -1118,7 +1090,7 @@ priv fn windows_offer_body(s: S, mut v: ui.View<Msg>, c: Ink) {
         let icon = v.style(icon_look(c, 18.0, c.bad))
         v.text_box("icon", ic_triangle_alert(), .Fixed(18.0), .Hug, icon)
         v.decorative()
-        let title = if windows_ready(s) { "Windows support didn't update" } else { "Windows games aren't ready yet" }
+        let title = windows_failed_title(s)
         row_words_colored(mut v, c, title, s.prefs.unbuilt, c.bad)
         if has_partial(s) || s.prefs.ready_stopped { windows_continue(mut v, c) } else { windows_retry(mut v, c) }
         return
@@ -1127,14 +1099,14 @@ priv fn windows_offer_body(s: S, mut v: ui.View<Msg>, c: Ink) {
         let icon = v.style(icon_look(c, 18.0, c.soft))
         v.text_box("icon", ic_circle_check(), .Fixed(18.0), .Hug, icon)
         v.decorative()
-        row_words(mut v, c, "Windows games are ready to play", "Nozarashi picks the best way to run each one.", REGULAR)
+        row_words(mut v, c, WINDOWS_READY, WINDOWS_READY_NOTE, REGULAR)
         return
     }
     if state == "stopped" {
         let icon = v.style(icon_look(c, 18.0, c.soft))
         v.text_box("icon", ic_download(), .Fixed(18.0), .Hug, icon)
         v.decorative()
-        row_words(mut v, c, "Getting Windows games ready stopped", "Your download is kept. Continue when you're ready.", REGULAR)
+        row_words(mut v, c, WINDOWS_STOPPED, WINDOWS_STOPPED_NOTE, REGULAR)
         windows_continue(mut v, c)
         return
     }
@@ -1390,66 +1362,6 @@ priv fn update_row_body(s: S, mut v: ui.View<Msg>, c: Ink) {
     }
 }
 
-priv fn custom_limit(s: S) -> bool {
-    let now = speed_limit(s.settings.download_limit)
-    s.prefs.custom || (now != 0 && now != 1_000_000 && now != 5_000_000 && now != 20_000_000)
-}
-
-priv fn limit_at(s: S) -> u64 {
-    if custom_limit(s) { return 4 }
-    let now = speed_limit(s.settings.download_limit)
-    match now {
-        0 => 0,
-        1_000_000 => 1,
-        5_000_000 => 2,
-        20_000_000 => 3,
-        _ => 4,
-    }
-}
-
-priv fn limit_choices() -> [Segment; 5] {
-    [
-        Segment { key: "unlimited", text: "Unlimited" },
-        Segment { key: "1", text: "1 MB/s" },
-        Segment { key: "5", text: "5 MB/s" },
-        Segment { key: "20", text: "20 MB/s" },
-        Segment { key: "custom", text: "Custom" },
-    ]
-}
-
-priv fn speed_limit_rows(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let now = speed_limit(s.settings.download_limit)
-    let typed = s.prefs.amount
-    advanced_row(mut v, c, "speed_limit") { mut v =>
-        row_words(mut v, c, "Speed limit", "Limits updates, GE-Proton and artwork", REGULAR)
-        segmented(mut v, c, "limits", limit_choices(), limit_at(s), |i| if i == 0 {
-            .Settings { msg: .Limit { bytes: 0 } }
-        } else if i == 1 {
-            .Settings { msg: .Limit { bytes: 1_000_000 } }
-        } else if i == 2 {
-            .Settings { msg: .Limit { bytes: 5_000_000 } }
-        } else if i == 3 {
-            .Settings { msg: .Limit { bytes: 20_000_000 } }
-        } else {
-            .Settings { msg: .Custom }
-        })
-    }
-    if !custom_limit(s) { return }
-    let bad = !typed.trim().is_empty() && limit_from(typed).is_none()
-    let note = if bad { "Enter a number from 0.01 to 10000." } else if now == 0 { "Not set yet" } else { "Now ${short_limit(now)} MB/s" }
-    advanced_row(mut v, c, "custom_speed") { mut v =>
-        row_words_colored(mut v, c, "Custom speed limit", note, if bad { c.bad } else { c.soft })
-        v.row("entry", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            text_field(mut v, c, s, "amount", "Custom speed limit", "2.5", typed, "", MONO, .Fixed(96.0), 32.0, |move text| .Settings { msg: .Amount { text: move text } }, .Some(.Settings { msg: .Keep }))
-            let unit = v.style(words(13.0, REGULAR, c.soft))
-            v.text_box("unit", "MB/s", .Hug, .Hug, unit)
-            if limit_from(typed).is_some() {
-                button(mut v, c, "keep", "Set", .Outlined, .Regular, "", .Settings { msg: .Keep })
-            }
-        }
-    }
-}
-
 priv fn release_notes_row(s: S, mut v: ui.View<Msg>, c: Ink) {
     let r = s.prefs.report
     let notes = if r.latest.is_empty() { r.current_notes.clone() } else { r.notes.clone() }
@@ -1508,7 +1420,6 @@ priv fn updates_page(s: S, mut v: ui.View<Msg>, c: Ink) {
                     button(mut v, c, "open", "Open folder", .Quiet, .Regular, "", .Settings { msg: .Folder { path: covers.clone() } })
                 }
             }
-            speed_limit_rows(s, mut v, c)
             release_notes_row(s, mut v, c)
         })
     }

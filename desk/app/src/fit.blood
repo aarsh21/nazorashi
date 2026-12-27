@@ -1,6 +1,5 @@
 namespace desk
 
-const FIT_CAP_MAX: u64 = 2_097_151
 const FIT_FILES_MAX: u64 = 4096
 const FIT_INDEX_MAX: u64 = 1_000_000
 const FIT_PATH_MAX: u64 = 1024
@@ -41,17 +40,47 @@ pub fn fit_optional_path(path: str) -> bool {
 
 pub fn fit_setup_path(path: str) -> bool { fold(base_name(path)) == "setup.exe" }
 
-pub fn fit_auto_problem(s: S) -> str {
+pub fn fit_auto_problem(s: S, files: Vec<FitChoice>) -> str {
     if !s.install.running.is_empty() || s.install.total > 0 || !s.install.setup.path.is_empty() || !s.install.programs.is_empty() {
         return "Finish the current setup or import first. You can still download the files."
     }
     if s.doctor_known && s.doctor.runners.is_empty() { return "Install Wine or set up Proton in Settings before installing this game." }
     let setups: u64 = 0
-    for file in s.fit.files {
+    for file in files {
         if file.selected && fit_setup_path(file.path) { setups += 1 }
     }
     if setups != 1 { return "Check the setup files after downloading. Automatic install needs a single setup.exe." }
     ""
+}
+
+pub fn fit_has_job(s: S) -> bool { s.fit.job != .None }
+
+pub fn fit_busy_message(s: S) -> str {
+    let same = !s.fit.job_data.url.is_empty() && s.fit.selected == s.fit.job_data.url
+    let name = fit_game_title(s.fit.job_data.title.clone())
+    match s.fit.job {
+        .Complete => if same {
+            "This game is already in Downloads. Review the setup or forget it before starting another."
+        } else {
+            "$name is ready in Downloads. Review the setup or forget it before starting another."
+        },
+        .Failed => if same {
+            "This game is already in Downloads. Retry it to finish, or forget it, before starting another."
+        } else {
+            "$name failed in Downloads. Retry it to finish, or forget it, before starting another."
+        },
+        .Paused => if same {
+            "This game is already in Downloads. Resume it to finish, or forget it, before starting another."
+        } else {
+            "$name is paused in Downloads. Resume it to finish, or forget it, before starting another."
+        },
+        .Starting | .Downloading => if same {
+            "This game is already downloading in Downloads. Finish it, or pause and forget it there, before starting another."
+        } else {
+            "$name is downloading in Downloads. Finish it, or pause and forget it there, before starting another."
+        },
+        .None => "A download is in progress in Downloads.",
+    }
 }
 
 pub fn fit_abs_path(path: str) -> bool {
@@ -120,12 +149,6 @@ pub fn fit_plan_folder(destination: str, title: str) -> str {
     if fit_abs_path(path) && path.starts_with("$destination/") { path } else { "" }
 }
 
-pub fn fit_cap_bytes(kib: u64) -> u64 {
-    if kib == 0 { return 0 }
-    let capped = if kib > FIT_CAP_MAX { FIT_CAP_MAX } else { kib }
-    capped * 1024
-}
-
 pub fn fit_file_problem(all: Vec<FitFile>) -> str {
     if all.is_empty() { return "The file list couldn't be read. Try again." }
     if all.len() > FIT_FILES_MAX { return "This download lists too many files to review." }
@@ -182,11 +205,6 @@ pub fn fit_expect_files(files: Vec<FitChoice>) -> Vec<FitFile> {
 pub fn fit_search_id(s: S) -> ui.Id {
     let _ = s
     ui.key("root").child("frame").child("space").child("panel").child("install").child("search").child("query").child("entry").child("input")
-}
-
-pub fn fit_keep_id(s: S) -> ui.Id {
-    let _ = s
-    ui.key("root").child("frame").child("space").child("panel").child("install").child("fit").child("body").child("choices-box").child("choices").child("keep")
 }
 
 priv fn fit_local(path: str) -> bool {
@@ -256,7 +274,7 @@ priv fn fit_detail_load(mut s: S) {
 }
 
 priv fn fit_detail_start(mut s: S) {
-    if s.fit.job != .None || s.fit.selected.is_empty() { return }
+    if s.fit.selected.is_empty() { return }
     s.fit.browse_place = s.place
     s.fit.detail = Option<FitDetails>.None
     s.fit.shot = 0
@@ -281,14 +299,13 @@ priv fn fit_show_page(mut s: S, move rows: Vec<FitListing>, more: bool) {
     for i in 0..rows.len() {
         if rows[i].url == s.fit.selected { s.fit.listing_at = i; break }
     }
-    if s.fit.screen == .Browse && s.fit.job == .None {
+    if s.fit.screen == .Browse {
         s.fit.fail = ""
         if s.fit.listing_at < rows.len() && rows[s.fit.listing_at].url == s.fit.selected {
             s.fit.title = rows[s.fit.listing_at].title.clone()
         } else {
             let title = if rows.is_empty() { "" } else { rows[0].title.clone() }
             let url = if rows.is_empty() { "" } else { rows[0].url.clone() }
-            fit_clear_job(mut s)
             s.fit.title = title
             s.fit.selected = url
         }
@@ -353,7 +370,7 @@ priv fn fit_resolve(mut s: S, contact: bool) {
 }
 
 priv fn fit_fetch_files(mut s: S) {
-    if s.fit.finding || s.fit.job != .None || s.fit.selected.is_empty() { return }
+    if s.fit.finding || s.fit.selected.is_empty() { return }
     if !fit_valid_magnet(s.fit.magnet) {
         s.fit.fail = "The download link is missing. Go back and try again."
         return
@@ -386,17 +403,18 @@ priv fn fit_cancel_find(mut s: S) {
 
 pub fn fit_saved(s: S) -> FitSaved {
     FitSaved {
-        title: s.fit.title.clone(),
-        url: s.fit.selected.clone(),
-        magnet: s.fit.magnet.clone(),
-        destination: s.fit.destination.clone(),
-        folder: s.fit.folder.clone(),
-        cap: s.fit.cap,
-        files: s.fit.files.clone(),
+        title: s.fit.job_data.title.clone(),
+        url: s.fit.job_data.url.clone(),
+        magnet: s.fit.job_data.magnet.clone(),
+        destination: s.fit.job_data.destination.clone(),
+        folder: s.fit.job_data.folder.clone(),
+        cap: s.fit.job_data.cap,
+        files: s.fit.job_data.files.clone(),
         state: fit_job_word(s.fit.job),
-        progress: s.fit.progress.clone(),
-        setup: s.fit.setup.clone(),
-        fail: s.fit.fail.clone(),
+        progress: s.fit.job_data.progress.clone(),
+        setup: s.fit.job_data.setup.clone(),
+        fail: s.fit.job_data.fail.clone(),
+        cover: s.fit.job_data.cover.clone(),
     }
 }
 
@@ -442,24 +460,6 @@ pub fn fit_touch(path: str) -> bool needs { std.sys.Fs } {
 }
 
 pub fn fit_open(mut s: S) {
-    s.fit.confirm_reset = false
-    if s.fit.job == .Starting || s.fit.job == .Downloading {
-        s.fit.screen = .Download
-        return
-    }
-    if s.fit.job == .Complete {
-        s.fit.screen = .Done
-        return
-    }
-    if s.fit.job == .Paused || s.fit.job == .Failed {
-        if s.fit.agree && !s.fit.files.is_empty() {
-            s.fit.screen = .Download
-        } else {
-            s.fit.screen = .Peer
-            s.fit.agree = false
-        }
-        return
-    }
     if s.fit.screen == .Browse && s.fit.listings.is_empty() && !s.fit.browsing && s.fit.fail.is_empty() {
         fit_browse(mut s)
     }
@@ -469,6 +469,7 @@ pub fn fit_init(mut s: S) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let home = std.sys.Env.var("HOME") ?? ""
     s.fit.home = home.clone()
     s.fit.store = "${data_dir()}/fitgirl"
+    fit_clear_limit_files(s.fit.store.clone())
     let ticks = std.sys.Clock.wall().ns.to_u64()
     s.fit.session = if ticks == 0 { 1 } else { ticks }
     if s.fit.destination.is_empty() && home.starts_with("/") { s.fit.destination = "$home/Downloads" }
@@ -506,16 +507,34 @@ pub fn fit_load(mut s: S) needs { std.sys.Fs } {
         s.fit.fail = "The saved download couldn't be read. Start again."
         return
     }
-    s.fit.title = rec.title.clone()
-    s.fit.selected = rec.url.clone()
-    s.fit.magnet = rec.magnet.clone()
-    s.fit.destination = rec.destination.clone()
-    s.fit.folder = rec.folder.clone()
-    s.fit.cap = std.num.min(rec.cap, FIT_CAP_MAX)
-    s.fit.files = rec.files.clone()
-    s.fit.chosen_bytes = fit_sum_selected(rec.files)
-    s.fit.progress = rec.progress.clone()
-    s.fit.setup = rec.setup.clone()
+    let ready = state == .Complete && fit_setup_ready(rec.setup, rec.folder)
+    let kind: FitJobState = if state == .Complete && !ready { .Failed } else if state == .Starting || state == .Downloading { .Paused } else { state }
+    let fail = if state == .Complete && !ready {
+        "The finished setup file is missing. Resume or retry the download."
+    } else if kind == .Failed {
+        rec.fail.clone()
+    } else {
+        ""
+    }
+    s.fit.job = kind
+    s.fit.job_data = FitJobData {
+        title: rec.title.clone(),
+        url: rec.url.clone(),
+        magnet: rec.magnet.clone(),
+        destination: rec.destination.clone(),
+        folder: rec.folder.clone(),
+        cover: rec.cover.clone(),
+        cap: rec.cap,
+        files: rec.files.clone(),
+        chosen_bytes: fit_sum_selected(rec.files.clone()),
+        progress: rec.progress.clone(),
+        setup: rec.setup.clone(),
+        fail,
+        agree: false,
+        auto_install: false,
+        pausing: false,
+        owns_job: false,
+    }
     s.fit.query = ""
     s.fit.active = ""
     s.fit.page = 1
@@ -523,37 +542,19 @@ pub fn fit_load(mut s: S) needs { std.sys.Fs } {
     s.fit.covers = []
     s.fit.has_rows = false
     s.fit.listing_at = 0
+    s.fit.selected = ""
+    s.fit.title = ""
     s.fit.detail = Option<FitDetails>.None
     s.fit.detail_loading = false
     s.fit.shot = 0
     s.fit.resolving = false
     s.fit.finding = false
-    s.fit.pausing = false
     s.fit.contact_wait = false
     s.fit.agree = false
-    s.fit.confirm_reset = false
-    s.fit.owns_job = false
-    if state == .Complete && fit_setup_ready(rec.setup, rec.folder) {
-        s.fit.job = .Complete
-        s.fit.screen = .Done
-        s.fit.fail = ""
-        return
-    }
-    if state == .Complete {
-        s.fit.job = .Failed
-        s.fit.screen = .Peer
-        s.fit.fail = "The finished setup file is missing. Resume or retry the download."
-        return
-    }
-    if state == .Starting || state == .Downloading {
-        s.fit.job = .Paused
-        s.fit.screen = .Peer
-        s.fit.fail = ""
-        return
-    }
-    s.fit.job = state
-    s.fit.screen = .Peer
-    s.fit.fail = if state == .Failed { rec.fail } else { "" }
+    s.fit.auto_install = false
+    s.fit.screen = .Browse
+    s.fit.fail = ""
+    if !rec.cover.is_empty() && !rec.url.is_empty() { s.want(fit_cover_key(rec.url), rec.cover, 300, 450) }
 }
 
 pub fn fit_quit(mut s: S) needs { std.sys.Fs } {
@@ -561,11 +562,11 @@ pub fn fit_quit(mut s: S) needs { std.sys.Fs } {
         let _ = fit_touch(s.fit.finding_stop)
     }
     if s.fit.job == .Starting || s.fit.job == .Downloading {
-        if !s.fit.job_stop.is_empty() { let _ = fit_touch(s.fit.job_stop) }
+        if !s.fit.job_data.stop_path.is_empty() { let _ = fit_touch(s.fit.job_data.stop_path.clone()) }
         s.fit.job = .Paused
-        s.fit.pausing = false
+        s.fit.job_data.pausing = false
     }
-    if !s.fit.owns_job || s.fit.job == .None || s.fit.store.is_empty() { return }
+    if !s.fit.job_data.owns_job || s.fit.job == .None || s.fit.store.is_empty() { return }
     let dir_made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(s.fit.store)? }
     if dir_made.is_err() { return }
     let path = "${s.fit.store}/job.json"
@@ -574,8 +575,54 @@ pub fn fit_quit(mut s: S) needs { std.sys.Fs } {
     let _ = wrote
 }
 
-priv fn fit_launch(mut s: S, resume: bool) {
-    s.fit.confirm_reset = false
+priv fn fit_begin_job(mut s: S, mut job: FitJobData, resume: bool) {
+    s.fit.job_token += 1
+    let token = s.fit.job_token
+    job.token = token
+    job.progress_path = "${s.fit.store}/progress-${s.fit.session}-$token.json"
+    job.stop_path = "${job.progress_path}.stop"
+    job.limit_path = "${job.progress_path}.limit"
+    job.limit_sent = std.u64.MAX
+    job.pausing = false
+    job.owns_job = true
+    let skip = fit_skip_indices(job.files.clone())
+    let expect = fit_expect_files(job.files.clone())
+    let options = FitOptions { download: speed_limit(s.settings.download_limit), upload: 0, skip, limit: job.limit_path.clone() }
+    let folder = job.folder.clone()
+    let progress = job.progress_path.clone()
+    let stop = job.stop_path.clone()
+    let magnet = job.magnet.clone()
+    s.fit.job_data = move job
+    s.fit.job = .Starting
+    s.fit.screen = .Browse
+    s.fit.fail = ""
+    s.fit.magnet = ""
+    s.fit.files = []
+    s.fit.file_at = 0
+    s.fit.chosen_bytes = 0
+    s.fit.agree = false
+    s.fit.auto_install = false
+    s.fit.finding = false
+    s.fit.resolving = false
+    s.fit.contact_wait = false
+    s.tab = .Downloads
+    s.scroll_to = .Some(0.0)
+    s.ask(.FitJob {
+        token,
+        source: magnet,
+        folder,
+        progress,
+        stop,
+        options: std.json.encode(options),
+        expect: std.json.encode(expect),
+        resume,
+    })
+    fit_save(mut s)
+    job = FitJobData {}
+}
+
+priv fn fit_start(mut s: S) {
+    s.fit.fail = ""
     if !s.fit.agree {
         s.fit.fail = "Confirm peer contact before downloading."
         return
@@ -592,47 +639,75 @@ priv fn fit_launch(mut s: S, resume: bool) {
         s.fit.fail = "The download folder isn't ready. Try again."
         return
     }
-    let previous = s.fit.job
-    let old_folder = s.fit.folder.clone()
-    let folder = if resume { old_folder.clone() } else { fit_plan_folder(fit_destination_path(s.fit.home.clone(), s.fit.destination.clone()), s.fit.title.clone()) }
+    let destination = fit_destination_path(s.fit.home.clone(), s.fit.destination.clone())
+    let folder = fit_plan_folder(destination.clone(), s.fit.title.clone())
     if !fit_abs_path(folder) {
         s.fit.fail = "Choose an absolute download folder."
         return
     }
-    if !resume { s.fit.destination = fit_destination_path(s.fit.home.clone(), s.fit.destination.clone()) }
-    let same = !old_folder.is_empty() && old_folder == folder && (previous == .Paused || previous == .Failed)
-    let allow_existing = resume || same
-    let skip = fit_skip_indices(s.fit.files.clone())
-    let options = FitOptions { download: fit_cap_bytes(s.fit.cap), upload: 0, skip }
     let expect = fit_expect_files(s.fit.files.clone())
     if expect.is_empty() {
         s.fit.fail = "Keep at least one file to download."
         return
     }
-    s.fit.folder = folder.clone()
-    s.fit.setup = ""
-    s.fit.progress = FitProgress {}
-    s.fit.pausing = false
-    s.fit.fail = ""
-    s.fit.job_token += 1
-    let token = s.fit.job_token
-    s.fit.job_progress = "${s.fit.store}/progress-${s.fit.session}-$token.json"
-    s.fit.job_stop = "${s.fit.job_progress}.stop"
-    s.fit.job = .Starting
-    s.fit.owns_job = true
-    s.fit.screen = .Download
-    s.scroll_to = .Some(0.0)
-    s.ask(.FitJob {
-        token,
-        source: s.fit.magnet.clone(),
+    let cover = if s.fit.listing_at < s.fit.covers.len() { s.fit.covers[s.fit.listing_at].clone() } else { "" }
+    let job = FitJobData {
+        title: s.fit.title.clone(),
+        url: s.fit.selected.clone(),
+        magnet: s.fit.magnet.clone(),
+        destination,
         folder,
-        progress: s.fit.job_progress.clone(),
-        stop: s.fit.job_stop.clone(),
-        options: std.json.encode(options),
-        expect: std.json.encode(expect),
-        resume: allow_existing,
-    })
-    fit_save(mut s)
+        cover,
+        cap: 0,
+        files: s.fit.files.clone(),
+        chosen_bytes: fit_sum_selected(s.fit.files.clone()),
+        agree: true,
+        auto_install: s.fit.auto_install,
+    }
+    s.fit.destination = job.destination.clone()
+    fit_begin_job(mut s, mut job, false)
+}
+
+pub fn fit_resume(mut s: S) {
+    if s.fit.job != .Paused && s.fit.job != .Failed { return }
+    if !s.fit.job_data.agree {
+        s.fit.job_data.fail = "Confirm peer contact before resuming."
+        return
+    }
+    if !fit_valid_magnet(s.fit.job_data.magnet) {
+        s.fit.job_data.fail = "The download link is missing. Go back and try again."
+        return
+    }
+    if s.fit.job_data.files.is_empty() {
+        s.fit.job_data.fail = "Review the files before downloading."
+        return
+    }
+    if s.fit.store.is_empty() {
+        s.fit.job_data.fail = "The download folder isn't ready. Try again."
+        return
+    }
+    if !fit_abs_path(s.fit.job_data.folder) {
+        s.fit.job_data.fail = "Choose an absolute download folder."
+        return
+    }
+    if fit_expect_files(s.fit.job_data.files.clone()).is_empty() {
+        s.fit.job_data.fail = "Keep at least one file to download."
+        return
+    }
+    let job = FitJobData {
+        title: s.fit.job_data.title.clone(),
+        url: s.fit.job_data.url.clone(),
+        magnet: s.fit.job_data.magnet.clone(),
+        destination: s.fit.job_data.destination.clone(),
+        folder: s.fit.job_data.folder.clone(),
+        cover: s.fit.job_data.cover.clone(),
+        cap: s.fit.job_data.cap,
+        files: s.fit.job_data.files.clone(),
+        chosen_bytes: s.fit.job_data.chosen_bytes,
+        agree: true,
+        auto_install: s.fit.job_data.auto_install,
+    }
+    fit_begin_job(mut s, mut job, true)
 }
 
 priv fn fit_toggle(mut s: S, at: u64) {
@@ -658,38 +733,29 @@ priv fn fit_cancel(mut s: S) {
     }
 }
 
-priv fn fit_clear_job(mut s: S) {
+pub fn fit_clear_job(mut s: S) {
     s.fit.job = .None
+    s.fit.job_data = FitJobData {}
     s.fit.auto_install = false
-    s.fit.progress = FitProgress {}
-    s.fit.pausing = false
-    s.fit.folder = ""
-    s.fit.setup = ""
     s.fit.files = []
     s.fit.file_at = 0
     s.fit.chosen_bytes = 0
     s.fit.magnet = ""
     s.fit.agree = false
-    s.fit.confirm_reset = false
     s.fit.finding = false
     s.fit.resolving = false
     s.fit.contact_wait = false
-    s.fit.detail = Option<FitDetails>.None
-    s.fit.detail_loading = false
-    s.fit.shot = 0
-    s.fit.title = ""
-    s.fit.selected = ""
-    s.fit.listing_at = 0
+    s.fit.screen = .Browse
     s.fit.fail = ""
-    s.fit.owns_job = false
+}
+
+pub fn fit_forget(mut s: S) {
+    if s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.job_data.pausing { return }
+    fit_clear_job(mut s)
+    fit_save(mut s)
 }
 
 pub fn fit_back(mut s: S) {
-    if s.fit.confirm_reset {
-        s.fit.confirm_reset = false
-        return
-    }
-    s.fit.confirm_reset = false
     match s.fit.screen {
         .Browse => s.tab = .Library,
         .Detail => {
@@ -698,9 +764,6 @@ pub fn fit_back(mut s: S) {
             s.scroll_to = .Some(s.fit.browse_place)
         },
         .Peer => {
-            if s.fit.job == .Paused || s.fit.job == .Failed { s.tab = .Library; return }
-            if s.fit.job == .Complete { s.fit.screen = .Done; return }
-            if s.fit.job == .Starting || s.fit.job == .Downloading { s.fit.screen = .Download; return }
             if s.fit.finding { fit_cancel_find(mut s) }
             if s.fit.resolving {
                 s.fit.resolve_serial += 1
@@ -718,41 +781,27 @@ pub fn fit_back(mut s: S) {
             s.fit.contact_wait = false
             s.scroll_to = .Some(0.0)
         },
-        .Download => {
-            if s.fit.job == .Starting || s.fit.job == .Downloading { return }
-            if s.fit.job == .Complete { s.fit.screen = .Done; return }
-            if s.fit.job == .Paused || s.fit.job == .Failed {
-                s.fit.screen = .Files
-                s.fit.fail = ""
-                s.scroll_to = .Some(0.0)
-                return
-            }
-            s.fit.screen = .Browse
-            s.scroll_to = .Some(0.0)
-        },
-        .Done => s.tab = .Library,
     }
 }
 
 pub fn fit_update(mut s: S, move msg: FitMsg) {
     match move msg {
         .FocusSearch => {},
-        .FocusKeep => {},
-        .Query { text } => if s.fit.job == .None && s.fit.screen == .Browse { s.fit.query = text },
-        .Search => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Query { text } => if s.fit.screen == .Browse { s.fit.query = text },
+        .Search => if s.fit.screen == .Browse {
             s.fit.active = s.fit.query.trim().clone()
             s.fit.page = 1
             s.scroll_to = .Some(0.0)
             fit_browse(mut s)
         },
-        .Clear => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Clear => if s.fit.screen == .Browse {
             s.fit.query = ""
             s.fit.active = ""
             s.fit.page = 1
             s.scroll_to = .Some(0.0)
             fit_browse(mut s)
         },
-        .Period { name } => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Period { name } => if s.fit.screen == .Browse {
             if s.fit.period != name {
                 s.fit.period = name
                 s.fit.chart = []
@@ -763,7 +812,7 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
             s.scroll_to = .Some(0.0)
             fit_browse(mut s)
         },
-        .Page { by } => if s.fit.job == .None && s.fit.screen == .Browse && !s.fit.browsing {
+        .Page { by } => if s.fit.screen == .Browse && !s.fit.browsing {
             let target = s.fit.page.to_i64() + by
             if target < 1 || target > 10000 { return }
             if by > 0 && !s.fit.has_rows { return }
@@ -772,16 +821,16 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
             s.scroll_to = .Some(0.0)
             fit_browse(mut s)
         },
-        .Pick { at } => if s.fit.job == .None && s.fit.screen == .Browse {
+        .Pick { at } => if s.fit.screen == .Browse {
             fit_pick(mut s, at)
         },
-        .Open { at } => if s.fit.job == .None && s.fit.screen == .Browse && !s.fit.browsing {
+        .Open { at } => if s.fit.screen == .Browse && !s.fit.browsing {
             if at < s.fit.listings.len() {
                 fit_pick(mut s, at)
                 fit_detail_start(mut s)
             }
         },
-        .OpenHere => if s.fit.job == .None && s.fit.screen == .Browse && !s.fit.browsing {
+        .OpenHere => if s.fit.screen == .Browse && !s.fit.browsing {
             if s.fit.listing_at < s.fit.listings.len() {
                 fit_pick(mut s, s.fit.listing_at)
                 fit_detail_start(mut s)
@@ -796,7 +845,11 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
                 fit_show_shot(mut s, target.to_u64())
             }
         },
-        .Peer => if s.fit.job == .None && s.fit.screen == .Detail && !s.fit.selected.is_empty() {
+        .Peer => if s.fit.screen == .Detail && !s.fit.selected.is_empty() {
+            if fit_has_job(s) {
+                s.fit.fail = fit_busy_message(s)
+                return
+            }
             s.fit.screen = .Peer
             s.fit.agree = false
             s.fit.fail = ""
@@ -811,16 +864,6 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
         },
         .Contact => {
             if s.fit.screen != .Peer { return }
-            if s.fit.job == .Starting || s.fit.job == .Downloading { return }
-            if s.fit.job == .Complete { fit_open(mut s); return }
-            if s.fit.job == .Paused || s.fit.job == .Failed {
-                if !s.fit.agree {
-                    s.fit.fail = "Confirm peer contact before resuming."
-                    return
-                }
-                fit_launch(mut s, true)
-                return
-            }
             if !s.fit.agree {
                 s.fit.fail = "Confirm that BitTorrent peers can see your IP address before connecting."
                 return
@@ -862,45 +905,42 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
             s.fit.destination = text
             s.fit.fail = ""
         },
-        .Cap { kib } => if s.fit.screen == .Files {
-            s.fit.cap = std.num.min(kib, FIT_CAP_MAX)
-            s.fit.fail = ""
-        },
-        .AutoInstall => if s.fit.screen == .Files || s.fit.screen == .Download {
-            s.fit.auto_install = !s.fit.auto_install && fit_auto_problem(s).is_empty()
+        .AutoInstall => {
+            if s.fit.screen == .Files && !fit_has_job(s) {
+                let problem = fit_auto_problem(s, s.fit.files.clone())
+                s.fit.auto_install = !s.fit.auto_install && problem.is_empty()
+            } else if s.fit.job != .None {
+                let problem = fit_auto_problem(s, s.fit.job_data.files.clone())
+                s.fit.job_data.auto_install = !s.fit.job_data.auto_install && problem.is_empty()
+            }
         },
         .Start => if s.fit.screen == .Files {
-            s.fit.confirm_reset = false
-            if s.fit.job == .Complete || s.fit.job == .Starting || s.fit.job == .Downloading { return }
-            fit_launch(mut s, false)
-        },
-        .Pause => if s.fit.job == .Starting || s.fit.job == .Downloading {
-            if s.fit.pausing { return }
-            if s.fit.job_stop.is_empty() {
-                s.fit.fail = "The download couldn't be paused. Try again."
+            if fit_has_job(s) {
+                s.fit.fail = fit_busy_message(s)
                 return
             }
-            s.fit.pausing = true
-            s.fit.fail = ""
-            s.ask(.FitStop { path: s.fit.job_stop.clone(), token: s.fit.job_token })
+            fit_start(mut s)
         },
-        .Resume => if (s.fit.screen == .Download || s.fit.screen == .Peer) && (s.fit.job == .Paused || s.fit.job == .Failed) {
-            s.fit.confirm_reset = false
-            if s.fit.pausing { return }
-            fit_launch(mut s, true)
+        .Pause => if s.fit.job == .Starting || s.fit.job == .Downloading {
+            if s.fit.job_data.pausing { return }
+            if s.fit.job_data.stop_path.is_empty() {
+                s.fit.job_data.fail = "The download couldn't be paused. Try again."
+                return
+            }
+            s.fit.job_data.pausing = true
+            s.fit.job_data.fail = ""
+            s.ask(.FitStop { path: s.fit.job_data.stop_path.clone(), token: s.fit.job_data.token })
+        },
+        .Resume => if s.fit.job == .Paused || s.fit.job == .Failed {
+            if s.fit.job_data.pausing { return }
+            fit_resume(mut s)
         },
         .Retry => {
             match s.fit.screen {
                 .Browse => if !s.fit.browsing { fit_browse(mut s) },
                 .Detail => if !s.fit.detail_loading && !s.fit.selected.is_empty() { fit_detail_load(mut s) },
                 .Peer => {
-                    if s.fit.job == .Paused || s.fit.job == .Failed {
-                        if !s.fit.agree {
-                            s.fit.fail = "Confirm peer contact before resuming."
-                            return
-                        }
-                        fit_launch(mut s, true)
-                    } else if s.fit.resolving || s.fit.finding {
+                    if s.fit.resolving || s.fit.finding {
                     } else if s.fit.files.is_empty() {
                         if fit_valid_magnet(s.fit.magnet) {
                             if !s.fit.agree {
@@ -917,77 +957,23 @@ pub fn fit_update(mut s: S, move msg: FitMsg) {
                         s.scroll_to = .Some(0.0)
                     }
                 },
-                .Files => if s.fit.job == .Failed || s.fit.job == .Paused {
-                    fit_launch(mut s, true)
-                } else if s.fit.job == .None {
-                    fit_launch(mut s, false)
-                },
-                .Download => if s.fit.job == .Failed {
-                    if !s.fit.agree {
-                        s.fit.fail = "Confirm peer contact before retrying."
-                        return
-                    }
-                    fit_launch(mut s, true)
-                },
-                .Done => {},
+                .Files => {},
             }
         },
         .Cancel => fit_cancel(mut s),
-        .AskReset => {
-            s.fit.confirm_reset = false
-            if s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.pausing {
-                s.fit.fail = "Pause or wait for the download before starting another."
-            } else {
-                s.fit.confirm_reset = true
-                s.scroll_to = .Some(0.0)
-            }
-        },
-        .KeepJob => {
-            s.fit.confirm_reset = false
-        },
-        .Install => if s.fit.screen == .Done && s.install.place == .FitGirl {
+        .Install => {
             if !s.fit.installable() {
-                s.fit.fail = "There is no completed setup file to install."
+                s.say("There is no completed setup file to install.", true)
                 return
             }
             if !s.install.running.is_empty() || s.install.total > 0 {
-                s.fit.fail = "Finish the current setup first."
+                s.say("Finish the current setup first.", true)
                 return
             }
             s.install.place = .Setup
-            s.fit.fail = ""
             s.scroll_to = .Some(0.0)
-            install_update(mut s, .Setup { path: s.fit.setup.clone() })
-        },
-        .Reset => {
-            s.fit.confirm_reset = false
-            if s.fit.job == .Starting || s.fit.job == .Downloading || s.fit.pausing {
-                s.fit.fail = "Pause or wait for the download before starting another."
-                return
-            }
-            if s.fit.finding { fit_cancel_find(mut s) }
-            if s.fit.resolving {
-                s.fit.resolve_serial += 1
-                s.fit.resolving = false
-                s.fit.contact_wait = false
-            }
-            let keep_url = s.fit.selected.clone()
-            let keep_place = s.fit.browse_place
-            fit_clear_job(mut s)
-            s.fit.screen = .Browse
-            if !s.fit.listings.is_empty() {
-                let at: u64 = 0
-                for i in 0..s.fit.listings.len() {
-                    if s.fit.listings[i].url == keep_url { at = i; break }
-                }
-                s.fit.listing_at = at
-                s.fit.selected = s.fit.listings[at].url.clone()
-                s.fit.title = s.fit.listings[at].title.clone()
-                s.fit.browse_place = keep_place
-            }
-            s.scroll_to = .Some(keep_place)
-            fit_save(mut s)
-            if s.fit.listings.is_empty() && !s.fit.browsing { fit_browse(mut s) }
+            s.tab = .Install
+            install_update(mut s, .Setup { path: s.fit.job_data.setup.clone() })
         },
     }
 }
@@ -997,7 +983,7 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
         .Browse { serial } => {
             if serial != s.fit.browse_serial { return }
             s.fit.browsing = false
-            let browsing = s.fit.screen == .Browse && s.fit.job == .None
+            let browsing = s.fit.screen == .Browse
             if !ok {
                 if browsing {
                     s.fit.fail = fit_why(wrong, "The game list couldn't be loaded. Check your connection and try again.")
@@ -1058,7 +1044,7 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             if serial != s.fit.resolve_serial || s.fit.selected != url { return }
             s.fit.resolving = false
             if !ok {
-                if s.fit.screen == .Peer && s.fit.job == .None {
+                if s.fit.screen == .Peer {
                     s.fit.fail = fit_why(wrong, "The download link couldn't be found. Check your connection and try again.")
                 }
                 s.fit.contact_wait = false
@@ -1066,7 +1052,7 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             }
             let magnet = out.trim().clone()
             if !fit_valid_magnet(magnet) {
-                if s.fit.screen == .Peer && s.fit.job == .None {
+                if s.fit.screen == .Peer {
                     s.fit.fail = "The listing has no usable download link. Try another listing."
                 }
                 s.fit.contact_wait = false
@@ -1079,14 +1065,11 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
                 s.fit.files = []
                 s.fit.file_at = 0
                 s.fit.chosen_bytes = 0
-                s.fit.folder = ""
-                s.fit.setup = ""
-                s.fit.progress = FitProgress {}
             }
-            if s.fit.screen == .Peer && s.fit.job == .None { s.fit.fail = "" }
+            if s.fit.screen == .Peer { s.fit.fail = "" }
             if s.fit.contact_wait {
                 s.fit.contact_wait = false
-                if s.fit.agree && s.fit.screen == .Peer && s.fit.job == .None && s.fit.files.is_empty() {
+                if s.fit.agree && s.fit.screen == .Peer && s.fit.files.is_empty() {
                     fit_fetch_files(mut s)
                 }
             }
@@ -1096,7 +1079,7 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
             s.fit.finding = false
             s.fit.contact_wait = false
             if !ok {
-                if s.fit.screen == .Peer && s.fit.job == .None {
+                if s.fit.screen == .Peer {
                     s.fit.fail = fit_why(wrong, "The file list couldn't be loaded. Check your connection and try again.")
                 }
                 return
@@ -1123,9 +1106,9 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
         .Stop { token, path } => {
             if !ok {
                 let why = fit_why(wrong, "The request couldn't be written.")
-                if path == s.fit.job_stop && (s.fit.job == .Starting || s.fit.job == .Downloading) {
-                    s.fit.pausing = false
-                    s.fit.fail = "The download couldn't be paused. $why"
+                if path == s.fit.job_data.stop_path && (s.fit.job == .Starting || s.fit.job == .Downloading) {
+                    s.fit.job_data.pausing = false
+                    s.fit.job_data.fail = "The download couldn't be paused. $why"
                 } else if path == s.fit.finding_stop && s.fit.finding {
                     s.fit.fail = "The file list couldn't be cancelled. $why"
                 } else if token == 0 {
@@ -1138,65 +1121,77 @@ pub fn fit_answer(mut s: S, move tag: FitTag, ok: bool, out: str, wrong: str) {
 }
 
 pub fn fit_progress(mut s: S, token: u64, progress: FitProgress) {
-    if token != s.fit.job_token { return }
+    if token != s.fit.job_data.token { return }
     if s.fit.job != .Starting && s.fit.job != .Downloading { return }
-    s.fit.progress = progress.clone()
+    s.fit.job_data.progress = progress.clone()
     if s.fit.job == .Starting { s.fit.job = .Downloading }
+    s.fit.job_data.rates.push(progress.rate)
+    if s.fit.job_data.rates.len() > 8 { let _ = try s.fit.job_data.rates.remove(0) }
 }
 
 pub fn fit_done(mut s: S, token: u64, code: u8, out: str, wrong: str) {
-    if token != s.fit.job_token { return }
+    if token != s.fit.job_data.token { return }
     if s.fit.job != .Starting && s.fit.job != .Downloading { return }
-    s.fit.pausing = false
+    s.fit.job_data.pausing = false
     if code == 0 {
         let setup = out.trim().clone()
-        let good = fit_abs_path(setup) && fit_abs_path(s.fit.folder) && setup.starts_with("${s.fit.folder}/") && fit_setup_path(setup)
+        let good = fit_abs_path(setup) && fit_abs_path(s.fit.job_data.folder) && setup.starts_with("${s.fit.job_data.folder}/") && fit_setup_path(setup)
         if !good {
             s.fit.job = .Failed
-            s.fit.fail = "The download finished without a usable setup file. Retry the download."
-            s.fit.screen = .Download
+            s.fit.job_data.fail = "The download finished without a usable setup file. Retry the download."
             fit_save(mut s)
             return
         }
-        s.fit.setup = setup
+        s.fit.job_data.setup = setup
         s.fit.job = .Complete
-        s.fit.fail = ""
-        s.fit.progress.phase = "Complete"
-        s.fit.progress.ppm = 1_000_000
-        if s.fit.progress.total == 0 {
-            s.fit.progress.total = s.fit.chosen_bytes
-            s.fit.progress.done = s.fit.chosen_bytes
+        s.fit.job_data.fail = ""
+        s.fit.job_data.progress.phase = "Complete"
+        s.fit.job_data.progress.ppm = 1_000_000
+        if s.fit.job_data.progress.total == 0 {
+            s.fit.job_data.progress.total = s.fit.job_data.chosen_bytes
+            s.fit.job_data.progress.done = s.fit.job_data.chosen_bytes
         } else {
-            s.fit.progress.done = s.fit.progress.total
+            s.fit.job_data.progress.done = s.fit.job_data.progress.total
         }
-        s.fit.screen = .Done
+        s.fit.screen = .Browse
         if s.tab == .Install && s.install.place == .FitGirl { s.scroll_to = .Some(0.0) }
         fit_save(mut s)
-        if s.fit.auto_install {
-            s.fit.auto_install = false
-            let problem = fit_auto_problem(s)
+        if s.fit.job_data.auto_install {
+            s.fit.job_data.auto_install = false
+            let problem = fit_auto_problem(s, s.fit.job_data.files.clone())
             if !problem.is_empty() {
-                s.fit.fail = problem
-                s.say("Download complete. Review setup in FitGirl.", true)
+                s.fit.job_data.fail = problem.clone()
+                s.say("Download complete. Review setup in Downloads.", true)
+                fit_save(mut s)
                 return
             }
             s.install.place = .Setup
-            install_update(mut s, .Setup { path: s.fit.setup.clone() })
+            install_update(mut s, .Setup { path: s.fit.job_data.setup.clone() })
             s.install.setup.auto_install = true
         }
         return
     }
     if code == 3 {
         s.fit.job = .Paused
-        s.fit.fail = ""
-        s.fit.screen = .Download
+        s.fit.job_data.fail = ""
+        s.fit.screen = .Browse
         fit_save(mut s)
         return
     }
     s.fit.job = .Failed
     let why = fit_why(wrong, "The download failed. Check your connection and retry.")
-    s.fit.fail = if code == 2 && wrong.trim().is_empty() { "The transfer helper refused the download settings. Go back and check the files and destination." } else { why }
-    s.fit.screen = .Download
+    s.fit.job_data.fail = if code == 2 && wrong.trim().is_empty() { "The transfer helper refused the download settings. Go back and check the files and destination." } else { why }
+    s.fit.screen = .Browse
     s.scroll_to = .Some(0.0)
     fit_save(mut s)
+}
+
+pub fn fit_sync_limit(mut s: S) needs { std.sys.Fs } {
+    if s.fit.job != .Starting && s.fit.job != .Downloading { return }
+    let path = s.fit.job_data.limit_path.clone()
+    if path.is_empty() { return }
+    let bytes = speed_limit(s.settings.download_limit)
+    if bytes == s.fit.job_data.limit_sent { return }
+    let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str("$bytes"))? }
+    if wrote.is_ok() { s.fit.job_data.limit_sent = bytes }
 }

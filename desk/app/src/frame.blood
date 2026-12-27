@@ -36,6 +36,7 @@ pub fn sidebar_focus_ids(s: S, drawer: bool) -> Vec<ui.Id> {
     let out: Vec<ui.Id> = []
     out.push(base.child("search"))
     out.push(shelf.child("library"))
+    out.push(shelf.child("downloads"))
     out.push(shelf.child("add"))
     if !s.games.is_empty() {
         out.push(shelf.child("collections-head").child("new"))
@@ -149,6 +150,8 @@ pub fn sidebar(s: S, mut v: ui.View<Msg>, c: Ink, drawer: bool) {
         v.scroll("shelf", ui.Box { h: .Fill, w: .Fill }) { mut v =>
             nav_row(mut v, c, "library", ic_library(), "Library", "${s.games.len()}", s.tab == .Library && !s.only_favorites && s.collection.is_empty(), .Browse { only: false, collection: "" })
             v.spacer("nav-gap", .Fixed(1.0), .Fixed(2.0))
+            nav_row(mut v, c, "downloads", ic_download(), "Downloads", downloads_badge(s), s.tab == .Downloads, .Go { tab: .Downloads })
+            v.spacer("nav-gap-2", .Fixed(1.0), .Fixed(2.0))
             nav_row(mut v, c, "add", ic_plus(), "Add games", "", s.tab == .Install, .Go { tab: .Install })
             if !s.games.is_empty() {
                 v.spacer("collections-space", .Fixed(1.0), .Fixed(12.0))
@@ -258,6 +261,7 @@ pub fn sort_key(at: u64) -> str {
 pub fn screen_title(s: S) -> str {
     match s.tab {
         .Library => if !s.collection.is_empty() { s.collection.clone() } else if s.only_favorites { "Favorites" } else { "Library" },
+        .Downloads => "Downloads",
         .Page => "Game",
         .Install => "Add games",
         .Settings => "Settings",
@@ -317,6 +321,7 @@ pub fn top_bar(s: S, mut v: ui.View<Msg>, c: Ink) {
             v.row("actions", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 match s.tab {
                     .Library => library_actions(s, mut v, c),
+                    .Downloads => downloads_actions(s, mut v, c),
                     .Page => page_actions(s, mut v, c),
                     .Install => install_actions(s, mut v, c),
                     .Settings => {},
