@@ -54,7 +54,16 @@ priv fn play(mut s: S) {
 
 priv fn flag(mut s: S, name: str) {
     match name {
-        "online_art" => s.settings.online_art = !s.settings.online_art,
+        "online_art" => {
+            s.settings.online_art = !s.settings.online_art
+            s.steam_ok()
+            if s.settings.online_art {
+                s.warmed.clear()
+                s.warm_sig.clear()
+            }
+            s.art_dirty = true
+            s.steam_dirty = true
+        },
         "background" => s.settings.background = !s.settings.background,
         "discord" => s.settings.discord = !s.settings.discord,
         "proton_ratings" => {
@@ -238,7 +247,13 @@ priv fn menu_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
 
 pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let moved = !(msg is .Pump) && !(msg is .PadsChanged) && !(msg is .Hush { .. }) && !(msg is .Leave { .. })
-    if moved { s.by_key = false }
+    if moved {
+        s.by_key = false
+        if !(msg is .Tip { .. }) {
+            s.art_dirty = true
+            s.steam_dirty = true
+        }
+    }
     if moved && !(msg is .Tip { .. }) { s.tip = .None }
     match move msg {
         .Pump => {},

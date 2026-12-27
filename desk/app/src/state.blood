@@ -2,6 +2,16 @@ namespace desk
 
 pub const PICTURE_WIDE: u64 = 1536
 pub const PICTURE_TALL: u64 = 1024
+pub const PICTURE_LIMIT: u64 = 192
+pub const PICTURE_BUDGET: u64 = 48_000_000
+const DETAIL_BACKGROUND: u64 = 2
+const ART_BACKGROUND: u64 = 2
+const STEAM_MISS_MAX: u64 = 3
+const LARGE_SHOT_GAMES: u64 = 12
+const RETRY_FIRST: u64 = 60_000_000_000
+const RETRY_SECOND: u64 = 300_000_000_000
+const RETRY_LATER: u64 = 900_000_000_000
+pub const ART_MISS_AGE: u64 = 1_209_600
 
 @derive(Copy, Eq)
 pub enum Tab { Library, Page, Install, Settings }
@@ -99,9 +109,10 @@ pub enum Req {
     Read { tag: Tag, path: str }
     Open { tag: Tag, args: Vec<str> }
     Add { tag: Tag, args: Vec<str>, cover: str, hero: str }
-    Hunt { id: str, title: str, appid: str, want: ArtFields }
-    Details { appid: str, online: bool }
+    Hunt { id: str, title: str, appid: str, want: ArtFields, online: bool }
+    Details { appid: str, online: bool, refresh: bool, retry: bool }
     Shot { name: str, large: bool, online: bool }
+    WarmShots { key: str, names: Vec<str>, large: str, online: bool }
     FitFiles { tag: Tag, source: str, stop: str }
     FitJob { token: u64, source: str, folder: str, progress: str, stop: str, options: str, expect: str, resume: bool }
     FitStop { path: str, token: u64 }
@@ -115,7 +126,8 @@ pub enum Rep {
     Picture { key: str, w: u32, h: u32, pixels: Vec<u8> }
     Said { tag: Tag, ok: bool, out: str, wrong: str }
     Saved { ok: bool }
-    Art { id: str, cover: str, hero: str, appid: str }
+    Art { id: str, cover: str, hero: str, appid: str, failed: bool }
+    Warmed { key: str, ok: bool, online: bool }
     FitProgress { token: u64, progress: FitProgress }
     FitDone { token: u64, code: u8, out: str, wrong: str }
     Ratings { online: bool, all: Vec<RatingNote> }
@@ -156,8 +168,34 @@ pub struct S {
     pub doctor: Doctor = Doctor {}
     pub doctor_known: bool = false
     pub pictures: Map<str, ui.ImageId> = Map.new()
+    pub picture_keys: Vec<str> = []
+    pub picture_bytes: Map<str, u64> = Map.new()
+    pub absent: Set<str> = Set.new()
+    pub pending: Set<str> = Set.new()
+    pub protect: Set<str> = Set.new()
+    pub dropped: Vec<ui.ImageId> = []
     pub asked: Set<str> = Set.new()
     pub hunted: Map<str, ArtFields> = Map.new()
+    pub hunt_active: u64 = 0
+    pub art_dirty: bool = true
+    pub steam_dirty: bool = true
+    pub cover_w: u32 = 0
+    pub cover_h: u32 = 0
+    pub cover_at: Map<str, u64> = Map.new()
+    pub detail_missed: Map<str, u64> = Map.new()
+    pub now: u64 = 0
+    pub mono: u64 = 0
+    pub display_scale: f32 = 1.0
+    pub details: Map<str, DetailNote> = Map.new()
+    pub detail_loaded: Set<str> = Set.new()
+    pub detail_reading: Set<str> = Set.new()
+    pub detail_fetching: Set<str> = Set.new()
+    pub warmed: Set<str> = Set.new()
+    pub warm_sig: Map<str, u64> = Map.new()
+    pub warm_active: Set<str> = Set.new()
+    pub steam_misses: u64 = 0
+    pub steam_retry_at: u64 = 0
+    pub steam_retry_step: u64 = 0
     pub scenes: Vec<Backdrop> = []
     pub scene_turn: u64 = 0
     pub running: Vec<str> = []
@@ -221,10 +259,465 @@ pub fn S.ask(mut s: S, move req: Req) { s.out.push(move req) }
 
 pub fn S.tool(mut s: S, move tag: Tag, move args: Vec<str>) { s.ask(.Tool { tag: move tag, args: move args }) }
 
-pub fn S.want(mut s: S, key: str, path: str, w: u32, h: u32) {
-    if path.is_empty() || s.asked.contains(key) { return }
+const COVER_DECODES: [u32; 6] = [160, 240, 320, 480, 640, 960]
+
+pub fn cover_pixels(s: S) -> (u32, u32) {
+    let drawn = fitted_width(s.wide, s.columns)
+    let zoom: f32 = if s.settings.big_screen { 1.5 } else { 1.0 }
+    let display: f32 = if s.display_scale > 0.0 { s.display_scale } else { 1.0 }
+    let need = std.f32.ceil(std.num.max(1.0, drawn * zoom * display))
+    let pick = COVER_DECODES[COVER_DECODES.len() - 1]
+    for width in COVER_DECODES {
+        if width.to_f32() >= need {
+            pick = width
+            break
+        }
+    }
+    (pick, pick * 3u32 / 2u32)
+}
+
+priv fn cover_sig(w: u32, h: u32) -> u64 { w.to_u64() * 1_000_000u64 + h.to_u64() }
+
+priv fn S.want_cover(mut s: S, key: str, path: str, w: u32, h: u32) {
+    if path.is_empty() || s.absent.contains(key.clone()) || s.pending.contains(key.clone()) { return }
+    let sig = cover_sig(w, h)
+    if (s.cover_at.lookup(key.clone()) ?? 0u64) == sig {
+        if s.pictures.lookup(key.clone()).is_some() || s.asked.contains(key.clone()) { return }
+    }
     let _ = s.asked.insert(key.clone())
+    let _ = s.cover_at.insert(key.clone(), sig)
+    let _ = s.pending.insert(key.clone())
     s.ask(.Picture { key: key.clone(), path: path.clone(), w, h })
+}
+
+pub fn S.want(mut s: S, key: str, path: str, w: u32, h: u32) {
+    if path.is_empty() || s.asked.contains(key) || s.pictures.lookup(key).is_some() || s.absent.contains(key) { return }
+    let _ = s.asked.insert(key.clone())
+    let _ = s.pending.insert(key.clone())
+    s.ask(.Picture { key: key.clone(), path: path.clone(), w, h })
+}
+
+pub fn S.cancel_picture(mut s: S, key: str) {
+    let _ = s.pending.remove(key.clone())
+    let _ = s.asked.remove(key)
+}
+
+pub fn S.touch_picture(mut s: S, key: str) {
+    let at = s.picture_keys.len()
+    for i in 0..s.picture_keys.len() { if s.picture_keys[i] == key { at = i; break } }
+    if at >= s.picture_keys.len() { return }
+    let moved = s.picture_keys[at].clone()
+    let _ = try s.picture_keys.remove(at)
+    s.picture_keys.push(moved)
+}
+
+priv fn S.remove_picture_key(mut s: S, key: str) {
+    let at = s.picture_keys.len()
+    for i in 0..s.picture_keys.len() { if s.picture_keys[i] == key { at = i; break } }
+    if at < s.picture_keys.len() { let _ = try s.picture_keys.remove(at) }
+}
+
+priv fn S.pinned(s: S, key: str) -> bool {
+    s.protect.contains(key.clone()) || key.starts_with("empty-")
+}
+
+priv fn S.pick_victim(s: S) -> str {
+    for key in s.picture_keys { if !s.pinned(key.clone()) { return key.clone() } }
+    ""
+}
+
+pub fn S.drop_picture(mut s: S, key: str) {
+    if s.pictures.lookup(key.clone()) is .Some(old) {
+        if !old.is_none() { s.dropped.push(old) }
+        let _ = s.pictures.remove(key.clone())
+    }
+    s.remove_picture_key(key.clone())
+    let _ = s.picture_bytes.remove(key.clone())
+    let _ = s.asked.remove(key.clone())
+    let _ = s.pending.remove(key)
+}
+
+priv fn estimated_picture_bytes(key: str) -> u64 {
+    if key.starts_with("hero-") { return 1600u64 * 516u64 * 4u64 }
+    if key.starts_with("empty-") { return 1536u64 * 1024u64 * 4u64 }
+    if key.starts_with("shot-") {
+        if key.ends_with(".1920x1080.jpg") { return 1280u64 * 720u64 * 4u64 }
+        return 320u64 * 180u64 * 4u64
+    }
+    if key.starts_with("fit-shot-big-") { return 1280u64 * 720u64 * 4u64 }
+    if key.starts_with("fit-shot-") { return 320u64 * 180u64 * 4u64 }
+    if key.starts_with("fit-") || key.starts_with("find-") || key.starts_with("cover-") { return 300u64 * 450u64 * 4u64 }
+    if key.starts_with("thumb-") { return 44u64 * 66u64 * 4u64 }
+    4096u64
+}
+
+priv fn S.picture_total(s: S) -> u64 {
+    let total: u64 = 0
+    for key in s.picture_keys { total += s.picture_bytes.lookup(key.clone()) ?? 0 }
+    total
+}
+
+priv fn S.enforce_pictures(mut s: S) {
+    if s.picture_keys.len() <= PICTURE_LIMIT && s.picture_total() <= PICTURE_BUDGET { return }
+    s.refresh_protect()
+    while s.picture_keys.len() > PICTURE_LIMIT || s.picture_total() > PICTURE_BUDGET {
+        let victim = s.pick_victim()
+        if victim.is_empty() { break }
+        s.drop_picture(victim)
+    }
+}
+
+priv fn S.put_picture(mut s: S, key: str, id: ui.ImageId) {
+    let bytes = estimated_picture_bytes(key.clone())
+    s.put_picture_sized(key, id, bytes)
+}
+
+pub fn S.put_picture_sized(mut s: S, key: str, id: ui.ImageId, bytes: u64) {
+    if id.is_none() { return }
+    let _ = s.absent.remove(key.clone())
+    if s.pictures.lookup(key.clone()) is .Some(old) {
+        if old == id {
+            let _ = s.picture_bytes.insert(key.clone(), bytes)
+            s.touch_picture(key)
+            return
+        }
+        if !old.is_none() { s.dropped.push(old) }
+        let _ = s.pictures.remove(key.clone())
+        s.remove_picture_key(key.clone())
+        let _ = s.picture_bytes.remove(key.clone())
+    }
+    s.pictures.insert(key.clone(), id)
+    let _ = s.picture_bytes.insert(key.clone(), bytes)
+    s.picture_keys.push(key.clone())
+    s.enforce_pictures()
+}
+
+pub fn S.mark_absent(mut s: S, key: str) {
+    if s.pictures.lookup(key.clone()) is .Some(old) {
+        if !old.is_none() { s.dropped.push(old) }
+        let _ = s.pictures.remove(key.clone())
+        s.remove_picture_key(key.clone())
+        let _ = s.picture_bytes.remove(key.clone())
+    }
+    let _ = s.absent.insert(key.clone())
+}
+
+pub fn S.game_by_id(s: S, id: str) -> Option<Game> {
+    for g in s.games { if g.id == id { return .Some(g.clone()) } }
+    .None
+}
+
+priv fn visible_grid(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.tab != .Library || s.view == "list" || s.order.is_empty() { return out }
+    let cell = fitted_width(s.wide, s.columns)
+    let rows = (s.order.len() + s.columns - 1) / s.columns
+    let tall = row_height(cell, s.settings.proton_ratings)
+    let (first, end) = seen(s.place - library_top(s), s.tall, tall + ROW_GAP, rows, 2)
+    for r in first..end {
+        for k in 0..s.columns {
+            let at = r * s.columns + k
+            if at < s.order.len() { out.push(s.order[at]) }
+        }
+    }
+    out
+}
+
+priv fn visible_list(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.tab != .Library || s.view != "list" || s.order.is_empty() { return out }
+    let (first, end) = seen(std.num.max(s.place - library_top(s) - TABLE_HEAD, 0.0), s.tall, LIST_ROW, s.order.len(), 4)
+    for i in first..end { out.push(s.order[i]) }
+    out
+}
+
+priv fn visible_side(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !s.beside && !(s.overlay.kind is .Sidebar) { return out }
+    let most = std.num.min(s.recent.len(), 5)
+    for i in 0..most {
+        let idx = s.recent[i]
+        if s.games[idx].last_played > 0 { out.push(idx) }
+    }
+    out
+}
+
+priv fn visible_finds(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.tab != .Install || s.install.place != .Computer || s.install.found.is_empty() { return out }
+    let (first, end) = seen(s.place, s.tall, 56.0, s.install.found.len(), 2)
+    for i in first..end { out.push(i) }
+    out
+}
+
+priv fn visible_fit(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.tab != .Install || s.install.place != .FitGirl || s.fit.screen != .Browse || s.fit.listings.is_empty() { return out }
+    let columns = if s.columns == 0 { 1 } else { s.columns }
+    let rows = (s.fit.listings.len() + columns - 1) / columns
+    let cell = fitted_width(s.wide, columns)
+    let pitch = cell * 1.5 + 74.0
+    let (first, end) = seen(s.place, s.tall, pitch, rows, 1)
+    for r in first..end {
+        for k in 0..columns {
+            let at = r * columns + k
+            if at < s.fit.listings.len() { out.push(at) }
+        }
+    }
+    out
+}
+
+priv fn nearby_indices(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.tab != .Library || s.order.is_empty() { return out }
+    let at: i64 = -1
+    for i in 0..s.order.len() {
+        if s.games[s.order[i]].id == s.selected { at = i.to_i64(); break }
+    }
+    if at < 0 { return out }
+    let last = (s.order.len() - 1).to_i64()
+    let cols = s.columns.to_i64()
+    out.push(at.to_u64())
+    if at > 0 { out.push((at - 1).to_u64()) }
+    if at < last { out.push((at + 1).to_u64()) }
+    if cols > 1 {
+        if at - cols >= 0 { out.push((at - cols).to_u64()) }
+        if at + cols <= last { out.push((at + cols).to_u64()) }
+    }
+    out
+}
+
+pub fn S.foreground_pictures(s: S) -> Vec<str> {
+    let out: Vec<str> = []
+    for idx in visible_grid(s) {
+        let id = s.games[idx].id.clone()
+        out.push("cover-$id")
+    }
+    for idx in visible_list(s) {
+        let id = s.games[idx].id.clone()
+        out.push("cover-$id")
+    }
+    if s.tab == .Page {
+        if s.game() is .Some(g) {
+            out.push("cover-${g.id}")
+            out.push("hero-${g.id}")
+        }
+    }
+    if s.tab == .Install && s.install.place == .FitGirl && s.fit.screen == .Browse {
+        for i in visible_fit(s) {
+            if i < s.fit.listings.len() { out.push(fit_cover_key(s.fit.listings[i].url)) }
+        }
+    }
+    if s.tab == .Install && s.install.place == .Computer {
+        for i in visible_finds(s) {
+            if i < s.install.found.len() { out.push("find-${s.install.found[i].path}") }
+        }
+    }
+    out
+}
+
+pub fn S.refresh_protect(mut s: S) {
+    let next = Set.new<str>()
+    for idx in visible_grid(s) {
+        let id = s.games[idx].id.clone()
+        let _ = next.insert("cover-$id")
+    }
+    for idx in visible_list(s) {
+        let id = s.games[idx].id.clone()
+        let _ = next.insert("cover-$id")
+    }
+    for idx in visible_side(s) {
+        let id = s.games[idx].id.clone()
+        let _ = next.insert(thumb_key(id))
+    }
+    for pos in nearby_indices(s) {
+        let id = s.games[s.order[pos]].id.clone()
+        let _ = next.insert("hero-$id")
+    }
+    for one in s.scenes { let _ = next.insert("hero-${one.id}") }
+    if s.command.open {
+        for one in commands(s) {
+            if !one.game.is_empty() { let _ = next.insert(thumb_key(one.game.clone())) }
+        }
+    }
+    if s.tab == .Page {
+        if s.game() is .Some(g) {
+            let _ = next.insert("cover-${g.id}")
+            let _ = next.insert("hero-${g.id}")
+        }
+        if !s.page.open.is_empty() && s.page.info is .Some(info) {
+            let limit = if info.shots.len() < THUMBS { info.shots.len() } else { THUMBS }
+            for i in 0..limit { let _ = next.insert(dc_shot_file(info.shots[i], false)) }
+            if s.page.shot < info.shots.len() { let _ = next.insert(dc_shot_file(info.shots[s.page.shot], true)) }
+        }
+    }
+    if s.tab == .Install && s.install.place == .FitGirl {
+        if s.fit.screen == .Browse {
+            for i in visible_fit(s) {
+                if i < s.fit.listings.len() { let _ = next.insert(fit_cover_key(s.fit.listings[i].url)) }
+            }
+        } else if s.fit.screen == .Detail {
+            if !s.fit.selected.is_empty() { let _ = next.insert(fit_cover_key(s.fit.selected.clone())) }
+            if s.fit.detail is .Some(d) {
+                let limit = if d.screens.len() < 16 { d.screens.len() } else { 16 }
+                for i in 0..limit { let _ = next.insert(fit_shot_key(d.screens[i])) }
+                if s.fit.shot < d.screens.len() { let _ = next.insert(fit_shot_big_key(d.screens[s.fit.shot])) }
+            }
+        }
+    }
+    if s.tab == .Install && s.install.place == .Computer {
+        for i in visible_finds(s) {
+            if i < s.install.found.len() { let _ = next.insert("find-${s.install.found[i].path}") }
+        }
+    }
+    s.protect = next
+}
+
+pub fn S.covers_pending(s: S) -> bool {
+    for key in s.pending.items_view() {
+        if key.starts_with("cover-") || key.starts_with("thumb-") { return true }
+    }
+    false
+}
+
+priv fn art_pending(s: S) -> bool {
+    for key in s.pending.items_view() {
+        if key.starts_with("cover-") || key.starts_with("thumb-") || key.starts_with("hero-") { return true }
+    }
+    false
+}
+
+priv fn S.want_hero_area(mut s: S) {
+    for pos in nearby_indices(s) {
+        let idx = s.order[pos]
+        let id = s.games[idx].id.clone()
+        let path = s.games[idx].hero.clone()
+        if !path.is_empty() { s.want("hero-$id", path, 1600, 516) }
+    }
+}
+
+priv fn S.want_thumb(mut s: S, id: str, cover: str) {
+    if cover.is_empty() { return }
+    let key = thumb_key(id.clone())
+    if s.pictures.lookup(key.clone()).is_some() || s.absent.contains(key.clone()) || s.asked.contains(key.clone()) { return }
+    if s.pending.contains("cover-$id") { return }
+    s.want(key, cover, 44, 66)
+}
+
+pub fn S.art_pump(mut s: S) {
+    let (cw, ch) = cover_pixels(s)
+    if s.cover_w != cw || s.cover_h != ch {
+        s.cover_w = cw
+        s.cover_h = ch
+        s.steam_dirty = true
+    }
+    s.refresh_protect()
+    if s.loaded {
+        for idx in visible_grid(s) {
+            let id = s.games[idx].id.clone()
+            let cover = s.games[idx].cover.clone()
+            if !cover.is_empty() { s.want_cover("cover-$id", cover, cw, ch) }
+        }
+        for idx in visible_list(s) {
+            let id = s.games[idx].id.clone()
+            let cover = s.games[idx].cover.clone()
+            if !cover.is_empty() { s.want_cover("cover-$id", cover, cw, ch) }
+        }
+        for idx in visible_side(s) {
+            let id = s.games[idx].id.clone()
+            let cover = s.games[idx].cover.clone()
+            s.want_thumb(id, cover)
+        }
+        if s.command.open {
+            for one in commands(s) {
+                if one.game.is_empty() { continue }
+                if s.game_by_id(one.game.clone()) is .Some(g) { s.want_thumb(g.id.clone(), g.cover.clone()) }
+            }
+        }
+    }
+    if s.tab == .Page {
+        if s.game() is .Some(g) {
+            if !g.hero.is_empty() { s.want("hero-${g.id}", g.hero.clone(), 1600, 516) }
+            if !g.cover.is_empty() { s.want_cover("cover-${g.id}", g.cover.clone(), cw, ch) }
+        }
+    }
+    if s.tab == .Install && s.install.place == .FitGirl && s.fit.screen == .Browse {
+        for i in visible_fit(s) {
+            if i < s.fit.covers.len() && !s.fit.covers[i].is_empty() {
+                let url = s.fit.listings[i].url.clone()
+                let path = s.fit.covers[i].clone()
+                s.want(fit_cover_key(url), path, 300, 450)
+            }
+        }
+    }
+    if s.tab == .Install && s.install.place == .Computer {
+        for i in visible_finds(s) {
+            if i < s.install.found.len() {
+                let f = s.install.found[i]
+                if !f.cover.is_empty() { s.want("find-${f.path}", f.cover.clone(), 90, 135) }
+            }
+        }
+    }
+    if !art_pending(s) { s.want_hero_area() }
+}
+
+pub fn S.detail_stale(s: S, when: u64) -> bool { s.now > 0 && dc_stale(when, s.now) }
+
+pub fn S.detail_known_missing(mut s: S, appid: str) -> bool {
+    match s.detail_missed.lookup(appid.clone()) {
+        .Some(when) => {
+            if s.now >= when && s.now - when < ART_MISS_AGE { return true }
+            let _ = s.detail_missed.remove(appid)
+            false
+        },
+        .None => false,
+    }
+}
+
+pub fn S.read_detail(mut s: S, appid: str) {
+    if s.detail_reading.contains(appid.clone()) || s.detail_known_missing(appid.clone()) { return }
+    let _ = s.detail_reading.insert(appid.clone())
+    s.ask(.Details { appid: appid.clone(), online: s.settings.online_art, refresh: false, retry: false })
+}
+
+pub fn S.refresh_detail(mut s: S, appid: str) {
+    if !s.settings.online_art || s.detail_fetching.contains(appid.clone()) || s.detail_known_missing(appid.clone()) { return }
+    let _ = s.detail_fetching.insert(appid.clone())
+    s.ask(.Details { appid: appid.clone(), online: true, refresh: true, retry: false })
+}
+
+pub fn S.retry_detail(mut s: S, appid: str) {
+    if !s.settings.online_art || s.detail_fetching.contains(appid.clone()) { return }
+    let _ = s.detail_fetching.insert(appid.clone())
+    s.ask(.Details { appid: appid.clone(), online: true, refresh: true, retry: true })
+}
+
+pub fn S.steam_ok(mut s: S) {
+    s.steam_misses = 0
+    s.steam_retry_at = 0
+    s.steam_retry_step = 0
+}
+
+pub fn S.steam_failed(mut s: S) {
+    if s.steam_misses < STEAM_MISS_MAX { s.steam_misses += 1 }
+    if s.steam_misses >= STEAM_MISS_MAX && s.steam_retry_at == 0 {
+        let wait = if s.steam_retry_step == 0 { RETRY_FIRST } else if s.steam_retry_step == 1 { RETRY_SECOND } else { RETRY_LATER }
+        s.steam_retry_at = s.mono + wait
+        if s.steam_retry_step < 2 { s.steam_retry_step += 1 }
+    }
+}
+
+pub fn S.take_warmed(mut s: S, key: str, ok: bool, online: bool) {
+    let _ = s.warm_active.remove(key);
+    if online {
+        if ok {
+            s.steam_ok()
+        } else {
+            let _ = s.warmed.remove(key);
+            let _ = s.warm_sig.remove(key);
+            if s.settings.online_art { s.steam_failed() }
+        }
+    }
 }
 
 pub fn S.say(mut s: S, text: str, bad: bool) {
@@ -244,6 +737,8 @@ pub fn S.sort(mut s: S) {
     let kept = false
     for i in s.order { if s.games[i].id == s.selected { kept = true } }
     if !kept && !s.order.is_empty() { s.selected = s.games[s.order[0]].id.clone() }
+    s.art_dirty = true
+    s.steam_dirty = true
     s.want_hero()
 }
 
@@ -256,11 +751,12 @@ pub fn S.want_hero(mut s: S) {
 const SCENES: u64 = 3
 
 priv fn S.show_scene(mut s: S, g: Game) {
-    if g.hero.is_empty() {
+    let key = "hero-${g.id}"
+    if g.hero.is_empty() || s.absent.contains(key) {
         s.scenes = []
         return
     }
-    let .Some(image) = s.pictures.lookup("hero-${g.id}") else { return }
+    let .Some(image) = s.pictures.lookup(key) else { return }
     if image.is_none() {
         s.scenes = []
         return
@@ -278,42 +774,208 @@ pub fn S.take_games(mut s: S, move games: Vec<Game>) {
     s.recent = shelf(s.games, "", false, "recent")
     s.collect()
     s.sort()
-    let small = s.games.len() > 100
-    for i in s.order.clone() {
-        let g = s.games[i].clone()
-        s.want("cover-${g.id}", g.cover, if small { 150 } else { 300 }, if small { 225 } else { 450 })
-    }
-    s.hunt()
+    s.art_dirty = true
+    s.steam_dirty = true
     s.rate()
 }
 
-pub fn S.hunt(mut s: S) {
-    if !s.settings.online_art { return }
-    for i in s.order.clone() {
-        let g = s.games[i].clone()
-        if !g.cover.is_empty() && !g.hero.is_empty() { continue }
-        let asked = s.hunted.lookup(g.id) ?? ArtFields {}
-        let want = ArtFields { cover: g.cover.is_empty() && !asked.cover, hero: g.hero.is_empty() && !asked.hero }
+priv fn S.hunt_one(mut s: S) -> bool {
+    if !s.settings.online_art { return false }
+    for j in 0..s.order.len() {
+        let i = s.order[j]
+        let has_cover = !s.games[i].cover.is_empty()
+        let has_hero = !s.games[i].hero.is_empty()
+        if has_cover && has_hero { continue }
+        let id = s.games[i].id.clone()
+        let asked = s.hunted.lookup(id.clone()) ?? ArtFields {}
+        let want = ArtFields { cover: !has_cover && !asked.cover, hero: !has_hero && !asked.hero }
         if !want.cover && !want.hero { continue }
-        s.hunted.insert(g.id.clone(), ArtFields { cover: asked.cover || want.cover, hero: asked.hero || want.hero })
-        s.ask(.Hunt { id: g.id.clone(), title: g.title.clone(), appid: g.appid.clone(), want })
+        s.hunted.insert(id.clone(), ArtFields { cover: asked.cover || want.cover, hero: asked.hero || want.hero })
+        let title = s.games[i].title.clone()
+        let appid = s.games[i].appid.clone()
+        s.ask(.Hunt { id, title, appid, want, online: true })
+        s.hunt_active += 1
+        return true
+    }
+    false
+}
+
+pub fn S.hunt(mut s: S) {
+    if !s.settings.online_art || s.hunt_active + s.warm_active.len() >= ART_BACKGROUND { return }
+    let _ = s.hunt_one()
+}
+
+priv fn S.steam_order(s: S) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let seen = Set.new<str>()
+    let first: i64 = -1
+    if !s.page.open.is_empty() {
+        for i in 0..s.games.len() {
+            if s.games[i].id == s.page.open && !proton_id(s.games[i].appid).is_empty() {
+                let appid = proton_id(s.games[i].appid)
+                let _ = seen.insert(appid)
+                out.push(i)
+                first = i.to_i64()
+                break
+            }
+        }
+    }
+    for i in s.recent {
+        if i.to_i64() == first { continue }
+        let appid = proton_id(s.games[i].appid)
+        if appid.is_empty() { continue }
+        if seen.insert(appid) { out.push(i) }
+    }
+    out
+}
+
+priv fn large_appids(s: S) -> Set<str> {
+    let out = Set.new<str>()
+    let n: u64 = 0
+    for i in s.recent {
+        let appid = proton_id(s.games[i].appid)
+        if appid.is_empty() { continue }
+        if out.insert(appid) { n += 1 }
+        if n >= LARGE_SHOT_GAMES { break }
+    }
+    out
+}
+
+priv fn page_waiting_shots(s: S) -> bool {
+    if s.tab != .Page || s.page.open.is_empty() { return false }
+    let .Some(info) = s.page.info else { return false }
+    for i in 0..info.shots.len() {
+        if i >= THUMBS { break }
+        let key = dc_shot_file(info.shots[i], false)
+        if s.asked.contains(key.clone()) && s.pictures.lookup(key).is_none() && !s.absent.contains(dc_shot_file(info.shots[i], false)) { return true }
+    }
+    if s.page.shot < info.shots.len() {
+        let key = dc_shot_file(info.shots[s.page.shot], true)
+        if s.asked.contains(key.clone()) && s.pictures.lookup(key).is_none() { return true }
+    }
+    false
+}
+
+priv fn S.warm_game(mut s: S, appid: str, move shots: Vec<str>, large_ok: bool, when: u64) -> bool {
+    if s.warm_active.contains(appid) { return false }
+    let _ = s.warmed.insert(appid.clone())
+    s.warm_sig.insert(appid.clone(), when * 2u64 + if large_ok { 1u64 } else { 0u64 })
+    if shots.is_empty() { return false }
+    let large = if large_ok { shots[0].clone() } else { "" }
+    let _ = s.warm_active.insert(appid.clone())
+    s.ask(.WarmShots { key: appid.clone(), names: move shots, large, online: s.settings.online_art })
+    true
+}
+
+pub fn S.steam_pump(mut s: S) {
+    if s.steam_retry_at > 0 && s.mono >= s.steam_retry_at {
+        s.steam_retry_at = 0
+        s.steam_misses = 0
+    }
+    if !s.loaded || s.covers_pending() { return }
+    let online = s.settings.online_art
+    let waiting_retry = online && s.steam_retry_at > 0
+    let network_busy = s.detail_fetching.len() + s.warm_active.len() + s.hunt_active
+    let used_misses = s.steam_misses + network_busy
+    let fail_left = if online && !waiting_retry && used_misses < STEAM_MISS_MAX { STEAM_MISS_MAX - used_misses } else { 0 }
+    let allowed = online && fail_left > 0 && !page_waiting_shots(s)
+    let order = s.steam_order()
+    let bg_details = s.detail_reading.len() + s.detail_fetching.len()
+    let detail_left = if bg_details < DETAIL_BACKGROUND { DETAIL_BACKGROUND - bg_details } else { 0 }
+    let busy_art = s.hunt_active + s.warm_active.len()
+    let art_left = if busy_art < ART_BACKGROUND { ART_BACKGROUND - busy_art } else { 0 }
+    let failures = fail_left
+    if allowed && art_left > 0 && s.hunt_active == 0 {
+        let before = s.hunt_active
+        s.hunt()
+        if s.hunt_active > before {
+            art_left -= 1
+            failures -= 1
+        }
+    }
+    let large = large_appids(s)
+    for idx in order {
+        let appid = proton_id(s.games[idx].appid)
+        if appid.is_empty() { continue }
+        if !s.detail_loaded.contains(appid.clone()) {
+            if !s.detail_reading.contains(appid.clone()) && detail_left > 0 {
+                s.read_detail(appid)
+                detail_left -= 1
+            }
+            continue
+        }
+        if s.detail_known_missing(appid.clone()) { continue }
+        let has_note = false
+        let when: u64 = 0
+        if s.details.get_view_str(appid.clone()) is .Some(note) {
+            has_note = true
+            when = note.when
+        }
+        if online {
+            if !allowed { continue }
+            let stale = has_note && s.detail_stale(when)
+            if (!has_note || stale) && !s.detail_fetching.contains(appid.clone()) && detail_left > 0 && failures > 0 {
+                s.refresh_detail(appid.clone())
+                detail_left -= 1
+                failures -= 1
+            }
+            if !has_note || s.detail_fetching.contains(appid.clone()) { continue }
+        } else if !has_note {
+            continue
+        }
+        if art_left == 0 { continue }
+        if online && failures == 0 { continue }
+        let large_ok = large.contains(appid.clone())
+        let sig = when * 2u64 + if large_ok { 1u64 } else { 0u64 }
+        if s.warm_active.contains(appid.clone()) { continue }
+        if s.warmed.contains(appid.clone()) {
+            if s.warm_sig.lookup(appid.clone()) is .Some(old) && old == sig { continue }
+        }
+        let shots: Vec<str> = []
+        if s.details.get_view_str(appid.clone()) is .Some(note) {
+            for name in note.info.shots { shots.push(name.clone()) }
+        }
+        if s.warm_game(appid, move shots, large_ok, when) {
+            art_left -= 1
+            if online { failures -= 1 }
+        }
     }
 }
 
 pub fn S.dress(mut s: S, id: str, cover: str, hero: str, appid: str) {
-    if cover.is_empty() && hero.is_empty() { return }
     let i = 0
     while i < s.games.len() && s.games[i].id != id { i += 1 }
     if i < s.games.len() {
-        let art = if s.games[i].cover.is_empty() { cover.clone() } else { "" }
-        let wide = if s.games[i].hero.is_empty() { hero.clone() } else { "" }
-        if art.is_empty() && wide.is_empty() { return }
-        if !art.is_empty() { s.games[i].cover = art.clone() }
-        if !wide.is_empty() { s.games[i].hero = wide.clone() }
-        s.games[i].appid = appid.clone()
+        let art = if !cover.is_empty() && s.games[i].cover.is_empty() { cover.clone() } else { "" }
+        let wide = if !hero.is_empty() && s.games[i].hero.is_empty() { hero.clone() } else { "" }
+        let new_appid = !appid.is_empty() && s.games[i].appid.is_empty()
+        if art.is_empty() && wide.is_empty() && !new_appid {
+            s.want_hero()
+            return
+        }
+        if !art.is_empty() {
+            s.games[i].cover = art.clone()
+            let _ = s.absent.remove("cover-$id")
+            let _ = s.asked.remove("cover-$id")
+            let _ = s.cover_at.remove("cover-$id")
+            let _ = s.absent.remove(thumb_key(id))
+            let _ = s.asked.remove(thumb_key(id))
+        }
+        if !wide.is_empty() {
+            s.games[i].hero = wide.clone()
+            let _ = s.absent.remove("hero-$id")
+            let _ = s.asked.remove("hero-$id")
+        }
+        if new_appid { s.games[i].appid = appid.clone() }
         s.rate()
-        s.tool(.Quiet { why: "The artwork couldn't be saved" }, ["engine", "art", id.clone(), art.clone(), wide.clone(), appid.clone()])
-        s.want("cover-$id", art, 300, 450)
+        let saved_appid = if new_appid { appid.clone() } else { "" }
+        s.tool(.Quiet { why: "The artwork couldn't be saved" }, ["engine", "art", id.clone(), art.clone(), wide.clone(), saved_appid])
+        if !art.is_empty() {
+            let (w, h) = cover_pixels(s)
+            s.want_cover("cover-$id", art, w, h)
+        }
+        s.art_dirty = true
+        s.steam_dirty = true
     }
     s.want_hero()
 }
@@ -322,4 +984,547 @@ pub fn S.keep_settings(mut s: S) { s.settings_dirty = true }
 
 pub fn S.flush_settings(mut s: S, saves: std.sync.Channel<Settings>) {
     if s.settings_dirty && saves.try_send(s.settings.clone()) is .Ok(_) { s.settings_dirty = false }
+}
+
+priv fn test_image() -> ui.ImageId {
+    let .Some(slot) = ui.ExternalSlot.new(1) else { return ui.ImageId.none() }
+    ui.ImageId.external(slot)
+}
+
+priv fn sample_game(id: str, appid: str, last: u64) -> Game {
+    Game { id: id.clone(), title: id.clone(), path: "/g/$id", prefix: "", favorite: false, last_played: last, play_seconds: 0, cover: "/c/$id.jpg", hero: "/h/$id.jpg", source: "", appid: appid.clone() }
+}
+
+priv fn sample_note(appid: str) -> DcInfo {
+    DcInfo { id: appid.clone(), shots: ["$appid/a", "$appid/b"], genres: "Action", reviews: "96% positive from 10 reviews", about: "Old text", developer: "Dev", publisher: "Dev" }
+}
+
+test "cover decode size stays fixed while the window is dragged" {
+    let s = S { loaded: true, games: [sample_game("g0", "", 10)], order: [0], recent: [0], selected: "g0", tall: 842.0, beside: false }
+    s.games[0].hero = ""
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    let first = cover_pixels(s)
+    s.art_pump()
+    let id = test_image()
+    let _ = s.pending.remove("cover-g0")
+    s.put_picture("cover-g0", id)
+    s.out = []
+    s.wide = 1800.0
+    s.columns = 11
+    s.art_pump()
+    assert cover_pixels(s) == first && s.pictures.lookup("cover-g0") == .Some(id)
+    assert s.out.is_empty()
+    s.settings.cover_size = "large"
+    s.columns = columns_for(s.wide, cover_width(s.settings.cover_size))
+    s.art_pump()
+    assert s.pictures.lookup("cover-g0") == .Some(id)
+    let asked_large = false
+    let (lw, lh) = cover_pixels(s)
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, w, h, .. } && key == "cover-g0" { asked_large = w == lw && h == lh && w > first.0 }
+    }
+    assert asked_large && s.pending.contains("cover-g0")
+}
+
+test "cover decode size follows the drawn size and display scale" {
+    let s = S { loaded: true, games: [sample_game("g0", "", 10)], order: [0], recent: [0], selected: "g0" }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.settings.cover_size = "medium"
+    s.wide = 1022.0
+    s.columns = 6
+    s.display_scale = 1.0
+    let (w1, h1) = cover_pixels(s)
+    assert w1 == 160 && h1 == 240
+    s.wide = 1030.0
+    assert cover_pixels(s) == (w1, h1)
+    s.display_scale = 1.5
+    let (w15, h15) = cover_pixels(s)
+    assert w15 == 240 && h15 == 360
+    s.display_scale = 2.0
+    let (w2, h2) = cover_pixels(s)
+    assert w2 == 320 && h2 == 480
+    s.settings.big_screen = true
+    let (wb, hb) = cover_pixels(s)
+    assert wb == 480 && hb == 720
+    s.settings.big_screen = false
+    s.settings.cover_size = "large"
+    s.wide = 804.0
+    s.columns = 3
+    s.display_scale = 1.0
+    let (ws, hs) = cover_pixels(s)
+    assert ws == 240 && hs == 360
+    s.display_scale = 2.0
+    s.settings.big_screen = true
+    let (wm, hm) = cover_pixels(s)
+    assert wm == 960 && hm == 1440
+}
+
+test "repeated Steam IDs are prepared once" {
+    let games: Vec<Game> = []
+    for i in 0..20u64 {
+        let appid = if i == 4 || i == 18 { "2379780" } else { "${i + 1}" }
+        games.push(sample_game("g$i", appid, 100 - i))
+    }
+    let s = S { loaded: true, games: move games, selected: "g0", now: 100_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.now = 100_000
+    s.recent = shelf(s.games, "", false, "recent")
+    s.order = s.recent.clone()
+    for i in 0..20u64 {
+        let appid = proton_id(s.games[i].appid)
+        if !s.detail_loaded.contains(appid.clone()) {
+            s.details.insert(appid.clone(), DetailNote { info: sample_note(appid.clone()), when: 99_000 })
+            let _ = s.detail_loaded.insert(appid)
+        }
+    }
+    let asked: Map<str, u64> = Map.new()
+    let total = 0u64
+    for _ in 0..80u64 {
+        s.out = []
+        s.steam_pump()
+        let reqs = std.mem.take(mut s.out)
+        if reqs.is_empty() { break }
+        for req in reqs {
+            if req is .WarmShots { key, .. } {
+                let count = asked.lookup(key.clone()) ?? 0u64
+                asked.insert(key.clone(), count + 1u64)
+                total += 1
+                s.take_warmed(key, true, true)
+            } else { assert false }
+        }
+    }
+    assert total == 19u64 && asked.lookup("2379780") is .Some(1u64)
+    s.out = []
+    s.steam_pump()
+    assert s.out.is_empty()
+}
+
+test "a missing Steam game does not hold up the next game" {
+    let games: Vec<Game> = [sample_game("g0", "999999999", 20), sample_game("g1", "7", 10)]
+    let s = S { loaded: true, games: move games, order: [0, 1], recent: [0, 1], selected: "g0", now: 100_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.now = 100_000
+    s.mono = 5_000_000_000
+    s.details.insert("7", DetailNote { info: sample_note("7"), when: 99_000 })
+    let _ = s.detail_loaded.insert("7")
+    page_answer(mut s, .Details { appid: "999999999", refresh: true }, false, "", "not-on-steam")
+    assert s.steam_misses == 0 && s.steam_retry_at == 0
+    s.out = []
+    s.steam_pump()
+    let details_again = false
+    let warmed = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Details { appid, .. } && appid == "999999999" { details_again = true }
+        if req is .WarmShots { key, .. } && key == "7" { warmed = true }
+    }
+    assert !details_again && warmed
+}
+
+test "protected pictures never lose space to the picture budget" {
+    let games: Vec<Game> = []
+    let order: Vec<u64> = []
+    for i in 0..300u64 {
+        let id = "g$i"
+        games.push(Game { id: id.clone(), title: id.clone(), path: "/g/$id", prefix: "", favorite: false, last_played: 1000 - i, play_seconds: 0, cover: "/c/$id.jpg", hero: "", source: "", appid: "" })
+        order.push(i)
+    }
+    let s = S { loaded: true, games: move games, order: move order, selected: "g0", tall: 200000.0 }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.art_pump()
+    let keys: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } { keys.push(key.clone()) }
+    }
+    assert keys.len() == 300
+    let id = test_image()
+    for key in keys {
+        let _ = s.pending.remove(key.clone())
+        s.put_picture(key, id)
+    }
+    assert s.pictures.len() == 300 && s.dropped.len() == 0
+    for _ in 0..3 {
+        s.out = []
+        s.art_pump()
+        s.steam_pump()
+        assert s.out.is_empty() && s.pictures.len() == 300 && s.dropped.len() == 0
+    }
+}
+
+test "only visible covers are asked for in a large library" {
+    let games: Vec<Game> = []
+    for i in 0..300u64 { games.push(sample_game("g$i", "", 1000 - i)) }
+    let s = S { loaded: false, games: move games }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.take_games(s.games.clone())
+    s.art_pump()
+    let pictures: u64 = 0
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } && key.starts_with("cover-") { pictures += 1 }
+    }
+    assert pictures > 0 && pictures < 100
+}
+
+test "a scrolled list asks for its visible covers and keeps the sidebar small" {
+    let games: Vec<Game> = []
+    for i in 0..300u64 { games.push(sample_game("g$i", "", 1000 - i)) }
+    let s = S { loaded: false, games: move games }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.take_games(s.games.clone())
+    s.view = "list"
+    s.place = 0.0
+    s.art_pump()
+    let first_covers: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } && key.starts_with("cover-") { first_covers.push(key.clone()) }
+    }
+    assert first_covers.len() > 0 && first_covers.len() < 60
+    assert first_covers.contains("cover-g0")
+    let top = library_top(s) + TABLE_HEAD + 200.0 * LIST_ROW
+    s.place = top
+    s.art_pump()
+    let later: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } && key.starts_with("cover-") { later.push(key.clone()) }
+    }
+    assert later.contains("cover-g199") && later.contains("cover-g200")
+    assert !later.contains("cover-g0") && later.len() < 60
+    let side = visible_side(s)
+    assert side.len() <= 5
+}
+
+test "a page keeps its own cover and wide picture loaded" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", tab: .Page }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.page = PageState { open: "g0", appid: "7" }
+    s.art_pump()
+    let keys: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } { keys.push(key.clone()) }
+    }
+    assert keys.contains("cover-g0") && keys.contains("hero-g0")
+}
+
+test "decoded pictures stay under a fixed limit and give back evicted images" {
+    let s = S {}
+    let id = test_image()
+    for i in 0..300u64 { s.put_picture("p$i", id) }
+    assert s.pictures.len() == PICTURE_LIMIT && s.picture_keys.len() == PICTURE_LIMIT
+    assert s.pictures.lookup("p0").is_none() && s.pictures.lookup("p299").is_some()
+    assert s.dropped.len() == 300 - PICTURE_LIMIT
+}
+
+test "wide pictures are capped by the decoded picture budget" {
+    let s = S {}
+    let id = test_image()
+    for i in 0..100u64 { s.put_picture("hero-$i", id) }
+    assert s.picture_keys.len() <= 15 && s.pictures.lookup("hero-0").is_none() && s.pictures.lookup("hero-99").is_some()
+    assert s.dropped.len() >= 85
+}
+
+test "the selected wide picture is pinned while the cache turns over" {
+    let s = S { loaded: true, games: [sample_game("g0", "", 10)], order: [0], recent: [0], selected: "g0" }
+    let id = test_image()
+    s.put_picture("hero-g0", id)
+    for i in 0..300u64 { s.put_picture("p$i", id) }
+    assert s.pictures.lookup("hero-g0").is_some()
+    assert s.pictures.len() == PICTURE_LIMIT
+}
+
+test "neighbouring wide pictures load before a key press" {
+    let games: Vec<Game> = [sample_game("g0", "", 4), sample_game("g1", "", 3), sample_game("g2", "", 2), sample_game("g3", "", 1)]
+    let s = S { loaded: true, games: move games, order: [0, 1, 2, 3], recent: [0, 1, 2, 3], selected: "g0", columns: 2 }
+    for i in 0..4u64 { s.games[i].cover = "" }
+    s.settings.online_art = false
+    s.art_pump()
+    let keys: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } { keys.push(key.clone()) }
+    }
+    assert keys.contains("hero-g0") && keys.contains("hero-g1") && keys.contains("hero-g2") && !keys.contains("hero-g3")
+}
+
+test "pressing Try again asks Steam for a game with a saved miss" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", tab: .Page, now: 1_000_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    let _ = s.detail_missed.insert("7", 999_000)
+    s.page = PageState { open: "g0", appid: "7", failed: true, missing: true }
+    page_update(mut s, .Refresh)
+    let asked = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Details { appid, refresh, .. } && appid == "7" && refresh { asked = true }
+    }
+    assert asked
+}
+
+test "failed details replies pause the shared queue after retries" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", tab: .Page, now: 1_000_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.mono = 5_000_000_000
+    s.page = PageState { open: "g0", appid: "7", waiting: true }
+    for _ in 0..3 {
+        let _ = s.detail_fetching.insert("7")
+        page_answer(mut s, .Details { appid: "7", refresh: true }, false, "", "")
+    }
+    assert s.steam_misses == 3 && s.steam_retry_at == s.mono + RETRY_FIRST
+    assert s.page.failed && !s.page.missing && !s.page.waiting
+}
+
+test "saved details show at once and refresh in the background" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", tab: .Page, now: 1_000_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.details.insert("7", DetailNote { info: sample_note("7"), when: 10 })
+    s.detail_loaded.insert("7")
+    page_open(mut s)
+    assert s.page.info is .Some(info) && info.about == "Old text" && !s.page.waiting && !s.page.failed
+    let refreshing = false
+    let small: u64 = 0
+    for req in std.mem.take(mut s.out) {
+        if req is .Details { appid, refresh, .. } && appid == "7" && refresh { refreshing = true }
+        if req is .Shot { large, .. } && !large { small += 1 }
+    }
+    assert refreshing && small == 2
+    let body = "{\"response\":{\"store_items\":[{\"appid\":7,\"success\":1,\"basic_info\":{\"short_description\":\"New text\"}}]}}"
+    page_answer(mut s, .Details { appid: "7", refresh: true }, true, dc_keep_text(1_000_000, body), "")
+    assert s.page.info is .Some(info) && info.about == "New text" && !s.page.waiting
+    assert s.details.lookup("7") is .Some(note) && note.when == 1_000_000
+}
+
+test "prefetch reads recent games first and warms the first twelve large" {
+    let games: Vec<Game> = []
+    for i in 0..15u64 { games.push(sample_game("g$i", "${i + 1}", 100 - i)) }
+    let s = S { loaded: true, games: move games }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.now = 100_000
+    s.recent = shelf(s.games, "", false, "recent")
+    s.order = s.recent.clone()
+    s.selected = s.games[s.order[0]].id.clone()
+    for i in 0..15u64 {
+        let appid = "${i + 1}"
+        s.details.insert(appid.clone(), DetailNote { info: sample_note(appid), when: 99_000 })
+        let _ = s.detail_loaded.insert(appid)
+    }
+    let seen: Vec<str> = []
+    let large: Vec<bool> = []
+    for _ in 0..40 {
+        s.out = []
+        s.steam_pump()
+        let reqs = std.mem.take(mut s.out)
+        if reqs.is_empty() { break }
+        for req in reqs {
+            if req is .WarmShots { key, large: name, .. } {
+                seen.push(key.clone())
+                large.push(!name.is_empty())
+                let _ = s.warm_active.remove(key)
+            }
+        }
+    }
+    assert seen.len() == 15 && seen[0] == "1" && seen[14] == "15"
+    assert large[0] && large[11] && !large[12]
+}
+
+test "an opened game jumps ahead of the prefetch queue" {
+    let games: Vec<Game> = [sample_game("g0", "1", 30), sample_game("g1", "2", 20), sample_game("g2", "3", 10)]
+    let s = S { loaded: true, games: move games, order: [0, 1, 2], recent: [0, 1, 2], selected: "g0", page: PageState { open: "g2", appid: "3" } }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.now = 100_000
+    for i in 1..4u64 {
+        let appid = "$i"
+        s.details.insert(appid.clone(), DetailNote { info: sample_note(appid), when: 99_000 })
+        let _ = s.detail_loaded.insert(appid)
+    }
+    s.steam_pump()
+    let first = ""
+    for req in std.mem.take(mut s.out) {
+        if req is .WarmShots { key, .. } && first.is_empty() { first = key.clone() }
+    }
+    assert first == "3"
+}
+
+test "a failed warm request is not asked again" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0" }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.now = 100_000
+    s.details.insert("7", DetailNote { info: sample_note("7"), when: 99_000 })
+    s.detail_loaded.insert("7")
+    s.steam_pump()
+    let asked: u64 = 0
+    for req in std.mem.take(mut s.out) {
+        if req is .WarmShots { key, .. } {
+            asked += 1
+            let _ = s.warm_active.remove(key)
+        }
+    }
+    assert asked == 1
+    s.steam_pump()
+    assert s.out.is_empty()
+}
+
+test "Steam prefetch sends nothing while Covers and details from Steam is off" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0" }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.now = 100_000
+    s.art_pump()
+    s.steam_pump()
+    let local: u64 = 0
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { local += 1 }
+        else { assert false }
+    }
+    assert local > 0
+}
+
+test "prefetch retries after quiet waits that grow and resets on success" {
+    let s = S {}
+    s.mono = 1_000_000_000_000
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at == s.mono + RETRY_FIRST
+    s.steam_pump()
+    assert s.steam_retry_at == s.mono + RETRY_FIRST
+    s.mono = s.steam_retry_at
+    s.steam_pump()
+    assert s.steam_retry_at == 0 && s.steam_misses == 0
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at == s.mono + RETRY_SECOND
+    s.mono = s.steam_retry_at
+    s.steam_pump()
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at == s.mono + RETRY_LATER
+    s.mono = s.steam_retry_at
+    s.steam_pump()
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at == s.mono + RETRY_LATER
+    s.steam_ok()
+    assert s.steam_retry_at == 0 && s.steam_misses == 0 && s.steam_retry_step == 0
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at == s.mono + RETRY_FIRST
+}
+
+test "opening a game or pressing retry asks at once while prefetch waits" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", tab: .Page, now: 3_000_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.mono = 5_000_000_000
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at > 0
+    s.details.insert("7", DetailNote { info: sample_note("7"), when: 10 })
+    let _ = s.detail_loaded.insert("7")
+    page_open(mut s)
+    assert s.page.info is .Some(info) && info.about == "Old text"
+    let asked = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Details { appid, online, refresh, .. } && appid == "7" && online && refresh { asked = true }
+    }
+    assert asked
+    let body = "{\"response\":{\"store_items\":[{\"appid\":7,\"success\":1,\"basic_info\":{\"short_description\":\"New text\"}}]}}"
+    page_answer(mut s, .Details { appid: "7", refresh: true }, true, dc_keep_text(3_000_000, body), "")
+    assert s.page.info is .Some(info) && info.about == "New text"
+    assert s.steam_retry_at == 0 && s.steam_misses == 0 && s.steam_retry_step == 0
+    s.mono = 6_000_000_000
+    for _ in 0..3 { s.steam_failed() }
+    assert s.steam_retry_at > 0
+    s.out = []
+    page_update(mut s, .Refresh)
+    let retried = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Details { appid, refresh, .. } && appid == "7" && refresh { retried = true }
+    }
+    assert retried
+}
+
+test "Steam off still loads saved details and screenshots from disk" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", now: 3_000_000 }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.steam_pump()
+    let asked_read = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Details { appid, online, refresh, .. } && appid == "7" && !online && !refresh { asked_read = true }
+        else { assert false }
+    }
+    assert asked_read
+    let body = "{\"response\":{\"store_items\":[{\"appid\":7,\"success\":1,\"basic_info\":{\"short_description\":\"Old text\"},\"screenshots\":{\"all_ages_screenshots\":[{\"filename\":\"steam/apps/7/a.jpg\"},{\"filename\":\"steam/apps/7/b.jpg\"}]}}]}}"
+    page_answer(mut s, .Details { appid: "7", refresh: false }, true, dc_keep_text(1000, body), "")
+    assert s.details.lookup("7") is .Some(note) && note.info.about == "Old text" && note.info.shots.len() == 2
+    s.steam_pump()
+    let warmed = false
+    for req in std.mem.take(mut s.out) {
+        if req is .WarmShots { key, online, .. } && key == "7" && !online {
+            warmed = true
+            let _ = s.warm_active.remove(key)
+        } else { assert false }
+    }
+    assert warmed
+    s.tab = .Page
+    page_open(mut s)
+    let small: u64 = 0
+    let large: u64 = 0
+    for req in std.mem.take(mut s.out) {
+        if req is .Shot { large: big, online, .. } {
+            assert !online
+            if big { large += 1 } else { small += 1 }
+        } else { assert false }
+    }
+    assert small == 2 && large == 1
+}
+
+test "turning Steam on starts the queue and a refused request never counts as failure" {
+    let s = S { loaded: true, games: [sample_game("g0", "7", 10)], order: [0], recent: [0], selected: "g0", now: 3_000_000 }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.details.insert("7", DetailNote { info: sample_note("7"), when: 2_999_000 })
+    let _ = s.detail_loaded.insert("7")
+    s.steam_pump()
+    let offline = false
+    for req in std.mem.take(mut s.out) {
+        if req is .WarmShots { key, online, .. } && key == "7" && !online {
+            offline = true
+            let _ = s.warm_active.remove(key)
+        } else { assert false }
+    }
+    assert offline
+    s.take_warmed("7", false, false)
+    assert s.steam_misses == 0 && s.steam_retry_at == 0 && s.warmed.contains("7")
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .Flag { name: "online_art" }, mut cmds)
+    assert s.settings.online_art && !s.warmed.contains("7") && s.steam_dirty
+    s.out = []
+    s.steam_pump()
+    let online = false
+    for req in std.mem.take(mut s.out) {
+        if req is .WarmShots { key, online: live, .. } && key == "7" && live {
+            online = true
+            let _ = s.warm_active.remove(key)
+        }
+    }
+    assert online
+}
+
+test "artwork keeps a Steam ID the player changed" {
+    let game = Game { id: "g0", title: "g0", path: "/g/g0", prefix: "", favorite: false, last_played: 10, play_seconds: 0, cover: "", hero: "", source: "", appid: "123" }
+    let s = S { loaded: true, games: [game], order: [0], selected: "g0" }
+    s.settings.online_art = false
+    s.dress("g0", "steam-cover", "steam-hero", "999")
+    assert s.games[0].appid == "123" && s.games[0].cover == "steam-cover" && s.games[0].hero == "steam-hero"
+    let saved = false
+    for req in std.mem.take(mut s.out) {
+        if req is .Tool { args, .. } && args[0] == "engine" && args[1] == "art" {
+            saved = args[5].is_empty()
+        }
+    }
+    assert saved
 }

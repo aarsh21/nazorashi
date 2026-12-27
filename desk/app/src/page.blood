@@ -14,7 +14,7 @@ const COVER_OVER: f32 = 92.0
 const COVER_RING: f32 = 4.0
 
 pub enum PageMsg { Refresh, Rate, Ratings, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
-pub enum PageTag { Opened, Details { appid: str }, Manage { tag: ManageTag } }
+pub enum PageTag { Opened, Details { appid: str, refresh: bool }, Manage { tag: ManageTag } }
 
 pub struct PageState {
     pub open: str = ""
@@ -22,20 +22,15 @@ pub struct PageState {
     pub info: Option<DcInfo> = .None
     pub waiting: bool = false
     pub failed: bool = false
+    pub missing: bool = false
     pub shot: u64 = 0
     pub manage: ManageState = ManageState {}
 }
 
-priv fn page_load(mut s: S) {
-    s.page.failed = false
-    s.page.waiting = true
-    s.ask(.Details { appid: s.page.appid.clone(), online: s.settings.online_art })
-}
-
 priv fn page_shot(mut s: S, name: str, large: bool) {
     let key = dc_shot_file(name, large)
-    if s.asked.contains(key) { return }
-    let _ = s.asked.insert(key)
+    if s.asked.contains(key.clone()) { return }
+    let _ = s.asked.insert(key.clone())
     s.ask(.Shot { name: name.clone(), large, online: s.settings.online_art })
 }
 
@@ -52,7 +47,18 @@ priv fn page_show(mut s: S, at: u64) {
     let shots = page_shots(s)
     if at >= shots.len() { return }
     s.page.shot = at
-    page_shot(mut s, shots[at], true)
+    page_shot(mut s, shots[at].clone(), true)
+}
+
+priv fn page_show_info(mut s: S, info: DcInfo) {
+    s.page.info = .Some(info.clone())
+    s.page.waiting = false
+    s.page.failed = false
+    s.page.missing = false
+    let limit = if info.shots.len() < THUMBS { info.shots.len() } else { THUMBS }
+    for i in 0..limit { page_shot(mut s, info.shots[i].clone(), false) }
+    if s.page.shot >= limit { s.page.shot = 0 }
+    if limit > 0 { page_show(mut s, s.page.shot) }
 }
 
 pub fn page_open(mut s: S) {
@@ -61,12 +67,41 @@ pub fn page_open(mut s: S) {
     s.check_rating(g)
     if (std.num.parse_u64(g.appid) ?? 0) == 0 { return }
     s.page.appid = g.appid.clone()
-    page_load(mut s)
+    s.page.failed = false
+    s.page.missing = false
+    if s.details.lookup(g.appid.clone()) is .Some(note) {
+        page_show_info(mut s, note.info.clone())
+        if s.detail_stale(note.when) { s.refresh_detail(g.appid.clone()) }
+    } else if s.detail_known_missing(g.appid.clone()) {
+        s.page.waiting = false
+        s.page.failed = true
+        s.page.missing = true
+    } else {
+        s.page.waiting = true
+        s.read_detail(g.appid.clone())
+    }
+}
+
+priv fn page_retry(mut s: S) {
+    let appid = s.page.appid.clone()
+    s.page.failed = false
+    s.page.missing = false
+    if s.details.lookup(appid.clone()) is .Some(note) {
+        page_show_info(mut s, note.info)
+        s.refresh_detail(appid)
+    } else if s.settings.online_art {
+        s.page.waiting = true
+        s.retry_detail(appid)
+    } else {
+        s.page.waiting = false
+        s.page.failed = true
+        s.page.missing = s.detail_known_missing(appid)
+    }
 }
 
 pub fn page_update(mut s: S, move msg: PageMsg) {
     match move msg {
-        .Refresh => if !s.page.waiting && !s.page.appid.is_empty() { page_load(mut s) },
+        .Refresh => if !s.page.waiting && !s.page.appid.is_empty() { page_retry(mut s) },
         .Rate => if s.game() is .Some(g) { s.check_rating(g) },
         .Ratings => if s.game() is .Some(g) && !proton_id(g.appid).is_empty() {
             s.ask(.Open { tag: .Page { tag: .Opened }, args: ["xdg-open", "https://www.protondb.com/app/${proton_id(g.appid)}"] })
@@ -82,23 +117,67 @@ pub fn page_update(mut s: S, move msg: PageMsg) {
     }
 }
 
+priv fn page_detail(mut s: S, appid: str, refresh: bool, ok: bool, out: str, wrong: str) {
+    let missing = wrong == DETAIL_MISSING
+    if refresh {
+        let _ = s.detail_fetching.remove(appid.clone())
+        if missing {
+            let _ = s.detail_missed.insert(appid.clone(), s.now)
+        } else if ok {
+            s.steam_ok()
+            let _ = s.detail_missed.remove(appid.clone())
+        } else if s.settings.online_art {
+            s.steam_failed()
+        }
+    } else {
+        let _ = s.detail_reading.remove(appid.clone())
+        if missing { let _ = s.detail_missed.insert(appid.clone(), s.now) }
+    }
+    let _ = s.detail_loaded.insert(appid.clone())
+    let (when, info) = dc_kept(out, appid)
+    if info is .Some(found) {
+        let keep = match s.details.lookup(appid.clone()) {
+            .Some(old) => when >= old.when,
+            .None => true,
+        }
+        if keep { s.details.insert(appid.clone(), DetailNote { info: found.clone(), when }) }
+    }
+    if s.tab != .Page || s.page.appid != appid { return }
+    if s.details.lookup(appid.clone()) is .Some(note) {
+        page_show_info(mut s, note.info)
+        if !refresh && !missing && s.detail_stale(note.when) { s.refresh_detail(appid) }
+        return
+    }
+    if refresh {
+        s.page.waiting = false
+        if missing || s.settings.online_art {
+            s.page.failed = true
+            s.page.missing = missing
+        }
+    } else if s.settings.online_art {
+        if missing {
+            s.page.waiting = false
+            s.page.failed = true
+            s.page.missing = true
+        } else {
+            let was = s.detail_fetching.contains(appid.clone())
+            s.refresh_detail(appid.clone())
+            if !s.detail_fetching.contains(appid.clone()) && !was {
+                s.page.waiting = false
+                s.page.failed = true
+                s.page.missing = s.detail_known_missing(appid)
+            }
+        }
+    } else {
+        s.page.waiting = false
+    }
+}
+
 pub fn page_answer(mut s: S, move tag: PageTag, ok: bool, out: str, wrong: str) {
     match move tag {
         .Opened => if !ok { s.say("ProtonDB couldn't be opened", true) },
         .Manage { tag } => manage_answer(mut s, move tag, ok, out, wrong),
-        .Details { appid } => {
-            if s.tab != .Page || s.page.appid != appid { return }
-            s.page.waiting = false
-            let (_, info) = dc_kept(out, appid)
-            if !ok || info.is_none() {
-                s.page.failed = s.settings.online_art
-                return
-            }
-            s.page.info = move info
-            let .Some(known) = s.page.info.clone() else { return }
-            for i in 0..known.shots.len() { if i < THUMBS { page_shot(mut s, known.shots[i], false) } }
-            page_show(mut s, 0)
-        },
+        .Details { appid, refresh } => page_detail(mut s, appid, refresh, ok, out, wrong),
     }
 }
 

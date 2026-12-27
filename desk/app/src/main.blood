@@ -183,6 +183,7 @@ priv fn shell(s: S, bell: i32, mut sh: ui.app.Shell<Win, Msg>) {
     if s.tray.bus.waiting() { sh.every("tray", std.time.millis(16), .Pump) }
     if s.discord.raw >= 0 { sh.fd(s.discord.raw, .Pump) }
     if s.discord.deadline > 0 { sh.at("discord", s.discord.deadline, .Pump) }
+    if s.steam_retry_at > 0 { sh.at("steam-retry", s.steam_retry_at, .Pump) }
     sh.fd(bell, .Pump)
     pad_watch(s.pad, mut sh)
     for raw in s.ears { sh.fd(raw, .Pump) }
@@ -199,7 +200,7 @@ priv fn slow(req: Req) -> bool {
 priv fn want_bare_picture(mut s: S, dir: str) needs { std.sys.Fs } {
     if !s.is_bare() { return }
     let key = s.bare_picture()
-    if s.asked.contains(key) || s.pictures.lookup(key).is_some() { return }
+    if s.asked.contains(key.clone()) || s.pictures.lookup(key.clone()).is_some() || s.absent.contains(key.clone()) { return }
     let path = "$dir/pictures/$key.jpg"
     if !((try std.sys.Fs.exists(path)).ok() ?? false) { s.pictures.insert(key.clone(), ui.ImageId.none()) }
     else if s.calm_known { s.want(key, path, PICTURE_WIDE.to_u32(), PICTURE_TALL.to_u32()) }
@@ -208,6 +209,9 @@ priv fn want_bare_picture(mut s: S, dir: str) needs { std.sys.Fs } {
 priv fn open_state(dir: str) -> S needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let s = S {}
     s.zone = (try std.sys.Clock.zone_offset(std.sys.Clock.wall())).ok() ?? 0
+    s.now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+    s.day = local_day(s.now, s.zone)
+    s.mono = std.sys.Clock.now()
     s.install.home = std.sys.Env.var("HOME") ?? ""
     fit_init(mut s)
     s.settings = parse_settings(read_note("${data_dir()}/settings.json"))
@@ -227,6 +231,24 @@ priv fn open_state(dir: str) -> S needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     s
 }
 
+priv fn release_dropped(mut s: S, mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
+    for id in std.mem.take(mut s.dropped) {
+        let _ = r.with_window(.Main, { mut sh => sh.release_image(id) })
+    }
+}
+
+priv fn drain_done(mut s: S, mut r: ui.app.Runner<Win, Msg>, done: std.sync.Channel<Rep>) -> bool needs { ui.WindowHost } {
+    let fresh = false
+    loop {
+        let got = done.try_recv()
+        let .Ok(rep) = move got else { break }
+        take(mut s, mut r, move rep)
+        fresh = true
+        release_dropped(mut s, mut r)
+    }
+    fresh
+}
+
 priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui.WindowHost } {
     match move rep {
         .Playing { id, title, started } => {
@@ -234,27 +256,75 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
             if started > 0 { s.playing.push(Activity { id, title, started }) }
         },
         .Picture { key, w, h, pixels } => {
+            let cover = key.starts_with("cover-")
+            let _ = s.pending.remove(key.clone())
+            s.art_dirty = true
+            s.steam_dirty = true
             if w == 0 {
-                if key.starts_with("shot-") { let _ = s.asked.remove(key) }
-                if key.starts_with("hero-") || key.starts_with("empty-") { s.pictures.insert(key.clone(), ui.ImageId.none()) }
-                s.want_hero()
-                return
+                if key.starts_with("shot-") {
+                    let _ = s.asked.remove(key.clone())
+                    return
+                }
+                if key.starts_with("empty-") { s.pictures.insert(key.clone(), ui.ImageId.none()) }
+                if key.starts_with("hero-") { s.mark_absent(key.clone()) }
+                if key.starts_with("hero-") {
+                    s.want_hero()
+                    return
+                }
+            } else {
+                if !cover && s.pictures.lookup(key.clone()).is_some() { return }
+                let id = ui.ImageId.none()
+                let _ = r.with_window(.Main, { mut sh => id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()) })
+                if id.is_none() {
+                    let _ = s.asked.remove(key.clone())
+                    return
+                }
+                let bytes = w.to_u64() * h.to_u64() * 4u64
+                s.put_picture_sized(key.clone(), id, bytes)
+                release_dropped(mut s, mut r)
+                if key.starts_with("hero-") {
+                    s.want_hero()
+                    return
+                }
             }
-            let id = ui.ImageId.none()
-            let _ = r.with_window(.Main, { mut sh => id = sh.upload_image(pixels.view_of(), w.to_u64(), h.to_u64()) })
-            if !id.is_none() { s.pictures.insert(key.clone(), id) }
-            if key.starts_with("hero-") { s.want_hero() }
         },
-        .Said { tag, ok, out, wrong } => answer(mut s, move tag, ok, out, wrong),
-        .Art { id, cover, hero, appid } => s.dress(id, cover, hero, appid),
-        .Ratings { online, all } => s.take_ratings(online, move all),
+        .Said { tag, ok, out, wrong } => {
+            answer(mut s, move tag, ok, out, wrong)
+            s.steam_dirty = true
+            s.art_dirty = true
+        },
+        .Art { id, cover, hero, appid, failed } => {
+            if s.hunt_active > 0 { s.hunt_active -= 1 }
+            if failed {
+                let _ = s.hunted.remove(id.clone())
+                if s.settings.online_art { s.steam_failed() }
+            } else {
+                s.steam_ok()
+            }
+            s.art_dirty = true
+            s.steam_dirty = true
+            s.dress(id, cover, hero, appid)
+        },
+        .Warmed { key, ok, online } => {
+            s.take_warmed(key, ok, online)
+            s.steam_dirty = true
+        },
+        .Ratings { online, all } => {
+            s.take_ratings(online, move all)
+        },
         .Calm { on } => {
             s.calm = on
             s.calm_known = true
         },
-        .Saved { ok } => if !ok { s.say("Your settings couldn't be saved", true) },
-        .FitProgress { token, progress } => fit_progress(mut s, token, progress),
-        .FitDone { token, code, out, wrong } => fit_done(mut s, token, code, out, wrong),
+        .Saved { ok } => {
+            if !ok { s.say("Your settings couldn't be saved", true) }
+        },
+        .FitProgress { token, progress } => {
+            fit_progress(mut s, token, progress)
+        },
+        .FitDone { token, code, out, wrong } => {
+            fit_done(mut s, token, code, out, wrong)
+        },
     }
 }
 
@@ -342,7 +412,48 @@ fn fit_window(mut s: S, w: f32, h: f32) -> bool {
     true
 }
 
-priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, saves: std.sync.Channel<Settings>, done: std.sync.Channel<Rep>) -> u8
+priv fn far_lane(req: Req, limit: u64) -> bool {
+    if req is .Hunt { .. } || req is .WarmShots { .. } { return true }
+    limit > 0 && (req is .Shot { .. } || req is .Details { refresh: true, .. })
+}
+
+priv fn tidy_art(mut s: S, art: std.sync.Channel<Req>) -> Vec<Req> {
+    let kept: Vec<Req> = []
+    loop {
+        let got = art.try_recv()
+        let .Ok(req) = move got else { break }
+        if req is .Picture { key, path, w, h } {
+            if s.protect.contains(key.clone()) || key.starts_with("empty-") {
+                kept.push(.Picture { key: key.clone(), path: path.clone(), w, h })
+            } else {
+                s.cancel_picture(key.clone())
+            }
+        } else {
+            kept.push(req.clone())
+        }
+    }
+    kept
+}
+
+priv fn order_pictures(s: S, mut pics: Vec<Req>) -> Vec<Req> {
+    let out: Vec<Req> = []
+    for key in s.foreground_pictures() {
+        let at: i64 = -1
+        for i in 0..pics.len() {
+            if pics[i] is .Picture { key: have, .. } && have == key {
+                at = i.to_i64()
+                break
+            }
+        }
+        if at >= 0 {
+            if (try pics.remove(at.to_u64())).ok() is .Some(one) { out.push(one) }
+        }
+    }
+    for req in pics { out.push(req.clone()) }
+    out
+}
+
+priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, art: std.sync.Channel<Req>, far: std.sync.Channel<Req>, long: std.sync.Channel<Req>, fit: std.sync.Channel<Req>, saves: std.sync.Channel<Settings>, done: std.sync.Channel<Rep>) -> u8
     needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.EpollSys, std.os.Libc } {
     let address = std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=${std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""}/bus"
     let tray = Tray {}
@@ -374,19 +485,27 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             fresh = true
         }
         hush_bell(bell)
-        loop {
-            let got = done.try_recv()
-            let .Ok(rep) = move got else { break }
-            take(mut s, mut r, move rep)
-            fresh = true
-        }
+        s.now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+        s.day = local_day(s.now, s.zone)
+        s.mono = std.sys.Clock.now()
+        if drain_done(mut s, mut r, done) { fresh = true }
         let before = (s.tray.owned, s.tray.registered, s.discord.status)
         tray_step(mut s)
         discord_step(mut s)
         if before != (s.tray.owned, s.tray.registered, s.discord.status) { fresh = true }
         if s.prefs.leave { r.request_quit() }
         if r.window(.Main) is .Some(info) {
-            if fit_window(mut s, info.w, info.h) { fresh = true }
+            if fit_window(mut s, info.w, info.h) {
+                fresh = true
+                s.art_dirty = true
+                s.steam_dirty = true
+            }
+            let display = if info.scale > 0.0 { info.scale } else { 1.0 }
+            if display != s.display_scale {
+                s.display_scale = display
+                s.art_dirty = true
+                s.steam_dirty = true
+            }
             for press in s.pad.presses(info.focused, std.sys.Clock.now()) {
                 pad_press(mut s, mut r, press)
                 fresh = true
@@ -397,6 +516,8 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             s.scale = scale
             let _ = r.with_window(.Main, { mut sh => let _ = sh.set_ui_scale(scale) })
             fresh = true
+            s.art_dirty = true
+            s.steam_dirty = true
         }
         if !s.copy.is_empty() {
             let text = std.mem.replace(mut s.copy, "")
@@ -408,7 +529,6 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             fresh = true
         }
         if r.window(.Main) is .Some(info) { voice.step(mut s, mut r, info.w, info.h, info.focused) }
-        s.day = local_day((std.sys.Clock.wall().ns / 1000000000).to_u64(), s.zone)
         let hot = survey(mut r)
         if hot.held != s.held || hot.focused != s.focused {
             s.held = hot.held
@@ -424,16 +544,47 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
             s.composing = typed
             fresh = true
         }
+        let was_place = s.place
         s.place = scroll_place(mut r, screen_id(s))
         s.list_place = 0.0
+        if s.place != was_place { s.art_dirty = true }
         let near = ((s.place / 100.0).to_i64(), (s.list_place / LINE).to_i64())
         if near != shown {
             shown = near
             fresh = true
         }
         want_bare_picture(mut s, dir)
+        if s.steam_retry_at > 0 && s.mono >= s.steam_retry_at { s.steam_dirty = true }
+        if s.art_dirty {
+            s.art_dirty = false
+            s.art_pump()
+        }
+        if s.steam_dirty {
+            s.steam_dirty = false
+            s.steam_pump()
+        }
+        release_dropped(mut s, mut r)
+        let queued = tidy_art(mut s, art)
+        let leaving = std.mem.take(mut s.out)
+        let pics: Vec<Req> = []
+        let others: Vec<Req> = []
+        for req in leaving {
+            if req is .Picture { key, .. } {
+                if s.protect.contains(key.clone()) || key.starts_with("empty-") {
+                    pics.push(req.clone())
+                } else {
+                    s.cancel_picture(key.clone())
+                }
+            } else {
+                others.push(req.clone())
+            }
+        }
+        for req in queued { pics.push(req.clone()) }
+        for req in order_pictures(s, mut pics) {
+            let _ = art.try_send(req.clone())
+        }
         s.flush_settings(saves)
-        for req in std.mem.take(mut s.out) {
+        for req in others {
             if req is .Open { tag: .Settings { tag: .Reopened }, .. } { s.tray.bus.close() }
             if req is .FitSave { text } {
                 take(mut s, mut r, fit_save_work(data_dir(), text))
@@ -443,7 +594,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, far: std.sync.
                 fresh = true
             } else if req is .FitJob { .. } || req is .FitFiles { .. } {
                 let _ = fit.try_send(req.clone())
-            } else if req is .Hunt { .. } || (req is .Shot { .. } && speed_limit(s.settings.download_limit) > 0) {
+            } else if far_lane(req, speed_limit(s.settings.download_limit)) {
                 let _ = far.try_send(req.clone())
             } else if slow(req) { let _ = long.try_send(req.clone()) } else { let _ = quick.try_send(req.clone()) }
         }
@@ -469,22 +620,27 @@ pub fn main() -> u8 {
         let home = data_dir()
         let cache = cache_dir()
         let quick = std.sync.Channel.new<Req>(0)
+        let art = std.sync.Channel.new<Req>(0)
         let long = std.sync.Channel.new<Req>(0)
         let far = std.sync.Channel.new<Req>(0)
         let fit = std.sync.Channel.new<Req>(0)
         let saves = std.sync.Channel.new<Settings>(0)
         let done = std.sync.Channel.new<Rep>(0)
         let bell = open_bell()
+        let curl = curl_program()
         let code = scope {
             let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, quick, done, bell) }) }
-            crew.push_linear(fork { work_apart(dir, home, cache, long, done, bell) })
-            for _ in 0..ART_LANES { crew.push_linear(fork { work(dir, home, cache, far, done, bell) }) }
-            crew.push_linear(fork { work(dir, home, cache, fit, done, bell) })
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, curl.clone(), quick, done, bell) }) }
+            for _ in 0..4 { crew.push_linear(fork { work(dir, home, cache, curl.clone(), art, done, bell) }) }
+            crew.push_linear(fork { work_apart(dir, home, cache, curl.clone(), long, done, bell) })
+            for _ in 0..ART_LANES { crew.push_linear(fork { work(dir, home, cache, curl.clone(), far, done, bell) }) }
+            crew.push_linear(fork { work(dir, home, cache, curl.clone(), fit, done, bell) })
             crew.push_linear(fork { save_settings(home, saves, done, bell) })
-            let code = window(dir, bell, quick, far, long, fit, saves, done)
+            let code = window(dir, bell, quick, art, far, long, fit, saves, done)
             std.sync.Channel.close(saves)
             std.sync.Channel.close(quick)
+            while art.try_recv() is .Ok(_) {}
+            std.sync.Channel.close(art)
             std.sync.Channel.close(long)
             std.sync.Channel.close(fit)
             while far.try_recv() is .Ok(_) {}
@@ -493,6 +649,7 @@ pub fn main() -> u8 {
             code
         }
         std.sync.Channel.release(move quick)
+        std.sync.Channel.release(move art)
         std.sync.Channel.release(move long)
         std.sync.Channel.release(move far)
         std.sync.Channel.release(move fit)
@@ -501,4 +658,110 @@ pub fn main() -> u8 {
         if bell >= 0 { std.os.close_quiet(std.os.from_raw(bell)) }
         code
     }
+}
+
+test "a small cover is kept and a late reply is reconsidered" {
+    provide { ui.WindowHost, std.sys.Clock.Live } {
+        let r = ui.app.Runner.open_headless<Win, Msg>()
+        defer r.close()
+        let game = Game { id: "g0", title: "g0", path: "/g/g0", prefix: "", favorite: false, last_played: 10, play_seconds: 0, cover: "/c/g0.jpg", source: "", appid: "" }
+        let s = S { loaded: true, games: [game], order: [0], recent: [0], selected: "g0", tall: 842.0, beside: false }
+        let more = r.next(mut s, { _s, mut sh =>
+            sh.window_with(.Main, "Covers", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 860.0 } }, capacity: 128 })
+        }, { _w, _s, mut _v => }, { mut _s, move _msg, mut _cmds => })
+        assert more && r.is_open(.Main)
+        s.settings.online_art = false
+        s.settings.proton_ratings = false
+        s.out = []
+        s.art_pump()
+        assert s.pending.contains("cover-g0")
+        let pixels: Vec<u8> = []
+        for _ in 0..100u64 * 150u64 * 4u64 { pixels.push(200) }
+        take(mut s, mut r, Rep.Picture { key: "cover-g0", w: 100, h: 150, pixels })
+        assert !s.pending.contains("cover-g0") && s.pictures.lookup("cover-g0").is_some()
+        s.settings.cover_size = "large"
+        let _ = fit_window(mut s, 1280.0, 860.0)
+        s.out = []
+        s.art_pump()
+        assert s.pending.contains("cover-g0")
+        s.settings.cover_size = "small"
+        let _ = fit_window(mut s, 1280.0, 860.0)
+        s.out = []
+        s.art_pump()
+        let wide: Vec<u8> = []
+        for _ in 0..196u64 * 294u64 * 4u64 { wide.push(210) }
+        take(mut s, mut r, Rep.Picture { key: "cover-g0", w: 196, h: 294, pixels: wide })
+        assert !s.pending.contains("cover-g0") && s.pictures.lookup("cover-g0").is_some()
+        s.out = []
+        s.art_pump()
+        let asked = false
+        for req in std.mem.take(mut s.out) {
+            if req is .Picture { key, w, h, .. } && key == "cover-g0" { asked = w == 160 && h == 240 }
+        }
+        assert asked && s.pending.contains("cover-g0") && s.pictures.lookup("cover-g0").is_some()
+    }
+}
+
+test "a reply of any kind asks for a redraw" {
+    provide { ui.WindowHost, std.sys.Clock.Live } {
+        let r = ui.app.Runner.open_headless<Win, Msg>()
+        defer r.close()
+        let s = S { loaded: true }
+        let done = std.sync.Channel.new<Rep>(8)
+        let _ = done.try_send(Rep.Said { tag: Tag.List, ok: true, out: "[]", wrong: "" })
+        assert drain_done(mut s, mut r, done)
+        std.sync.Channel.release(move done)
+    }
+}
+
+priv fn list_at_200() -> S {
+    let games: Vec<Game> = []
+    for i in 0..300u64 {
+        games.push(Game { id: "g$i", title: "g$i", path: "/g/g$i", prefix: "", favorite: false, last_played: 1000 - i, play_seconds: 0, cover: "/c/g$i.jpg", source: "", appid: "" })
+    }
+    let s = S { loaded: true, games: move games }
+    s.settings.online_art = false
+    s.settings.proton_ratings = false
+    s.view = "list"
+    for i in 0..300u64 { s.order.push(i) }
+    s.selected = "g0"
+    s.place = library_top(s) + TABLE_HEAD + 100.0 * LIST_ROW
+    s.refresh_protect()
+    s
+}
+
+test "queued covers for scrolled-past rows give way to the visible list" {
+    let s = list_at_200()
+    assert s.protect.contains("cover-g100")
+    let art = std.sync.Channel.new<Req>(8)
+    let _ = s.pending.insert("cover-g0")
+    let _ = s.asked.insert("cover-g0")
+    let _ = s.pending.insert("cover-g100")
+    let _ = s.asked.insert("cover-g100")
+    let _ = art.try_send(Req.Picture { key: "cover-g0", path: "/c/g0.jpg", w: 160, h: 240 })
+    let _ = art.try_send(Req.Picture { key: "cover-g100", path: "/c/g100.jpg", w: 160, h: 240 })
+    let kept = tidy_art(mut s, art)
+    assert kept.len() == 1
+    assert kept[0] is .Picture { key, .. } && key == "cover-g100"
+    assert !s.pending.contains("cover-g0") && !s.asked.contains("cover-g0")
+    assert s.pending.contains("cover-g100") && s.asked.contains("cover-g100")
+    let pics: Vec<Req> = [
+        Req.Picture { key: "thumb-g0", path: "/c/g0.jpg", w: 44, h: 66 },
+        Req.Picture { key: "cover-g100", path: "/c/g100.jpg", w: 160, h: 240 },
+    ]
+    let ordered = order_pictures(s, mut pics)
+    assert ordered[0] is .Picture { key, .. } && key == "cover-g100"
+    std.sync.Channel.release(move art)
+}
+
+test "a list scrolled far down asks for the covers in view first" {
+    let s = list_at_200()
+    s.out = []
+    s.art_pump()
+    let keys: Vec<str> = []
+    for req in std.mem.take(mut s.out) {
+        if req is .Picture { key, .. } { keys.push(key.clone()) }
+    }
+    assert keys.contains("cover-g100") && !keys.contains("cover-g0")
+    assert keys.len() < 80
 }

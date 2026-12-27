@@ -25,7 +25,48 @@ pub fn cache_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     "$folder/steam"
 }
 
+pub const DETAIL_MISSING: str = "not-on-steam"
+
 pub fn read_note(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "" }
+
+priv fn discard(path: str) needs { std.sys.Fs } {
+    let _gone: Result<(), std.sys.IoError> = try { std.sys.Fs.remove(path)? }
+}
+
+priv fn said_status(said: str) -> u16 {
+    let code = last_line(said)
+    if code.len() != 3 { return 0u16 }
+    for i in 0..3 { if !std.text.is_ascii_digit(code.byte(i)) { return 0u16 } }
+    (std.num.parse_u64(code) ?? 0).to_u16()
+}
+
+priv fn said_body(said: str) -> str {
+    let trimmed = said.trim()
+    let code = last_line(said)
+    if trimmed.len() <= code.len() { return "" }
+    trimmed[0..trimmed.len() - code.len()].trim().clone()
+}
+
+pub fn curl_program() -> str needs { std.sys.Env, std.sys.Fs } {
+    std.sys.which("curl", std.sys.WhichMode.BinaryOnly) ?? "curl"
+}
+
+pub fn curl_connection_failed(code: u8) -> bool {
+    match code {
+        5u8 | 6u8 | 7u8 | 8u8 | 16u8 | 18u8 | 28u8 | 35u8 | 52u8 | 55u8 | 56u8 | 60u8 | 92u8 | 93u8 | 97u8 => true,
+        _ => false,
+    }
+}
+
+pub fn miss_recent(cache: str, name: str, now: u64) -> bool needs { std.sys.Fs } {
+    let last = std.num.parse_u64(read_note("$cache/$name").trim()) ?? 0
+    last <= now && now - last < ART_MISS_AGE
+}
+
+pub fn write_miss(cache: str, name: str, now: u64) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(cache)
+    let _ = try std.sys.write_text("$cache/$name", "$now")
+}
 
 priv fn desktop_says(key: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("gsettings")
@@ -141,28 +182,69 @@ priv fn open(move tag: Tag, args: Vec<str>) -> Rep needs { std.sys.Process } {
     .Said { tag: move tag, ok, out: "", wrong: "" }
 }
 
-priv fn details(cache: str, appid: str, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+priv fn details(home: str, cache: str, curl: str, appid: str, online: bool, refresh: bool, retry: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let tag: Tag = Tag.Page { tag: PageTag.Details { appid: appid.clone(), refresh: refresh } }
     let path = "$cache/details-$appid.json"
     let kept = read_note(path)
     let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
     let (when, info) = dc_kept(kept, appid)
-    if info.is_some() && (!online || !dc_stale(when, now)) { return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: true, out: kept, wrong: "" } }
-    if !online { return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: false, out: "", wrong: "" } }
-    let cmd = std.sys.command("curl")
-    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--compressed", "--connect-timeout", "8", "--max-time", "20", "--max-filesize", "4194304", "--", dc_details_url(appid)] { std.sys.arg(mut cmd, a) }
+    let missed = miss_recent(cache, "miss-details-$appid", now)
+    if !refresh || !online {
+        if info.is_none() && missed {
+            return .Said { tag: move tag, ok: false, out: kept, wrong: DETAIL_MISSING }
+        }
+        return .Said { tag: move tag, ok: info.is_some(), out: kept, wrong: "" }
+    }
+    if !retry {
+        if info.is_some() && !dc_stale(when, now) {
+            return .Said { tag: move tag, ok: true, out: kept, wrong: "" }
+        }
+        if missed {
+            return .Said { tag: move tag, ok: false, out: kept, wrong: DETAIL_MISSING }
+        }
+    }
+    let cmd = std.sys.command(curl.clone())
+    for a in ["-q", "--proto", "=https", "--globoff", "--silent", "--compressed", "--connect-timeout", "8", "--max-filesize", "4194304", "--write-out", r#"\n%{http_code}"#] { std.sys.arg(mut cmd, a) }
+    for a in art_pace(home) { std.sys.arg(mut cmd, a) }
+    for a in ["--", dc_details_url(appid)] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Null
     let got = (try std.sys.Process.run_status(cmd)).ok()
     if move got is .Some(said) {
-        let fresh = dc_keep_text(now, said.stdout)
-        let (_, known) = dc_kept(fresh, appid)
-        if known.is_some() {
-            let _ = try std.sys.Fs.make_dir_all(cache)
-            let _ = try std.sys.write_text(path, fresh)
-            return .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: true, out: fresh, wrong: "" }
+        let status = said_status(said.stdout)
+        if said.status is std.sys.Exit.Code { code } && code != 0u8 {
+            if status == 404u16 || status == 410u16 {
+                write_miss(cache, "miss-details-$appid", now)
+                return .Said { tag: move tag, ok: false, out: kept, wrong: DETAIL_MISSING }
+            }
+            return .Said { tag: move tag, ok: false, out: kept, wrong: "" }
         }
+        if status == 404u16 || status == 410u16 {
+            write_miss(cache, "miss-details-$appid", now)
+            return .Said { tag: move tag, ok: false, out: kept, wrong: DETAIL_MISSING }
+        }
+        if status != 200u16 {
+            return .Said { tag: move tag, ok: false, out: kept, wrong: "" }
+        }
+        let body = said_body(said.stdout)
+        let parsed: Result<Option<DcInfo>, std.json.Bad> = try { dc_parse(body.clone(), appid)? }
+        match move parsed {
+            .Err(_) => return .Said { tag: move tag, ok: false, out: kept, wrong: "" },
+            .Ok(.None) => {
+                write_miss(cache, "miss-details-$appid", now)
+                return .Said { tag: move tag, ok: false, out: kept, wrong: DETAIL_MISSING }
+            },
+            .Ok(.Some(_)) => {}
+        }
+        let fresh = dc_keep_text(now, body)
+        let made: Result<(), std.sys.IoError> = try { std.sys.Fs.make_dir_all(cache)? }
+        if made.is_err() { return .Said { tag: move tag, ok: false, out: kept, wrong: "" } }
+        let wrote: Result<(), std.sys.IoError> = try { std.sys.Fs.write_atomic(path, std.bytes.of_str(fresh.clone()))? }
+        if wrote.is_err() { return .Said { tag: move tag, ok: false, out: kept, wrong: "" } }
+        discard("$cache/miss-details-$appid")
+        return .Said { tag: move tag, ok: true, out: fresh, wrong: "" }
     }
-    .Said { tag: .Page { tag: .Details { appid: appid.clone() } }, ok: info.is_some(), out: kept, wrong: "" }
+    .Said { tag: move tag, ok: false, out: kept, wrong: "" }
 }
 
 pub fn art_pace(home: str) -> Vec<str> needs { std.sys.Fs } {
@@ -170,25 +252,77 @@ pub fn art_pace(home: str) -> Vec<str> needs { std.sys.Fs } {
     if limit == 0 { ["--max-time", "30"] } else { ["--max-time", "120", "--limit-rate", "${limit / ART_LANES}"] }
 }
 
-priv fn shot(home: str, cache: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs } {
+@derive(Copy, Eq)
+enum FetchKind { Got, Missed, Lost }
+
+priv fn fetch_shot(home: str, cache: str, curl: str, name: str, large: bool, online: bool) -> FetchKind needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let key = dc_shot_file(name, large)
+    let path = "$cache/$key"
+    if (try std.sys.Fs.exists(path)).ok() ?? false { return .Got }
+    if !online { return .Missed }
+    let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+    if miss_recent(cache, "miss-$key", now) { return .Missed }
+    let _ = try std.sys.Fs.make_dir_all(cache)
+    let stamp = std.sys.Clock.wall().ns
+    let part = "$path.part-${std.enc.hex_32(std.hash.blake3("$path-$stamp-$home"))}"
+    let cmd = std.sys.command(curl.clone())
+    for a in ["-q", "--proto", "=https", "--globoff", "--silent", "--connect-timeout", "8", "--max-filesize", "4194304", "--remove-on-error", "--write-out", r#"\n%{http_code}"#] { std.sys.arg(mut cmd, a) }
+    for a in art_pace(home) { std.sys.arg(mut cmd, a) }
+    for a in ["--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
+    cmd.stdout = std.sys.Stream.Capture
+    cmd.stderr = std.sys.Stream.Null
+    let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return .Lost }
+    let status = said_status(said.stdout)
+    if said.status is std.sys.Exit.Code { code } {
+        if code != 0u8 {
+            discard(part.clone())
+            if status == 404u16 || status == 410u16 {
+                write_miss(cache, "miss-$key", now)
+                return .Missed
+            }
+            if curl_connection_failed(code) { return .Lost }
+            return .Missed
+        }
+        if status == 404u16 || status == 410u16 {
+            discard(part.clone())
+            write_miss(cache, "miss-$key", now)
+            return .Missed
+        }
+        if status == 429u16 || (status >= 500u16 && status < 600u16) {
+            discard(part.clone())
+            return .Lost
+        }
+        if status < 200u16 || status >= 300u16 {
+            discard(part.clone())
+            return .Missed
+        }
+        if (try std.sys.Fs.rename(part.clone(), path)).is_ok() { return .Got }
+        discard(part)
+        return .Missed
+    }
+    .Lost
+}
+
+priv fn shot(home: str, cache: str, curl: str, name: str, large: bool, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let key = dc_shot_file(name, large)
     let path = "$cache/$key"
     let w: u32 = if large { 1280 } else { 320 }
     let h: u32 = if large { 720 } else { 180 }
     let had = picture(key, path, w, h)
-    if !online || (had is .Picture { w: got, .. } && got > 0) { return had }
-    let _ = try std.sys.Fs.make_dir_all(cache)
-    let part = "$path.part"
-    let cmd = std.sys.command("curl")
-    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--connect-timeout", "8", "--max-filesize", "4194304", "--remove-on-error"] { std.sys.arg(mut cmd, a) }
-    for a in art_pace(home) { std.sys.arg(mut cmd, a) }
-    for a in ["--output", part.clone(), "--", dc_shot_url(name, large)] { std.sys.arg(mut cmd, a) }
-    cmd.stdout = std.sys.Stream.Null
-    cmd.stderr = std.sys.Stream.Null
-    let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return had }
-    if !(said.status is std.sys.Exit.Code { code } && code == 0) { return had }
-    if (try std.sys.Fs.rename(part, path)).is_err() { return had }
-    picture(key, path, w, h)
+    if had is .Picture { w: got, .. } && got > 0 { return had }
+    if !online { return had }
+    if fetch_shot(home, cache, curl, name, large, online) is .Got { return picture(key, path, w, h) }
+    had
+}
+
+priv fn warm_shots(home: str, cache: str, curl: str, names: Vec<str>, large: str, online: bool) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    for name in names {
+        if fetch_shot(home, cache, curl, name, false, online) is .Lost { return false }
+    }
+    if !large.is_empty() {
+        if fetch_shot(home, cache, curl, large, true, online) is .Lost { return false }
+    }
+    true
 }
 
 pub fn open_bell() -> i32 needs { std.os.EpollSys } {
@@ -205,7 +339,7 @@ pub fn report(move rep: Rep, outbox: std.sync.Channel<Rep>, bell: i32) needs { s
     let _ = try std.os.EpollSys.eventfd_write(bell, std.os.EventFdBuf { value: 1 }, 8)
 }
 
-priv fn perform(dir: str, home: str, cache: str, move req: Req, outbox: std.sync.Channel<Rep>, bell: i32) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
+priv fn perform(dir: str, home: str, cache: str, curl: str, move req: Req, outbox: std.sync.Channel<Rep>, bell: i32) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
     match move req {
         .FitFiles { tag, source, stop } => fit_files_work(dir, home, move tag, source, stop),
         .FitJob { token, source, folder, progress, stop, options, expect, resume } => fit_job_work(dir, home, token, move source, move folder, move progress, move stop, move options, move expect, resume, outbox, bell),
@@ -224,11 +358,12 @@ priv fn perform(dir: str, home: str, cache: str, move req: Req, outbox: std.sync
             args[10] = shelter(home, hero)
             tool(dir, move tag, args, outbox, bell)
         },
-        .Details { appid, online } => details(cache, appid, online),
-        .Shot { name, large, online } => shot(home, cache, name, large, online),
+        .Details { appid, online, refresh, retry } => details(home, cache, curl, appid, online, refresh, retry),
+        .Shot { name, large, online } => shot(home, cache, curl, name, large, online),
+        .WarmShots { key, names, large, online } => Rep.Warmed { key: move key, ok: warm_shots(home, cache, curl, names, large, online), online },
         .Ratings { appids, online } => ratings(cache, appids, online),
         .Calm => Rep.Calm { on: desktop_says("enable-animations") == "false" },
-        .Hunt { id, title, appid, want } => hunt(home, cache, id, title, appid, want),
+        .Hunt { id, title, appid, want, online } => hunt_with(home, cache, curl, id, title, appid, want, online),
     }
 }
 
@@ -240,24 +375,24 @@ pub fn save_settings(home: str, saves: std.sync.Channel<Settings>, done: std.syn
     }
 }
 
-priv fn work_once(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
+priv fn work_once(dir: str, home: str, cache: str, curl: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
     let req = inbox.recv() catch { std.sync.ChannelClosed {} => return false }
-    report(perform(dir, home, cache, move req, outbox, bell), outbox, bell)
+    report(perform(dir, home, cache, curl, move req, outbox, bell), outbox, bell)
     true
 }
 
-pub fn work(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
-    while work_once(dir, home, cache, inbox, outbox, bell) {}
+pub fn work(dir: str, home: str, cache: str, curl: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys } {
+    while work_once(dir, home, cache, curl, inbox, outbox, bell) {}
 }
 
-pub fn work_apart(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys, std.tasks.Tasks } {
+pub fn work_apart(dir: str, home: str, cache: str, curl: str, inbox: std.sync.Channel<Req>, outbox: std.sync.Channel<Rep>, bell: i32) -> () needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.EpollSys, std.tasks.Tasks } {
     let claimed = std.sync.Channel.new<Req>(0)
     scope {
         let crew = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         loop {
             let req = inbox.recv() catch { std.sync.ChannelClosed {} => break }
             let _ = claimed.try_send(move req)
-            crew.push_linear(fork { let _ = work_once(dir, home, cache, claimed, outbox, bell) })
+            crew.push_linear(fork { let _ = work_once(dir, home, cache, curl, claimed, outbox, bell) })
         }
         Vec.drain_with(move crew) { move one => one.join_ok() }
     }
@@ -267,6 +402,17 @@ pub fn work_apart(dir: str, home: str, cache: str, inbox: std.sync.Channel<Req>,
 test "a game the player stopped is not a failure" {
     assert went_well(["engine", "play", "g1"], 0) && went_well(["engine", "play", "g1"], STOPPED_CODE)
     assert !went_well(["engine", "play", "g1"], 1) && !went_well(["engine", "install", "setup.exe"], STOPPED_CODE)
+}
+
+test "the old nazorashi cache folder stays in use after the rename" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cache/nazorashi/steam")?
+        std.sys.Fs.make_dir_all("/cache/other")?
+        assert app_folder("/cache") == "/cache/nazorashi"
+        assert app_folder("/cache/other") == "/cache/other/nozarashi"
+        std.sys.Fs.make_dir_all("/cache/nozarashi")?
+        assert app_folder("/cache") == "/cache/nozarashi"
+    }
 }
 
 test "settings snapshots keep the last edit after quit" {
@@ -290,5 +436,190 @@ test "settings snapshots keep the last edit after quit" {
         std.sync.Channel.release(move saves)
         std.sync.Channel.release(move done)
         assert parse_settings(read_note("/data/settings.json")).theme == "dark"
+    }
+}
+
+priv fn test_write_exec(path: str, text: str) -> () needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+    let cmd = std.sys.command("chmod")
+    std.sys.arg(mut cmd, "755")
+    std.sys.arg(mut cmd, path)
+    let _ = std.sys.Process.run_status(cmd)?
+}
+
+priv fn fake_curl_text() -> str {
+    r#"#!/bin/sh
+set -eu
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) out="$2"; shift 2 ;;
+    --proto|--connect-timeout|--max-filesize|--max-time|--limit-rate|--write-out) shift 2 ;;
+    --) shift; url="${1-}"; break ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\n' "$url" >> __LOG__
+case "$url" in
+  *555*|*netfail*) exit 7 ;;
+  *exit22*) exit 22 ;;
+  *404*) echo missing; echo 404; exit 0 ;;
+  *410*) echo missing; echo 410; exit 0 ;;
+  *429*) echo busy; echo 429; exit 0 ;;
+  *503*) echo busy; echo 503; exit 0 ;;
+  *cutoff*) printf '{'; echo; echo 200; exit 0 ;;
+  *appid%22%3A7%7D*)
+    printf '%s' '{"response":{"store_items":[{"appid":7,"success":1,"tagids":[492],"reviews":{"summary_filtered":{"review_count":10,"percent_positive":95}},"screenshots":{"all_ages_screenshots":[{"filename":"steam/apps/7/ss_1.jpg"}]},"basic_info":{"short_description":"Fresh text","developers":[{"name":"Dev"}],"publishers":[{"name":"Dev"}]}}]}'
+    echo; echo 200; exit 0 ;;
+  *bad*) echo missing; echo 404; exit 0 ;;
+  *)
+    if [ -n "$out" ]; then printf 'pic' > "$out"; echo; echo 200; else printf '%s' '{"response":{"store_items":[]}}'; echo; echo 200; fi ;;
+esac
+"#
+}
+
+test "an unknown Steam game is remembered on disk" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("desk-steam-miss")?
+        defer { td.close_quiet() }
+        let work = td.path()
+        let home = std.path.join(work, "home")
+        let cache = std.path.join(work, "cache")
+        let bin = std.path.join(work, "bin")
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(bin)?
+        let log = std.path.join(work, "calls.log")
+        test_write_exec(std.path.join(bin, "curl"), fake_curl_text().replace("__LOG__", log.clone()))?
+        std.sys.Fs.write(log, std.bytes.of_str(""))?
+        let curl = std.path.join(bin, "curl")
+        let first = details(home, cache, curl.clone(), "999999999", true, true, false)
+        assert first is .Said { ok: false, wrong, .. } && wrong == DETAIL_MISSING
+        assert std.sys.Fs.read_text(log)?.lines().len() == 1u64
+        assert std.sys.Fs.exists(std.path.join(cache, "miss-details-999999999"))?
+        let second = details(home, cache, curl.clone(), "999999999", true, true, false)
+        assert second is .Said { ok: false, wrong, .. } && wrong == DETAIL_MISSING
+        assert std.sys.Fs.read_text(log)?.lines().len() == 1u64
+        let lost = details(home, cache, curl, "555", true, true, false)
+        assert lost is .Said { ok: false, wrong, .. } && wrong == ""
+        assert !std.sys.Fs.exists(std.path.join(cache, "miss-details-555"))?
+    }
+}
+
+test "only 404, 410 and a reply without the game are saved as missing details" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("desk-steam-status")?
+        defer { td.close_quiet() }
+        let work = td.path()
+        let home = std.path.join(work, "home")
+        let cache = std.path.join(work, "cache")
+        let bin = std.path.join(work, "bin")
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(bin)?
+        let log = std.path.join(work, "calls.log")
+        test_write_exec(std.path.join(bin, "curl"), fake_curl_text().replace("__LOG__", log.clone()))?
+        std.sys.Fs.write(log, std.bytes.of_str(""))?
+        let curl = std.path.join(bin, "curl")
+        for id in ["404", "410"] {
+            let reply = details(home, cache, curl, id, true, true, false)
+            assert reply is .Said { ok: false, wrong, .. } && wrong == DETAIL_MISSING
+            assert std.sys.Fs.exists(std.path.join(cache, "miss-details-$id"))?
+        }
+        for id in ["429", "503", "cutoff", "exit22"] {
+            let reply = details(home, cache, curl, id, true, true, false)
+            assert reply is .Said { ok: false, wrong, .. } && wrong == ""
+            assert !std.sys.Fs.exists(std.path.join(cache, "miss-details-$id"))?
+            assert !std.sys.Fs.exists(std.path.join(cache, "details-$id.json"))?
+        }
+        assert std.sys.Fs.read_text(log)?.lines().len() == 6u64
+    }
+}
+
+test "a failed details write is not saved as missing and nothing is written" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("desk-steam-write")?
+        defer { td.close_quiet() }
+        let work = td.path()
+        let home = std.path.join(work, "home")
+        let cache = std.path.join(work, "cache")
+        let bin = std.path.join(work, "bin")
+        std.sys.Fs.make_dir_all(std.path.join(cache, "details-7.json"))?
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(bin)?
+        let log = std.path.join(work, "calls.log")
+        test_write_exec(std.path.join(bin, "curl"), fake_curl_text().replace("__LOG__", log.clone()))?
+        std.sys.Fs.write(log, std.bytes.of_str(""))?
+        let curl = std.path.join(bin, "curl")
+        let reply = details(home, cache, curl, "7", true, true, false)
+        assert reply is .Said { ok: false, wrong, .. } && wrong == ""
+        assert !std.sys.Fs.exists(std.path.join(cache, "miss-details-7"))?
+    }
+}
+
+test "trying again asks Steam even when a miss is saved" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("desk-steam-retry")?
+        defer { td.close_quiet() }
+        let work = td.path()
+        let home = std.path.join(work, "home")
+        let cache = std.path.join(work, "cache")
+        let bin = std.path.join(work, "bin")
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(bin)?
+        let log = std.path.join(work, "calls.log")
+        test_write_exec(std.path.join(bin, "curl"), fake_curl_text().replace("__LOG__", log.clone()))?
+        std.sys.Fs.write(log, std.bytes.of_str(""))?
+        let curl = std.path.join(bin, "curl")
+        let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
+        write_miss(cache, "miss-details-7", now)
+        let skipped = details(home, cache, curl.clone(), "7", true, true, false)
+        assert skipped is .Said { ok: false, wrong, .. } && wrong == DETAIL_MISSING
+        assert std.sys.Fs.read_text(log)?.lines().len() == 0u64
+        let forced = details(home, cache, curl.clone(), "7", true, true, true)
+        assert forced is .Said { ok: true, out, .. } && dc_kept(out, "7").1.is_some()
+        assert std.sys.Fs.read_text(log)?.lines().len() == 1u64
+        assert !std.sys.Fs.exists(std.path.join(cache, "miss-details-7"))?
+        assert std.sys.Fs.exists(std.path.join(cache, "details-7.json"))?
+    }
+}
+
+test "a missing screenshot waits alone while other shots load" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("desk-shot-miss")?
+        defer { td.close_quiet() }
+        let work = td.path()
+        let home = std.path.join(work, "home")
+        let cache = std.path.join(work, "cache")
+        let bin = std.path.join(work, "bin")
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.make_dir_all(bin)?
+        let log = std.path.join(work, "calls.log")
+        test_write_exec(std.path.join(bin, "curl"), fake_curl_text().replace("__LOG__", log.clone()))?
+        std.sys.Fs.write(log, std.bytes.of_str(""))?
+        let curl = std.path.join(bin, "curl")
+        let ok = warm_shots(home, cache, curl.clone(), ["7/bad", "7/good", "8/good"], "9/best", true)
+        assert ok
+        let calls = std.sys.Fs.read_text(log)?.lines()
+        assert calls.len() == 4u64
+        assert calls.contains(dc_shot_url("7/bad", false)) && calls.contains(dc_shot_url("7/good", false))
+        assert calls.contains(dc_shot_url("8/good", false)) && calls.contains(dc_shot_url("9/best", true))
+        assert std.sys.Fs.exists(std.path.join(cache, dc_shot_file("7/good", false)))?
+        assert std.sys.Fs.exists(std.path.join(cache, dc_shot_file("9/best", true)))?
+        assert std.sys.Fs.exists(std.path.join(cache, "miss-${dc_shot_file("7/bad", false)}"))?
+        let again = warm_shots(home, cache, curl.clone(), ["7/bad"], "", true)
+        assert again && std.sys.Fs.read_text(log)?.lines().len() == 4u64
+        let lost = warm_shots(home, cache, curl, ["7/netfail"], "", true)
+        assert !lost
     }
 }

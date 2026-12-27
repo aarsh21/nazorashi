@@ -72,7 +72,7 @@ To choose another game after a download finishes, select **Browse FitGirl**. For
 
 Select a game and choose **Play**, or press Enter. **Stop** takes its place while the game runs. Save your progress and try quitting from the game first.
 
-Open a game to see its description, screenshots, playtime, size on disk and facts from Steam. The details are kept, so they open offline later.
+Open a game to see its description, screenshots, playtime, size on disk and facts from Steam. The text and screenshots are kept on disk, so they open again offline. Saved details show at once, even after a week, and refresh in the background without moving the page. **Try again** asks Steam again even when a missing game is remembered.
 
 Windows games use the runner chosen in Settings, unless the game has its own. With **Automatic**, Nozarashi uses the newest GE-Proton or Proton when `umu-run` is installed, then system Wine, then any other Wine build. Compatibility depends on Wine, your drivers and the game.
 
@@ -84,7 +84,11 @@ Windows games with a Steam ID show their [ProtonDB](https://www.protondb.com) ra
 
 Ratings arrive in the background, at most two at a time, so a library of several hundred games can take a few minutes the first time. They are kept for a week, and missing or pending ones for three days. Older ones still show when you’re offline.
 
-Covers and wide artwork arrive by themselves. Nozarashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent. Turn off **Covers and details from Steam** in Settings to stop this. Ratings send only the Steam IDs of your Windows games to ProtonDB. Turn off **Ratings from ProtonDB** to stop that and hide them. If you had already turned Steam artwork off, ratings start off too.
+Covers and wide artwork arrive by themselves. Nozarashi asks Steam by the game’s Steam ID, or sends its title and accepts only an exact match. File paths, playtime and your account are never sent.
+
+After the covers have loaded, Nozarashi quietly fetches Steam details and small screenshots for every library game with a Steam ID, most recently played first, and the first large screenshot for the 12 most recently played. A game you open jumps ahead of this queue, and wide pictures for its neighbours in the grid are loaded before you move to them. The cache is kept for offline use, and at most 192 decoded pictures and 48 MB of decoded pixels stay in memory with their GPU images freed when they leave. After a few connection failures it waits 1, 5, then 15 minutes before trying again; a game Steam doesn't know or a missing screenshot waits on its own without holding up the others. It becomes idle when the queue is done.
+
+Turn off **Covers and details from Steam** in Settings to stop all of this; nothing is sent to Steam. Ratings send only the Steam IDs of your Windows games to ProtonDB. Turn off **Ratings from ProtonDB** to stop that and hide them. If you had already turned Steam artwork off, ratings start off too.
 
 ## Manage a game
 
@@ -133,7 +137,7 @@ You can install the helper separately in **Windows games** or **Game settings**.
 
 Open **Downloads** in Settings and choose 1, 5 or 20 MB/s, or type your own limit from 0.01 to 10000 MB/s. The default is **Unlimited**. A new limit applies within a second, also to a download that is already running, and keeps what has arrived.
 
-A launcher update and a GE-Proton download share the limit when they run together. Covers and screenshots share a separate allowance of the same size, so they can briefly add to a running download. The limit is an average. Curl sends data in bursts of about one second. The small requests for release information and game details aren’t limited.
+A launcher update and a GE-Proton download share the limit when they run together. Covers, screenshots and game details share a separate allowance of the same size, so they can briefly add to a running download. The limit is an average. Curl sends data in bursts of about one second. The small requests for release information and ProtonDB ratings aren’t limited.
 
 ## Updates
 

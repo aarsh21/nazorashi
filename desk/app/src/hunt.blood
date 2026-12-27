@@ -1,7 +1,5 @@
 namespace desk
 
-const MISS_AGE: u64 = 1_209_600
-
 @derive(Copy)
 pub struct ArtFields { pub cover: bool = false, pub hero: bool = false }
 
@@ -67,46 +65,95 @@ pub fn exact_match(all: Vec<Match>, title: str) -> Option<Match> {
     .None
 }
 
-priv fn curl(home: str, url: str, to: str) -> Option<str> needs { std.sys.Process, std.sys.Fs } {
-    let cmd = std.sys.command("curl")
-    for a in ["-q", "--proto", "=https", "--globoff", "--fail", "--silent", "--compressed", "--connect-timeout", "8", "--max-filesize", "4194304"] { std.sys.arg(mut cmd, a) }
+enum HuntFetch { Got { body: str }, Missed, Lost }
+enum KeepFetch { Got { path: str }, Missed, Lost }
+
+priv fn curl(home: str, tool: str, url: str, to: str) -> HuntFetch needs { std.sys.Process, std.sys.Fs } {
+    let cmd = std.sys.command(tool.clone())
+    for a in ["-q", "--proto", "=https", "--globoff", "--silent", "--compressed", "--connect-timeout", "8", "--max-filesize", "4194304", "--write-out", r#"\n%{http_code}"#] { std.sys.arg(mut cmd, a) }
     for a in art_pace(home) { std.sys.arg(mut cmd, a) }
     if !to.is_empty() { for a in ["--remove-on-error", "--output", to.clone()] { std.sys.arg(mut cmd, a) } }
     for a in ["--", url.clone()] { std.sys.arg(mut cmd, a) }
     cmd.stdout = std.sys.Stream.Capture
     cmd.stderr = std.sys.Stream.Null
-    let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return .None }
-    if said.status is std.sys.Exit.Code { code } && code == 0 { .Some(said.stdout.clone()) } else { .None }
+    let .Some(said) = (try std.sys.Process.run_status(cmd)).ok() else { return .Lost }
+    let status = said_status(said.stdout)
+    if said.status is std.sys.Exit.Code { code } {
+        if code != 0u8 {
+            if status == 404u16 || status == 410u16 { return .Missed }
+            if curl_connection_failed(code) { return .Lost }
+            return .Lost
+        }
+        if status == 404u16 || status == 410u16 { return .Missed }
+        if status >= 200u16 && status < 300u16 { return .Got { body: said_body(said.stdout) } }
+        return .Lost
+    }
+    .Lost
 }
 
-priv fn keep(home: str, id: str, appid: str, name: str, end: str) -> str needs { std.sys.Process, std.sys.Fs } {
-    if name.is_empty() { return "" }
+priv fn keep(home: str, cache: str, tool: str, id: str, appid: str, name: str, end: str, now: u64) -> KeepFetch needs { std.sys.Process, std.sys.Fs } {
+    if name.is_empty() { return .Got { path: "" } }
     let path = "$home/covers/steam-$appid$end.jpg"
-    if (try std.sys.Fs.exists(path)).ok() ?? false { return path }
+    if (try std.sys.Fs.exists(path)).ok() ?? false { return .Got { path } }
     let _ = try std.sys.Fs.make_dir_all("$home/covers")
     let part = "$path.$id.part"
-    if curl(home, "https://shared.steamstatic.com/store_item_assets/steam/apps/$appid/$name", part).is_none() { return "" }
-    if (try std.sys.Fs.rename(part, path)).is_ok() { path } else { "" }
+    let got = curl(home, tool.clone(), "https://shared.steamstatic.com/store_item_assets/steam/apps/$appid/$name", part)
+    if got is .Lost {
+        discard(part.clone())
+        return .Lost
+    }
+    if got is .Missed {
+        discard(part.clone())
+        write_miss(cache, "miss-$id", now)
+        return .Missed
+    }
+    if (try std.sys.Fs.rename(part.clone(), path)).is_ok() { return .Got { path } }
+    discard(part)
+    .Missed
 }
 
-pub fn hunt(home: str, cache: str, id: str, title: str, appid: str, want: ArtFields) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
-    let nothing = Rep.Art { id: id.clone(), cover: "", hero: "", appid: "" }
+pub fn hunt(home: str, cache: str, id: str, title: str, appid: str, want: ArtFields, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    hunt_with(home, cache, "curl", id, title, appid, want, online)
+}
+
+priv fn hunt_with(home: str, cache: str, tool: str, id: str, title: str, appid: str, want: ArtFields, online: bool) -> Rep needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let nothing = Rep.Art { id: id.clone(), cover: "", hero: "", appid: "", failed: false }
+    let failed_art = Rep.Art { id: id.clone(), cover: "", hero: "", appid: "", failed: true }
+    if !online { return nothing }
     let now = (std.sys.Clock.wall().ns / 1000000000).to_u64()
     let missed = "$cache/miss-$id"
     let last = std.num.parse_u64(read_note(missed).trim()) ?? 0
-    if last <= now && now - last < MISS_AGE { return nothing }
+    if last <= now && now - last < ART_MISS_AGE { return nothing }
     let name = searched_title(title)
-    let .Some(said) = curl(home, hunt_url(name, appid), "") else { return nothing }
-    let all = (try parse_matches(said)).ok() ?? []
-    let found = if appid.is_empty() { exact_match(all, name) } else if all.is_empty() { Option<Match>.None } else { Option<Match>.Some(all[0].clone()) }
-    let .Some(m) = found else {
-        let _ = try std.sys.Fs.make_dir_all(cache)
-        let _ = try std.sys.write_text(missed, "$now")
+    let found_body = ""
+    let reply = curl(home, tool.clone(), hunt_url(name, appid), "")
+    if reply is .Lost { return failed_art }
+    if reply is .Missed {
+        write_miss(cache, "miss-$id", now)
         return nothing
     }
-    let cover = if want.cover { keep(home, id, m.id, m.cover, "") } else { "" }
-    let hero = if want.hero { keep(home, id, m.id, m.hero, "-hero") } else { "" }
-    .Art { id: id.clone(), cover, hero, appid: m.id.clone() }
+    if reply is .Got { body } { found_body = body }
+    let .Some(all) = (try parse_matches(found_body)).ok() else {
+        return failed_art
+    }
+    let found = if appid.is_empty() { exact_match(all, name) } else if all.is_empty() { Option<Match>.None } else { Option<Match>.Some(all[0].clone()) }
+    let .Some(m) = found else {
+        write_miss(cache, "miss-$id", now)
+        return nothing
+    }
+    let cover = ""
+    if want.cover && !m.cover.is_empty() {
+        let got = keep(home, cache, tool.clone(), id, m.id, m.cover, "", now)
+        if got is .Lost { return failed_art }
+        if got is .Got { path } { cover = path }
+    }
+    let hero = ""
+    if want.hero && !m.hero.is_empty() {
+        let got = keep(home, cache, tool, id, m.id, m.hero, "-hero", now)
+        if got is .Lost { return failed_art }
+        if got is .Got { path } { hero = path }
+    }
+    .Art { id: id.clone(), cover, hero, appid: m.id.clone(), failed: false }
 }
 
 test "artwork hunts only newly missing fields and preserves later choices" {
@@ -125,9 +172,9 @@ test "artwork hunts only newly missing fields and preserves later choices" {
     s.games[0].hero = "new"
     s.dress("a", "", "steam-hero", "7")
     s.dress("a", "", "", "7")
-    assert s.games[0].hero == "new" && s.games[0].appid.is_empty() && s.out.len() == 2
+    assert s.games[0].hero == "new" && s.games[0].appid == "7" && s.out.len() == 3
     s.dress("a", "steam-cover", "", "7")
-    assert s.games[0].cover == "steam-cover" && s.games[0].hero == "new" && s.games[0].appid == "7"
+    assert s.games[0].cover == "steam-cover" && s.games[0].hero == "new" && s.games[0].appid == "7" && s.out.len() == 5
 }
 
 test "artwork needs the exact title, whatever the case and marks" {

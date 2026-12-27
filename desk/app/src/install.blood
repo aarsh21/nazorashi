@@ -380,9 +380,9 @@ priv fn take_finds(mut s: S, all: Vec<Find>) {
     }
     for f in bare { sured.push(f.clone()) }
     for f in guesses { sured.push(f.clone()) }
-    for f in sured { s.want("find-${f.path}", f.cover, 90, 135) }
     s.install.found = move sured
     s.install.at = 0
+    s.art_dirty = true
 }
 
 pub fn install_answer(mut s: S, move tag: InstallTag, ok: bool, out: str, wrong: str) {
