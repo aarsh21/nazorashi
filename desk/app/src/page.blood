@@ -1,19 +1,22 @@
 namespace desk
 
-const THUMBS: u64 = 10
-const SHOT_LANES: u64 = 5
+const THUMBS: u64 = 8
+const SHOT_LANES: u64 = 4
 const SHOT_GAP: f32 = 8.0
 const FACTS_WIDE: f32 = 268.0
 const STORY_GAP: f32 = 36.0
 const STORY_MOST: f32 = 960.0
 const PROSE_MOST: f32 = 620.0
-const BANNER: f32 = 250.0
+const BANNER: f32 = 184.0
 const COVER_W: f32 = 148.0
 const COVER_H: f32 = 222.0
 const COVER_OVER: f32 = 92.0
 const COVER_RING: f32 = 4.0
 
-pub enum PageMsg { Refresh, Rate, Ratings, Shot { at: u64 }, Turn { by: i64 }, Manage { msg: ManageMsg } }
+@derive(Copy, Eq)
+pub enum GameTab { Overview, Saves, Settings, Fix }
+
+pub enum PageMsg { Refresh, Rate, Ratings, Shot { at: u64 }, Turn { by: i64 }, Tab { tab: GameTab }, Manage { msg: ManageMsg } }
 pub enum PageTag { Opened, Details { appid: str, refresh: bool }, Manage { tag: ManageTag } }
 
 pub struct PageState {
@@ -24,6 +27,7 @@ pub struct PageState {
     pub failed: bool = false
     pub missing: bool = false
     pub shot: u64 = 0
+    pub tab: GameTab = .Overview
     pub manage: ManageState = ManageState {}
 }
 
@@ -64,6 +68,8 @@ priv fn page_show_info(mut s: S, info: DcInfo) {
 pub fn page_open(mut s: S) {
     s.page = PageState { open: s.selected.clone() }
     let .Some(g) = s.game() else { return }
+    page_start(mut s, g)
+    if runs_windows(g) { read_options(mut s, g.id.clone()) }
     s.check_rating(g)
     if (std.num.parse_u64(g.appid) ?? 0) == 0 { return }
     s.page.appid = g.appid.clone()
@@ -112,6 +118,17 @@ pub fn page_update(mut s: S, move msg: PageMsg) {
             if to < 0 { return }
             s.by_key = true
             page_show(mut s, to.to_u64())
+        },
+        .Tab { tab } => {
+            if s.page.tab != tab {
+                s.page.manage.trouble = ""
+                s.page.manage.done = ""
+                s.page.manage.runner_list = false
+                if s.page.tab == .Settings { s.page.manage.advanced = false }
+            }
+            s.page.tab = tab
+            s.scroll_to = .Some(0.0)
+            page_tab_open(mut s, tab)
         },
         .Manage { msg } => manage_update(mut s, move msg),
     }
@@ -187,26 +204,6 @@ struct Fact {
     mono: bool = false
 }
 
-priv fn own_facts(s: S, g: Game) -> Vec<Fact> {
-    let dir = short_path(s, install_root(g.path))
-    [
-        Fact { name: "Program", text: base_name(g.path), mono: true },
-        Fact { name: "Folder", text: dir, mono: true },
-    ]
-}
-
-priv fn steam_facts(d: DcInfo) -> Vec<Fact> {
-    let all: Vec<Fact> = [Fact { name: "Developer", text: d.developer.clone() }]
-    if d.publisher != d.developer { all.push(Fact { name: "Publisher", text: d.publisher.clone() }) }
-    if d.coming || d.released > 0 { all.push(Fact { name: "Released", text: if d.coming { "Not released yet" } else { day_of(d.released) }, mono: !d.coming }) }
-    all.push(Fact { name: "Genres", text: d.genres.clone() })
-    all.push(Fact { name: "Players", text: d.players.clone() })
-    all.push(Fact { name: "Controller", text: d.controller.clone() })
-    let out: Vec<Fact> = []
-    for f in all { if !f.text.is_empty() { out.push(f.clone()) } }
-    out
-}
-
 priv fn facts(mut v: ui.View<Msg>, c: Ink, all: Vec<Fact>, w: ui.Sizing) {
     v.col("facts", ui.Box { w, gap: 10.0 }) { mut v =>
         for f in all {
@@ -276,45 +273,213 @@ priv fn shot_choice(s: S, mut v: ui.View<Msg>, c: Ink, name: str, at: u64, on: b
     }
 }
 
-priv fn rating(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
-    let standing = s.standing(g)
-    if standing is .Hidden { return }
-    v.row("rating", ui.Box { min_h: 32.0, gap: 10.0, align: .Center }) { mut v =>
-        standing_mark(standing, mut v, s.dark(), 9.0)
-        let name = standing_name(standing)
-        if !name.is_empty() { label(mut v, "name", name, words(14.0, MEDIUM, c.ink)) }
-        label(mut v, "text", standing_text(standing), words(13.5, REGULAR, c.soft))
-        if standing is .Known { verdict } {
-            if verdict == .Failed { button(mut v, c, "again", "Try again", .Quiet, .Regular, "", .Page { msg: .Rate }) } else { button(mut v, c, "open", "Open ProtonDB", .Quiet, .Regular, "", .Page { msg: .Ratings }) }
+pub fn needs_windows_setup(s: S, g: Game) -> bool {
+    if !runs_windows(g) || !s.doctor_known { return false }
+    if s.page.manage.id != g.id { return false }
+    let .Some(r) = s.page.manage.options.clone() else { return false }
+    if !r.config.runner.trim().is_empty() || r.missing { return false }
+    if !r.auto.is_none() || !r.offered.is_empty() { return false }
+    !started_by_steam(g, r.config.runner)
+}
+
+priv fn time_words(secs: u64) -> str {
+    if secs == 0 { return "Not played" }
+    let m = secs / 60
+    if m == 0 { return "Under a minute" }
+    let h = m / 60
+    if h == 0 { return "$m min" }
+    if h >= 100 || m % 60 == 0 { return "$h h" }
+    "$h h ${m % 60} min"
+}
+
+pub fn windows_setup_label(s: S) -> str {
+    let state = windows_state(s)
+    if state == "stopped" { return "Continue" }
+    if state == "failed" { return if has_partial(s) || s.prefs.ready_stopped { "Continue" } else { "Try again" } }
+    if has_partial(s) || s.prefs.ready_stopped { "Continue" } else { "Get ready to play" }
+}
+
+pub fn windows_setup_control(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let state = windows_state(s)
+    if state == "getting" {
+        let b = s.prefs.build
+        let known_size = !b.stopping && b.now.stage == "fetch" && b.now.total > 0
+        let stop_w = v.measure_text("Stop", ui.Font.aligned(14.0, SEMIBOLD, .Center)) + 40.0
+        v.row("building", ui.Box { w: .Hug, h: .Fixed(40.0), gap: 8.0, align: .Center }) { mut v =>
+            if known_size {
+                v.col("build-meter", ui.Box { w: .Fixed(280.0), h: .Fixed(40.0), gap: 8.0, justify: .Center }) { mut v =>
+                    v.row("build-head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        let name = v.style(words(13.5, MEDIUM, c.ink))
+                        v.text_box("title", WINDOWS_GETTING, .Hug, .Fixed(18.0), name)
+                        v.spacer("build-head-air", .Fill, .Fixed(1.0))
+                        let number = v.style(ui.Style { font: ui.Font.aligned(12.0, MONO, .Right), color: .Some(c.soft) })
+                        v.text_box("percent", fetch_percent(b.now), .Hug, .Fixed(18.0), number)
+                    }
+                    progress_bar(mut v, c, "build-bar", b.now.done.to_f32() / b.now.total.to_f32(), .Fill)
+                }
+            } else {
+                v.col("build-meter", ui.Box { w: .Fixed(280.0), h: .Fixed(40.0), gap: 2.0, justify: .Center }) { mut v =>
+                    let name = v.style(words(13.5, MEDIUM, c.ink))
+                    v.text_box("title", WINDOWS_GETTING, .Fill, .Fixed(18.0), name)
+                    let stage = if b.stopping { "Stopping" } else { build_stage(s, b) }
+                    let said = v.style(fitting(stage, words(12.0, REGULAR, c.soft)))
+                    v.text_box("stage", stage, .Fill, .Fixed(16.0), said)
+                }
+            }
+            v.row("stop-slot", ui.Box { w: .Fixed(stop_w), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
+                if !b.stopping {
+                    button(mut v, c, "stop", "Stop", .Outlined, .Big, "", .Settings { msg: .Halt { kind: "runner" } })
+                }
+            }
         }
+        return
+    }
+    let label = windows_setup_label(s)
+    button(mut v, c, "play", label, .Main, .Big, ic_download(), .Settings { msg: .Build { proton: true } })
+}
+
+priv fn play_control(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    if s.is_running(g.id) {
+        button(mut v, c, "play", "Stop", .Main, .Big, ic_square(), .Stop)
+        return
+    }
+    if needs_windows_setup(s, g) {
+        windows_setup_control(s, mut v, c)
+        return
+    }
+    button(mut v, c, "play", "Play", .Play, .Big, ic_play(), .Play)
+}
+
+priv fn rating_side(s: S, g: Game, mut v: ui.View<Msg>, c: Ink) {
+    let standing = s.standing(g)
+    if standing is .Known { verdict: .Failed } {
+        let said = v.style(words(13.0, REGULAR, c.soft))
+        v.text_box("rating-failed", "The ProtonDB rating couldn't be loaded.", .Fill, .Hug, said)
+        v.spacer("rating-gap", .Fixed(1.0), .Fixed(8.0))
+        button(mut v, c, "rating-again", "Try again", .Quiet, .Regular, "", .Page { msg: .Rate })
     }
 }
 
-priv fn unmatched(s: S, g: Game) -> bool { g.appid.is_empty() && s.settings.online_art }
+priv fn side_facts(s: S, g: Game, info: Option<DcInfo>, mut v: ui.View<Msg>, c: Ink, w: ui.Sizing) {
+    v.col("side", ui.Box { w, gap: 0.0 }) { mut v =>
+        let head = v.style(words(14.0, SEMIBOLD, c.ink))
+        v.text_box("about-head", "About", .Fill, .Hug, head)
+        v.spacer("about-gap", .Fixed(1.0), .Fixed(12.0))
+        let all: Vec<Fact> = []
+        if info is .Some(d) {
+            if !d.developer.is_empty() { all.push(Fact { name: "Developer", text: d.developer.clone() }) }
+            if !d.publisher.is_empty() && d.publisher != d.developer { all.push(Fact { name: "Publisher", text: d.publisher.clone() }) }
+            if d.coming || d.released > 0 { all.push(Fact { name: "Released", text: if d.coming { "Not released yet" } else { day_of(d.released) } }) }
+        }
+        all.push(Fact { name: "Made for", text: if runs_windows(g) { "Windows" } else { "Linux" } })
+        facts(mut v, c, all, .Fill)
+        v.spacer("collections-gap", .Fixed(1.0), .Fixed(24.0))
+        v.text_box("collections-head", "Collections", .Fill, .Hug, head)
+        v.spacer("collections-gap-2", .Fixed(1.0), .Fixed(12.0))
+        let mine = groups_of(s.groups, g.id)
+        v.row("collections-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let shown: u64 = 0
+            for name in mine.clone() {
+                if shown >= 3 { continue }
+                badge(mut v, c, "badge-$shown", name, .Neutral)
+                shown += 1
+            }
+            if mine.len() > 3 { badge(mut v, c, "badge-more", "+${mine.len() - 3}", .Neutral) }
+            button(mut v, c, "add", "Add", .Outlined, .Regular, ic_plus(), .Page { msg: .Manage { msg: .OpenCollections } })
+        }
+        v.spacer("saves-side-gap", .Fixed(1.0), .Fixed(24.0))
+        v.text_box("saves-head", "Saves", .Fill, .Hug, head)
+        v.spacer("saves-gap", .Fixed(1.0), .Fixed(8.0))
+        let m = s.page.manage
+        let backed = !m.folders.saves.is_empty() && !m.folders.remote.is_empty() && m.folders.backed_up
+        let line = if m.folders.saves.is_empty() {
+            "This game’s saves aren’t backed up."
+        } else if m.folders.remote.is_empty() {
+            "Choose where the backups should go."
+        } else if backed {
+            if played_after_backup(g, m.folders) { "The game was played since the last backup." } else { "Your saves are backed up." }
+        } else {
+            "Saves aren’t backed up yet."
+        }
+        let said = v.style(words(13.0, REGULAR, c.soft))
+        v.text_box("saves-say", line, .Fill, .Hug, said)
+        v.spacer("saves-btn-gap", .Fixed(1.0), .Fixed(12.0))
+        let label = if backed { "Manage saves" } else { "Set up backup" }
+        button(mut v, c, "saves-go", label, .Outlined, .Regular, "", .Page { msg: .Tab { tab: .Saves } })
+        v.spacer("rating-side-gap", .Fixed(1.0), .Fixed(24.0))
+        rating_side(s, g, mut v, c)
+    }
+}
 
-priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, wide: f32) {
-    v.col("about", ui.Box { w: .Fixed(wide), gap: 12.0 }) { mut v =>
+priv fn about(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, wide: f32, fill: bool) {
+    let box_w: ui.Sizing = if fill { .Fill } else { .Fixed(wide) }
+    v.col("about", ui.Box { w: box_w, gap: 12.0 }) { mut v =>
         if info is .Some(d) {
             let prose = ui.Style { font: ui.Font { line_height: 24.0, ..ui.Font.sized(15.0, REGULAR) }, color: .Some(c.ink) }
             let look = v.style(fitting(d.about, prose))
             if !d.about.is_empty() { v.text_box("text", d.about, .Fixed(std.num.min(wide, PROSE_MOST)), .Hug, look) }
             return
         }
-        let look = v.style(words(13.5, REGULAR, c.soft))
-        if s.page.failed {
-            v.text_box("failed", "Steam's details for this game couldn't be loaded.", .Fill, .Hug, look)
-            button(mut v, c, "again", "Try again", .Outlined, .Regular, "", .Page { msg: .Refresh })
-        } else if unmatched(s, g) {
-            v.text_box("unmatched", "This title hasn't been found on Steam, so there is no description or screenshots.", .Fill, .Hug, look)
-            button(mut v, c, "rename", "Edit title", .Outlined, .Regular, "", .Page { msg: .Manage { msg: .Open { chore: .Edit } } })
+        if g.appid.is_empty() {
+            empty_state(mut v, c, "unmatched", ic_image_off(), "Not found on Steam", "There is no description or screenshots for this title.", "Edit title", .Some(.Page { msg: .Manage { msg: .OpenEdit } }))
+        } else if s.page.missing {
+            empty_state(mut v, c, "missing", ic_image_off(), "Not found on Steam", "Steam doesn't have a description or screenshots for this game.", "Try again", .Some(.Page { msg: .Refresh }))
+        } else if s.page.failed {
+            empty_state(mut v, c, "failed", ic_triangle_alert(), "Steam's details couldn't be loaded", "Check your connection, then try again.", "Try again", .Some(.Page { msg: .Refresh }))
+        } else if !s.settings.online_art {
+            empty_state(mut v, c, "offline", ic_image_off(), "Steam details are off", "Turn them on in Settings to see the description and screenshots.", "", .None)
         }
     }
 }
 
-priv fn telling(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, all: Vec<str>, w: f32) {
-    v.col("telling", ui.Box { w: .Fixed(w), gap: 24.0 }) { mut v =>
-        about(s, g, mut v, c, info, w)
-        if !all.is_empty() { shots(s, mut v, c, all, w) } else if s.page.open == g.id && s.page.waiting { v.spacer("shots-room", .Fill, .Fixed(shots_height(w, THUMBS))) }
+priv fn telling(s: S, g: Game, mut v: ui.View<Msg>, c: Ink, info: Option<DcInfo>, all: Vec<str>, w: f32, fill: bool) {
+    let box_w: ui.Sizing = if fill { .Fill } else { .Fixed(w) }
+    v.col("telling", ui.Box { w: box_w, gap: 24.0 }) { mut v =>
+        about(s, g, mut v, c, info, w, fill)
+        if !all.is_empty() { shots(s, mut v, c, all, w) } else if s.page.open == g.id && s.page.waiting && info.is_none() {
+            v.spacer("shots-room", .Fill, .Fixed(shots_height(w, THUMBS)))
+        }
+    }
+}
+
+priv fn overview(s: S, g: Game, info: Option<DcInfo>, mine: bool, mut v: ui.View<Msg>, c: Ink, inner: f32) {
+    let standing = s.standing(g)
+    let rating_w = rating_words(standing)
+    let shown_rating = if rating_w.is_empty() { "Not rated" } else { rating_w }
+    let mark = rating_color(standing, s.dark())
+    let tip = rating_tip(standing)
+    let reviews = match info.clone() {
+        .Some(d) if !d.reviews.is_empty() => short_reviews(d.reviews),
+        .Some(_) => "None",
+        .None => if mine && s.page.waiting { "Loading" } else { "None" },
+    }
+    let review_tip = match info.clone() {
+        .Some(d) if !d.reviews.is_empty() => review_count(d.reviews),
+        _ => "",
+    }
+    let stats: Vec<Stat> = []
+    stats.push(Stat { label: "Last played", value: last_day(g.last_played, s.zone, s.day) })
+    stats.push(Stat { label: "Time played", value: time_words(g.play_seconds), mono: true })
+    if s.settings.proton_ratings {
+        stats.push(Stat { label: "On Linux", value: shown_rating, mark, tip })
+    }
+    stats.push(Stat { label: "Steam reviews", value: reviews, mono: true, tip: review_tip })
+    stat_strip(mut v, c, "stats", stats.view_of())
+    v.spacer("stats-gap", .Fixed(1.0), .Fixed(24.0))
+    let beside = inner >= 760.0
+    let main = if beside { std.num.min(inner - FACTS_WIDE - STORY_GAP, STORY_MOST) } else { inner }
+    let all = if mine { page_shots(s) } else { Vec<str>.new() }
+    let side_w: ui.Sizing = if beside { .Fixed(FACTS_WIDE) } else { .Fill }
+    if beside {
+        v.row("story", ui.Box { w: .Fill, gap: STORY_GAP, align: .Start }) { mut v =>
+            telling(s, g, mut v, c, info.clone(), all, main, false)
+            side_facts(s, g, info, mut v, c, side_w)
+        }
+    } else {
+        v.col("story", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
+            telling(s, g, mut v, c, info.clone(), all, main, true)
+            side_facts(s, g, info, mut v, c, side_w)
+        }
     }
 }
 
@@ -323,10 +488,6 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
     let mine = s.page.open == g.id
     let info = if mine { s.page.info.clone() } else { Option<DcInfo>.None }
     v.scroll("page", ui.Box { h: .Fill }) { mut v =>
-        if mine && s.page.manage.chore != .None {
-            manage(s, g, mut v, c)
-            return
-        }
         let inner = s.wide - GUTTER * 2.0
         let image = s.picture("hero-${g.id}")
         v.col("body", ui.Box { w: .Fill }) { mut v =>
@@ -346,7 +507,7 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
                         }
                     }
                 }
-                v.col("head-outer", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: BANNER - COVER_OVER, right: GUTTER, bottom: 20.0 } }) { mut v =>
+                v.col("head-outer", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: BANNER - COVER_OVER, right: GUTTER, bottom: 16.0 } }) { mut v =>
                     v.row("gamehead", ui.Box { w: .Fill, gap: 24.0, align: .Start }) { mut v =>
                         let ring = v.style(ui.Style { bg: .Some(c.paper), radius: 12.0, pad: ui.Insets.all(COVER_RING), shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.22 })
                         v.col("cover-ring", ui.Box { w: .Fixed(COVER_W + COVER_RING * 2.0), h: .Fixed(COVER_H + COVER_RING * 2.0), style: ring }) { mut v =>
@@ -363,53 +524,65 @@ pub fn page(s: S, mut v: ui.View<Msg>, c: Ink) {
                             v.describe_heading()
                             v.spacer("acts-gap", .Fixed(1.0), .Fixed(16.0))
                             v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                                play_button(s, g, mut v, c)
+                                play_control(s, g, mut v, c)
+                                let favorite = g.favorite
+                                icon_button(mut v, c, "favorite", ic_star(), if favorite { "Remove from favorites" } else { "Add to favorites" }, .Outlined, .Big, .Favorite, if favorite { .Some(c.trace) } else { .None })
+                                let trigger = v.scope_id().child("more")
+                                icon_button(mut v, c, "more", ic_ellipsis(), "More actions", .Outlined, .Big, .OpenMenu { menu: .PageMore, trigger })
+                                if needs_windows_setup(s, g) && !s.prefs.build.on && s.prefs.unbuilt.is_empty() {
+                                    let wording = if s.prefs.ready_stopped { WINDOWS_STOPPED_NOTE } else { "One free download, used by all your Windows games" }
+                                    let note = v.style(fitting(wording, words(12.5, REGULAR, c.soft)))
+                                    v.text_box("download-note", wording, .Fill, .Hug, note)
+                                }
+                                if needs_windows_setup(s, g) && !s.prefs.unbuilt.is_empty() {
+                                    let note = v.style(fitting(s.prefs.unbuilt, words(12.5, REGULAR, c.bad)))
+                                    v.text_box("unbuilt", s.prefs.unbuilt, .Fill, .Hug, note)
+                                }
                             }
                         }
                     }
                 }
             }
             v.col("sheet", ui.Box { w: .Fill, pad: ui.Insets { left: GUTTER, top: 0.0, right: GUTTER, bottom: 40.0 } }) { mut v =>
-                let reviews = match info.clone() {
-                    .Some(d) if !d.reviews.is_empty() => short_reviews(d.reviews),
-                    _ => if unmatched(s, g) { "Not on Steam" } else if s.page.failed { "Not loaded" } else if s.page.waiting { "Loading" } else { "None" },
+                if s.stuck.lookup(g.id) is .Some(why) && !s.is_running(g.id) && s.page.tab != .Fix {
+                    let stuck = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 10.0, clip_children: true })
+                    v.col("stuck", ui.Box { w: .Fill, style: stuck }) { mut v =>
+                        group_row(mut v, c, "row", true) { mut v =>
+                            let icon = v.style(icon_look(c, 18.0, c.bad))
+                            v.text_box("icon", ic_triangle_alert(), .Fixed(18.0), .Hug, icon)
+                            v.decorative()
+                            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                let name = v.style(words(13.5, MEDIUM, c.ink))
+                                v.text_box("title", "The game stopped with an error", .Fill, .Hug, name)
+                                let plain = error_plain(why)
+                                let detail = error_raw(why)
+                                if !plain.is_empty() && plain != "The game closed with an error." && plain != "The game stopped with an error" {
+                                    let hint = v.style(fitting(plain, words(13.0, REGULAR, c.ink)))
+                                    v.text_box("note", plain, .Fill, .Hug, hint)
+                                }
+                                if !detail.is_empty() {
+                                    let raw = v.style(fitting(detail, words(11.5, MONO, c.soft)))
+                                    v.text_box("raw", detail, .Fill, .Hug, raw)
+                                }
+                            }
+                            button(mut v, c, "fix", "Fix a problem", .Outlined, .Regular, "", .Page { msg: .Tab { tab: .Fix } })
+                        }
+                    }
+                    v.spacer("stuck-gap", .Fixed(1.0), .Fixed(16.0))
                 }
-                let played_text = if g.play_seconds == 0 { "Not played" } else { clock(g.play_seconds) }
-                stat_strip(mut v, c, "stats", [
-                    Stat { label: "Last played", value: last_day(g.last_played, s.zone, s.day) },
-                    Stat { label: "Time played", value: played_text, mono: true },
-                    Stat { label: "Compatibility", value: rating_text(s, g) },
-                    Stat { label: "Steam reviews", value: reviews, mono: true },
-                ])
-                v.spacer("stats-gap", .Fixed(1.0), .Fixed(20.0))
-                let chore = if mine { s.page.manage.chore } else { Chore.None }
-                let active: u64 = match chore {
-                    .Options | .Edit | .Tools | .Parts => 1,
-                    .Saves | .Restore => 2,
-                    _ => 0,
+                let active: u64 = match s.page.tab {
+                    .Overview => 0,
+                    .Saves => 1,
+                    .Settings => 2,
+                    .Fix => 3,
                 }
-                tabs(mut v, c, "tabs", ["Overview", "Settings", "Saves"], active, |i| .Page { msg: .Manage { msg: .Open { chore: if i == 0 { .None } else if i == 1 { .Options } else { .Saves } } } })
+                tabs(mut v, c, "tabs", ["Overview", "Saves", "Settings", "Fix a problem"], active, |i| .Page { msg: .Tab { tab: if i == 0 { .Overview } else if i == 1 { .Saves } else if i == 2 { .Settings } else { .Fix } } })
                 v.spacer("tabs-gap", .Fixed(1.0), .Fixed(24.0))
-                rating(s, g, mut v, c)
-                v.spacer("rating-gap", .Fixed(1.0), .Fixed(14.0))
-                let known = own_facts(s, g)
-                if info is .Some(d) { for f in steam_facts(d) { known.push(f.clone()) } }
-                let waiting = mine && s.page.waiting
-                let told = waiting || info.is_some() || s.page.failed || unmatched(s, g)
-                let beside = inner >= 760.0
-                let main = if beside { std.num.min(inner - FACTS_WIDE - STORY_GAP, STORY_MOST) } else { inner }
-                let all = if mine { page_shots(s) } else { Vec<str>.new() }
-                if !told { facts(mut v, c, known, .Fixed(std.num.min(inner, STORY_MOST))) }
-                else if beside {
-                    v.row("story", ui.Box { w: .Fill, gap: STORY_GAP, align: .Start }) { mut v =>
-                        telling(s, g, mut v, c, info, all, main)
-                        facts(mut v, c, known, .Fixed(FACTS_WIDE))
-                    }
-                } else {
-                    v.col("story", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
-                        telling(s, g, mut v, c, info, all, main)
-                        facts(mut v, c, known, .Fill)
-                    }
+                match s.page.tab {
+                    .Overview => overview(s, g, info, mine, mut v, c, inner),
+                    .Saves => saves_panel(s, g, mut v, c),
+                    .Settings => settings_panel(s, g, mut v, c),
+                    .Fix => fix_panel(s, g, mut v, c),
                 }
             }
         }
@@ -421,13 +594,78 @@ priv fn short_reviews(raw: str) -> str {
     let end = raw.find(" reviews") ?? 0
     if positive > 0 && end > positive + 15 {
         let pct = raw[0..positive].clone()
-        let count = raw[positive + 15..end].clone()
-        return "$pct of $count"
+        return "$pct like it"
     }
     raw.clone()
 }
 
-test "short reviews keep one percent sign" {
-    assert short_reviews("97% positive from 164,309 reviews") == "97% of 164,309"
-    assert short_reviews("") == ""
+priv fn review_count(raw: str) -> str {
+    let positive = raw.find(" positive from ") ?? 0
+    let end = raw.find(" reviews") ?? 0
+    if positive > 0 && end > positive + 15 {
+        let count = raw[positive + 15..end].clone()
+        return "$count reviews"
+    }
+    ""
+}
+
+test "short reviews keep one percent sign and move the count to the tooltip" {
+    assert short_reviews("97% positive from 164,309 reviews") == "97% like it"
+    assert review_count("97% positive from 164,309 reviews") == "164,309 reviews"
+    assert short_reviews("") == "" && review_count("") == ""
+}
+
+test "switching game tabs does not reload details or screenshots" {
+    let s = S { loaded: true, games: [Game { id: "g0", title: "Game", path: "/g/game.exe", prefix: "", favorite: false, last_played: 10, play_seconds: 0, cover: "", source: "Steam", appid: "7" }], order: [0], recent: [0], selected: "g0", tab: .Page, now: 1_000_000 }
+    s.settings.online_art = true
+    s.settings.proton_ratings = false
+    s.page = PageState { open: "g0", appid: "7", info: .Some(DcInfo { id: "7", shots: ["7/a"], genres: "", reviews: "" }), shot: 0 }
+    for tab in [GameTab.Saves, .Settings, .Fix, .Overview] {
+        s.out = []
+        page_update(mut s, .Tab { tab })
+        for req in std.mem.take(mut s.out) {
+            assert !(req is .Details { .. }) && !(req is .Shot { .. })
+        }
+    }
+}
+
+test "windows setup is only offered when no tool exists and Steam does not start the game" {
+    let s = S { calm_known: true, doctor_known: true }
+    let exe = Game { id: "w", title: "W", path: "/w/game.exe", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "" }
+    let steam = Game { id: "s", title: "S", path: "/s/game.exe", prefix: "", favorite: false, last_played: 0, play_seconds: 0, cover: "", source: "Steam", appid: "7" }
+    s.page.manage.id = "w"
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "", ..GameOptions {} }, log: "/l" })
+    assert needs_windows_setup(s, exe)
+    s.page.manage.id = "s"
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "", ..GameOptions {} }, log: "/l" })
+    assert !needs_windows_setup(s, steam)
+    s.page.manage.id = "w"
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "/gone/proton", ..GameOptions {} }, log: "/l" })
+    assert !needs_windows_setup(s, exe)
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "", ..GameOptions {} }, log: "/l", missing: true })
+    assert !needs_windows_setup(s, exe)
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "", ..GameOptions {} }, log: "/l", offered: [Runner { name: "Wine", path: "/usr/bin/wine", kind: "wine" }] })
+    assert !needs_windows_setup(s, exe)
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "", ..GameOptions {} }, log: "/l" })
+    s.doctor.runners = [Runner { name: "GE-Proton", path: "/p/proton", kind: "proton" }]
+    assert needs_windows_setup(s, exe)
+    s.page.manage.options = .Some(OptionsReport { config: GameOptions { runner: "", ..GameOptions {} }, log: "/l", auto: .Some(Runner { name: "GE-Proton", path: "/p/proton", kind: "proton" }) })
+    assert !needs_windows_setup(s, exe)
+    s.page.manage.options = .None
+    assert !needs_windows_setup(s, exe)
+}
+
+test "the get ready button continues after a stop and retries after a failure" {
+    let s = S { doctor_known: true }
+    assert windows_setup_label(s) == "Get ready to play"
+    s.prefs.build = Fetch { on: true }
+    assert windows_setup_label(s) == "Get ready to play"
+    s.prefs.build = Fetch {}
+    s.prefs.ready_stopped = true
+    assert windows_state(s) == "stopped" && windows_setup_label(s) == "Continue"
+    s.prefs.ready_stopped = false
+    s.prefs.unbuilt = "The download failed."
+    assert windows_setup_label(s) == "Try again"
+    s.doctor.partial = 10
+    assert windows_setup_label(s) == "Continue"
 }

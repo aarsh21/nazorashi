@@ -65,6 +65,9 @@ struct RuntimeReport {
     runners: Vec<RunnerInfo>
     tools: Vec<str>
     log: str
+    auto: Option<RunnerInfo> = .None
+    offered: Vec<RunnerInfo> = []
+    missing: bool = false
 }
 
 priv fn default_runtime_config() -> RuntimeConfig {
@@ -579,6 +582,30 @@ priv fn write_runtime_json(value: RuntimeReport) needs { std.sys.Stdio } fails {
     }
 }
 
+priv fn runtime_offered(runners: Vec<RunnerInfo>, umu: bool) -> Vec<RunnerInfo> {
+    let out: Vec<RunnerInfo> = []
+    for one in runners {
+        if one.kind == "wine" || (one.kind == "proton" && umu) { out.push(one.clone()) }
+    }
+    out
+}
+
+priv fn runtime_runner_missing(wanted: str, runners: Vec<RunnerInfo>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if wanted.is_empty() { return false }
+    if std.text.eq_ignore_ascii_case(wanted, "system") { return find_wine().is_none() }
+    if std.path.is_abs(wanted) {
+        let kind = custom_runner_kind(wanted)
+        if kind == "proton" {
+            return !is_directory(wanted) && proton_program_in(parent_dir(wanted)).is_empty() && executable_path(wanted).is_empty()
+        }
+        return executable_path(wanted).is_empty()
+    }
+    match select_runner(wanted, runners) {
+        .None => true,
+        .Some(info) => info.kind != "wine" && info.kind != "proton",
+    }
+}
+
 priv fn setup_prefix(storage: Storage, game: Game) -> str needs { std.sys.Fs } fails { EngineError } {
     let prefix = if !game.prefix.is_empty() {
         game.prefix.clone()
@@ -652,13 +679,25 @@ pub fn runtime_cli(args: Vec<str>) -> bool
         if args.len() != 2u64 { fail EngineError { text: "Usage: runtime-list ID" } }
         let storage = storage_paths()?
         let games = load_games(storage)?
-        let _ = require_game(games, args[1])?
+        let idx = require_game(games.clone(), args[1])?
+        let game = games[idx].clone()
         let stored = load_runtime_config(args[1])?
         let config = effective_config(stored)
         let runners = discover_runners()
         let tools = discover_tools()
         let log = runtime_log_path(args[1])?
-        write_runtime_json(RuntimeReport { config, runners, tools, log })?
+        let windows = is_windows_path(game.path)
+        let prefix = if game.prefix.is_empty() { storage.prefix.clone() } else { game.prefix.clone() }
+        let umu = windows && find_tool("umu-run").is_some()
+        let offered = if windows { runtime_offered(runners.clone(), umu) } else { Vec<RunnerInfo>.new() }
+        let auto = if windows { chosen_windows_runner(prefix, runners.clone())? } else { Option<RunnerInfo>.None }
+        if auto is .Some(found) {
+            let known = false
+            for one in offered.clone() { if one.path == found.path { known = true } }
+            if !known { offered.push(found.clone()) }
+        }
+        let missing = windows && runtime_runner_missing(config.runner.clone(), runners.clone())
+        write_runtime_json(RuntimeReport { config, runners, tools, log, auto, offered, missing })?
         return true
     }
     if args[0] == "runtime-save" {

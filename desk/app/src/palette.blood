@@ -33,6 +33,8 @@ pub struct Stat {
     pub label: str
     pub value: str
     pub mono: bool = false
+    pub mark: Option<ui.Color> = .None
+    pub tip: str = ""
 }
 
 @derive(Eq)

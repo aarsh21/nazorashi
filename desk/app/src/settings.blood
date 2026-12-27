@@ -125,6 +125,11 @@ pub fn tool_plan(key: str) -> ToolPlan {
             what: "Gamescope runs a game in a screen of its own, so you can fix the wrong size or screen.",
             page: "https://github.com/ValveSoftware/gamescope", glyph: ic_monitor(),
         },
+        "winetricks" => ToolPlan {
+            key: "winetricks", program: "winetricks", package: "winetricks", title: "Windows components",
+            what: "winetricks installs Windows components some games need, such as Visual C++, DirectX 9 and .NET.",
+            page: "https://github.com/Winetricks/winetricks", glyph: ic_package(),
+        },
         _ => ToolPlan {
             key: key.clone(), program: "", package: "", title: "Tool", what: "", page: "", glyph: "",
         },
@@ -271,6 +276,7 @@ test "os-release finds the distribution family and its package commands" {
     let probe = package_probe("debian", "gamescope") ?? PackageProbe { program: "", args: [] }
     assert probe.program == "apt-cache" && probe.args == ["show", "--no-all-versions", "gamescope"]
     assert package_probe("arch", "gamescope").is_none()
+    assert tool_plan("winetricks").package == "winetricks" && install_command("debian", "winetricks") == "sudo apt install winetricks"
 }
 
 test "package help keeps only checked tables and unsupported systems link out" {
@@ -342,21 +348,15 @@ test "package checks start with the dialog and keep failures apart from missing"
     assert tool_command(unknown, "mangohud").is_empty()
 }
 
-pub fn windows_program(g: Game) -> bool { fold(g.path).ends_with(".exe") || !g.prefix.is_empty() }
-
-pub fn started_by_steam(s: S, g: Game) -> bool {
-    g.source == "Steam" && !g.appid.is_empty() && g.launch.trim().is_empty() && s.settings.runner.is_empty()
+pub fn started_by_steam(g: Game, runner: str) -> bool {
+    g.source == "Steam" && !g.appid.is_empty() && g.launch.trim().is_empty() && runner.is_empty()
 }
 
-pub fn windows_game_needs_support(s: S, g: Game) -> bool { windows_program(g) && !started_by_steam(s, g) }
+pub fn windows_game_needs_support(s: S, g: Game) -> bool { runs_windows(g) && !started_by_steam(g, s.settings.runner) }
 
 priv fn has_windows_game_needing_support(s: S) -> bool {
     for g in s.games { if windows_game_needs_support(s, g) { return true } }
     false
-}
-
-pub fn has_runner_now(s: S) -> bool {
-    s.doctor_known && !s.doctor.runners.is_empty()
 }
 
 pub fn chosen_runner_missing(s: S) -> bool {
@@ -383,7 +383,7 @@ pub const WINDOWS_NOT_READY: str = "Windows games aren't ready yet"
 pub const WINDOWS_STOPPED: str = "Getting Windows games ready stopped"
 pub const WINDOWS_STOPPED_NOTE: str = "Your download is kept. Continue when you're ready."
 
-pub fn windows_ready(s: S) -> bool { s.doctor_known && has_runner_now(s) }
+pub fn windows_ready(s: S) -> bool { s.doctor_known && !s.doctor.runners.is_empty() }
 
 pub fn windows_failed_title(s: S) -> str {
     if windows_ready(s) { "Windows support didn't update" } else { WINDOWS_NOT_READY }
@@ -414,7 +414,7 @@ test "windows readiness counts only a runner that can start a game now" {
     }]
     s.order = [0u64]
     s.selected = "w"
-    assert windows_program(s.games[0]) && windows_game_needs_support(s, s.games[0])
+    assert runs_windows(s.games[0]) && windows_game_needs_support(s, s.games[0])
     assert !windows_ready(s) && windows_offer(s)
     s.doctor.idle = [Runner { name: "GE-Proton10-26", path: "/p/GE-Proton10-26/proton", kind: "proton" }]
     assert !windows_ready(s) && windows_offer(s)
@@ -426,10 +426,13 @@ test "windows readiness counts only a runner that can start a game now" {
     s.settings.runner = ""
     s.games[0].source = "Steam"
     s.games[0].appid = "7"
-    assert !windows_game_needs_support(s, s.games[0]) && !windows_offer(s)
+    assert started_by_steam(s.games[0], "") && !windows_game_needs_support(s, s.games[0]) && !windows_offer(s)
+    s.settings.runner = "/wine"
+    assert !started_by_steam(s.games[0], s.settings.runner) && windows_game_needs_support(s, s.games[0])
+    s.settings.runner = ""
     s.games[0].path = "/games/native.sh"
     s.games[0].prefix = ""
-    assert !windows_program(s.games[0])
+    assert !runs_windows(s.games[0])
 }
 
 test "a missing chosen compatibility tool falls back to Automatic" {
@@ -607,6 +610,11 @@ test "a damaged speed limit is unlimited and leaves the theme alone" {
     assert speed_limit(parse_settings("{\"download_limit\":5000000}").download_limit) == 5000000
 }
 
+priv fn renew_page_options(mut s: S) {
+    let id = s.page.manage.id.clone()
+    if s.tab == .Page && !id.is_empty() && id == s.page.open { read_options(mut s, id) }
+}
+
 priv fn trouble(step: UpStep) -> str {
     match step {
         .Local => "Update settings couldn't be read.",
@@ -678,6 +686,8 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
                     s.prefs.unbuilt = ""
                     s.prefs.ready_stopped = false
                     if !proton { s.say("umu-launcher is ready", false) }
+                    renew_page_options(mut s)
+                    if !s.install.setup.facts.blocked.is_empty() { install_update(mut s, .Again) }
                 }
             } else if stopped {
                 s.prefs.unbuilt = ""
@@ -695,6 +705,8 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
             if ok {
                 s.prefs.unbuilt = ""
                 s.prefs.ready_stopped = false
+                s.say("${base_name(parent_of(out.trim()))} is installed", false)
+                renew_page_options(mut s)
             } else if stopped {
                 s.prefs.unbuilt = ""
                 s.prefs.ready_stopped = true
@@ -702,6 +714,7 @@ pub fn settings_answer(mut s: S, move tag: SetTag, ok: bool, out: str, wrong: st
                 s.prefs.unbuilt = ""
                 s.prefs.ready_stopped = false
                 s.say("You already have the latest GE-Proton", false)
+                renew_page_options(mut s)
             } else {
                 s.prefs.unbuilt = build_trouble(wrong)
                 s.prefs.ready_stopped = false

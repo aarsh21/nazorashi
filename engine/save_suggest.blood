@@ -217,7 +217,7 @@ priv fn save_skip_dir_name(name: str) -> bool {
         "d3dscache", "dxcache", "glcache", "nvcache", "amdcache", "vkcache", "pipelines", "dumps",
         "minidump", "minidumps", "reports", "amd", "nvidia", "intel", "radeon",
         "steam", "steamapps", "steamlibrary", "flatpak", "trash", "applications", "icons", "fonts",
-        "themes", "mime", "dbus1", "pulse", "gvfsmetadata", "nautilus", "nazorashi", "lutris", "heroic",
+        "themes", "mime", "dbus1", "pulse", "gvfsmetadata", "nautilus", "nozarashi", "nazorashi", "lutris", "heroic",
         "bottles", "wineprefixes", "downloads", "desktop", "templates", "startmenu", "recentlyusedxbel",
         "googlechrome", "chromium", "mozilla", "dconf", "systemd", "fontconfig", "menus",
         "recyclebin", "systemvolumeinformation", "configmsi", "msocache", "perflogs", "boot", "recovery",

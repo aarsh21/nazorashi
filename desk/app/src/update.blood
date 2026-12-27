@@ -107,6 +107,9 @@ priv fn overlay_focus_ids(s: S) -> Vec<ui.Id> {
                 out.push(dialog_button_id("safe"))
                 out.push(dialog_button_id("confirm"))
             },
+            .Picker => {
+                for one in picker_focus_ids(s) { out.push(one) }
+            },
             .SpeedLimit => {
                 out.push(dialog_field_id("value"))
                 out.push(dialog_button_id("safe"))
@@ -120,6 +123,9 @@ priv fn overlay_focus_ids(s: S) -> Vec<ui.Id> {
                 for id in how_focus_ids(s) { out.push(id) }
             },
             .None => {},
+            _ => {
+                for one in dialog_manage_focus_ids(s, dialog) { out.push(one) }
+            },
         },
         .Sidebar => {
             for one in sidebar_focus_ids(s, true) { out.push(one) }
@@ -146,6 +152,7 @@ priv fn close_overlay(mut s: S, mut cmds: ui.Cmds<Msg>) {
     let ret = s.overlay.return_to
     let reopen = s.overlay.reopen_sidebar
     let by_key = s.overlay.by_key
+    if s.overlay.kind is .Dialog { dialog: .Picker } { s.picker = PickerState {} }
     s.overlay = OpenOverlay {}
     s.tip = .None
     if reopen {
@@ -172,9 +179,11 @@ priv fn dialog_start(s: S, dialog: DialogKind) -> ui.Id {
     match dialog {
         .NewCollection => dialog_field_id("field"),
         .RemoveGame | .ForgetDownload => dialog_button_id("safe"),
+        .Picker => picker_start_id(s),
         .SpeedLimit => dialog_field_id("value"),
         .HowTo => how_focus_first(s),
         .None => ui.NO_KEY,
+        _ => dialog_manage_start(s, dialog),
     }
 }
 
@@ -226,24 +235,21 @@ priv fn create_collection(mut s: S, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn page_menu_pick(mut s: S, at: u64, mut cmds: ui.Cmds<Msg>) {
-    if at == 7 {
-        s.overlay.kind = .Dialog { dialog: .RemoveGame }
-        s.overlay.at = 0
-        s.tip = .None
-        cmds.focus(dialog_button_id("safe"))
-        cmds.after(std.time.millis(1), .Overlay { msg: .Ready })
+    let items = page_menu_items(s)
+    if at >= items.len() { close_overlay(mut s, mut cmds); return }
+    let key = items[at].key.clone()
+    if key == "folder" || key == "pin" {
+        close_overlay(mut s, mut cmds)
+        let msg: Msg = if key == "folder" { .Page { msg: .Manage { msg: .Folder } } } else { .Page { msg: .Manage { msg: .Shortcut } } }
+        update(mut s, msg, mut cmds)
         return
     }
-    close_overlay(mut s, mut cmds)
-    let msg: Msg = match at {
-        0 => .Page { msg: .Manage { msg: .Open { chore: .Edit } } },
-        1 => .Page { msg: .Manage { msg: .Open { chore: .Options } } },
-        2 => .Page { msg: .Manage { msg: .Open { chore: .Groups } } },
-        3 => .Page { msg: .Manage { msg: .Open { chore: .Saves } } },
-        4 => .Page { msg: .Manage { msg: .Open { chore: .Log } } },
-        5 => .Page { msg: .Manage { msg: .Shortcut } },
-        6 => .Page { msg: .Manage { msg: .Folder } },
-        _ => .Page { msg: .Manage { msg: .Open { chore: .Uninstall } } },
+    let msg: Msg = match key {
+        "edit" => .Page { msg: .Manage { msg: .OpenEdit } },
+        "move" => .Page { msg: .Manage { msg: .OpenMove } },
+        "remove" => .Page { msg: .Manage { msg: .OpenRemove } },
+        "uninstall" => .Page { msg: .Manage { msg: .OpenUninstall } },
+        _ => .Pump,
     }
     update(mut s, msg, mut cmds)
 }
@@ -432,7 +438,11 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             if s.tray.owned && s.settings.background { s.hidden = true } else { s.prefs.leave = true }
         },
         .UseRunner { path } => {
+            let changed = s.settings.runner != path
             s.settings.runner = move path
+            if changed {
+                for g in s.games { if runs_windows(g) { let _ = s.stuck.remove(g.id.clone()) } }
+            }
             s.keep_settings()
         },
         .Flag { name } => flag(mut s, name),
@@ -462,6 +472,13 @@ pub fn update(mut s: S, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Settings { msg } => settings_update(mut s, move msg),
         .Downloads { msg } => downloads_update(mut s, move msg, mut cmds),
         .Command { msg } => command_update(mut s, move msg, mut cmds),
+        .Picker { msg } => {
+            let used = picker_update(mut s, move msg)
+            if move used is .Some((what, path)) {
+                close_overlay(mut s, mut cmds)
+                manage_picked(mut s, what, path)
+            }
+        },
     }
     if s.page.manage.focus is .Some(id) {
         s.page.manage.focus = .None
@@ -512,16 +529,41 @@ pub fn answer(mut s: S, move tag: Tag, ok: bool, out: str, wrong: str) {
             s.running = move left
             if !ok {
                 let why = last_line(wrong)
-                if !why.is_empty() { s.stuck.insert(id.clone(), wrong.trim().split("\n")[0].clone()) }
-                if s.tab != .Page || s.page.open != id || s.page.manage.chore != .None || why.is_empty() { s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $why" }, true) }
+                let raw = wrong.trim().clone()
+                let first = error_plain(raw)
+                let detail = error_raw(raw)
+                let note = if detail.is_empty() { first.clone() } else { "$first $detail" }
+                if !raw.is_empty() { s.stuck.insert(id.clone(), raw.clone()) }
+                let here = s.tab == .Page && s.page.open == id
+                if here && !why.is_empty() && s.overlay.kind is .None {
+                    s.page.tab = .Fix
+                    let open_missing = !missing_part(raw).is_empty()
+                    if open_missing {
+                        if s.game_by_id(id.clone()) is .Some(found) {
+                            if s.page.manage.options.clone() is .Some(r) && started_by_steam(found, r.config.runner) {
+                                open_missing = false
+                            }
+                        }
+                    }
+                    s.page.manage.fix_open = if open_missing { "missing" } else { "start" }
+                    s.page.manage.trouble = ""
+                    s.page.manage.done = ""
+                    page_tab_open(mut s, .Fix)
+                } else {
+                    s.say(if why.is_empty() { "$title didn't start" } else { "$title didn't start. $note" }, true)
+                }
             }
             s.tool(.List, ["engine", "list"])
             for one in s.groups { if one.id == id && one.auto { s.tool(.SavesChecked { id: id.clone(), title: title.clone() }, ["engine", "library-meta"]) } }
         },
         .SavesChecked { id, title } => if ok && parse_groups(out) is .Some(all) {
             s.groups = all.clone()
-            let note = sync_note(all, id)
+            let note = sync_note(all.clone(), id)
             if !note.is_empty() { s.say("$title: $note", true) }
+            if s.page.manage.id == id {
+                s.page.manage.folders = folders_for(all, id)
+                s.page.manage.folders_known = true
+            }
         },
         .Quiet { why } => if !ok {
             s.say("$why. ${last_line(wrong)}", true)

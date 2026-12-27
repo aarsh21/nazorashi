@@ -3,12 +3,40 @@ namespace engine
 const SYNC_UNREACHED: str = "The backup couldn't be reached, so nothing was copied."
 const SYNC_VANISHED: str = "The backup is empty or missing, though it held saves before. Nothing was copied."
 const SYNC_BOTH: str = "The saves here and the backup both changed. Choose which to keep."
+const BACKUP_CONFLICT: str = "The backup has saves that this computer didn't copy. Choose which to keep."
+
+@derive(std.Json, Eq, Copy)
+pub struct SaveTimes {
+    pub local_changed: u64 = 0
+    pub backup_changed: u64 = 0
+}
+
+struct SyncNameItem {
+    path: str
+    rel: str
+    depth: u64
+}
 
 @derive(std.Json, Eq)
 struct SaveMark {
     local: str = ""
     remote: str = ""
     note: str = ""
+    at: u64 = 0
+}
+
+priv fn sync_good(mark: SaveMark) -> bool {
+    mark.at > 0 || !mark.local.is_empty() || !mark.remote.is_empty()
+}
+
+test "a save mark keeps its good copy time and old marks still count" {
+    assert sync_good(SaveMark { local: "a", remote: "b" })
+    assert sync_good(SaveMark { local: "a", remote: "b", at: 123 })
+    assert !sync_good(SaveMark { note: "failed" })
+    let legacy = std.json.decode<SaveMark>("{\"local\":\"a\",\"remote\":\"b\",\"note\":\"\"}")?
+    assert legacy.at == 0 && sync_good(legacy)
+    let timed = std.json.decode<SaveMark>("{\"local\":\"a\",\"remote\":\"b\",\"at\":123}")?
+    assert timed.at == 123 && sync_good(timed)
 }
 
 @derive(Copy, Eq)
@@ -45,6 +73,66 @@ test "a reinstalled game gets its saves back and a missing backup is never refil
     let known = SaveMark { local: "a", remote: "b" }
     assert sync_step(known, "", "b", .Before) == .Pull && sync_step(known, "", "b", .After) == .Nothing
     assert sync_step(known, "new", "", .Before) == .Vanished && sync_step(known, "new", "", .After) == .Vanished
+}
+
+priv fn sync_push_allowed(known: SaveMark, remote: str) -> bool {
+    if remote.is_empty() { return true }
+    !known.remote.is_empty() && remote == known.remote
+}
+
+test "a backup this computer did not put there is never copied over" {
+    let known = SaveMark { local: "a", remote: "b" }
+    let legacy = SaveMark { local: "a", remote: "b", at: 0 }
+    assert sync_push_allowed(SaveMark {}, "")
+    assert sync_push_allowed(known, "")
+    assert sync_push_allowed(known, "b")
+    assert sync_push_allowed(legacy, "b")
+    assert !sync_push_allowed(known, "updated")
+    assert !sync_push_allowed(SaveMark {}, "old-saves")
+    assert !sync_push_allowed(SaveMark { note: "failed", ..SaveMark {} }, "old-saves")
+}
+
+priv fn sync_number(text: str, at: u64, len: u64) -> i64 {
+    if at + len > text.len() { return 0 - 1 }
+    let value: i64 = 0
+    for i in 0..len {
+        let b = text.byte(at + i)
+        if b < 48u8 || b > 57u8 { return 0 - 1 }
+        value = value * 10 + (b - 48u8).to_i64()
+    }
+    value
+}
+
+priv fn sync_stamp(raw: str) -> u64 {
+    let text = raw.trim().clone()
+    if text.len() < 19u64 { return 0 }
+    if text.byte(4) != '-' || text.byte(7) != '-' || text.byte(13) != ':' || text.byte(16) != ':' { return 0 }
+    let sep = text.byte(10)
+    if sep != 'T' && sep != '+' && sep != ' ' { return 0 }
+    let year = sync_number(text, 0, 4)
+    let month = sync_number(text, 5, 2)
+    let day = sync_number(text, 8, 2)
+    let hour = sync_number(text, 11, 2)
+    let minute = sync_number(text, 14, 2)
+    let second = sync_number(text, 17, 2)
+    if year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60 { return 0 }
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 }
+    let yoe = y - era * 400
+    let mp = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146097 + doe - 719468
+    let secs = days * 86400 + hour * 3600 + minute * 60 + second
+    if secs <= 0 { 0 } else { secs.to_u64() }
+}
+
+test "save times read rclone and find timestamps as UTC seconds" {
+    assert sync_stamp("2026-12-27+07:47:56.5320675990") == 1798357676
+    assert sync_stamp("2026-12-27 07:47:56") == 1798357676
+    assert sync_stamp("2026-12-27T07:47:56.5Z") == 1798357676
+    assert sync_stamp("2024-02-29+00:00:00") == 1709164800
+    assert sync_stamp("not a time") == 0 && sync_stamp("") == 0
 }
 
 priv fn sync_file(state: LibraryState, id: str) -> str { std.path.join(state.root, "save-sync/${std.enc.hex_32(std.hash.blake3(id))}.json") }
@@ -96,8 +184,39 @@ priv fn sync_folder(root: str) -> str needs { std.sys.Fs } fails { EngineError }
     sync_print(move lines)
 }
 
-priv fn sync_remote(remote: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
-    if !library_is_rclone(remote) { return sync_folder(remote)? }
+priv fn sync_folder_changed(root: str) -> u64 needs { std.sys.Fs } fails { EngineError } {
+    let present = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+    if !present { return 0 }
+    let root_st = std.sys.Fs.stat(root) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+    if !(root_st.kind is std.sys.FileKind.Dir) { return 0 }
+    let newest: i64 = 0
+    let any = false
+    let queue: Vec<LibraryQueueItem> = [LibraryQueueItem { path: root.clone(), depth: 0 }]
+    let next: u64 = 0
+    let seen: u64 = 0
+    while next < queue.len() {
+        let here = queue[next].path.clone()
+        let depth = queue[next].depth
+        next += 1
+        if depth > 64 || queue.len() > 8192 || seen > 200000 { fail EngineError { text: "The save folder has too many files to copy safely." } }
+        let entries = std.sys.Fs.list(here) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+        for e in entries {
+            seen += 1
+            let path = std.path.join(here, e.name)
+            if e.kind is .Dir {
+                queue.push(LibraryQueueItem { path, depth: depth + 1 })
+                continue
+            }
+            let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+            let stamp = std.num.max(st.modified.ns, 0)
+            if !any || stamp > newest { newest = stamp; any = true }
+        }
+    }
+    if !any { newest = std.num.max(root_st.modified.ns, 0) }
+    (newest / 1000000000).to_u64()
+}
+
+priv fn sync_rclone_lines(remote: str) -> Vec<str> needs { std.sys.Env, std.sys.Process } fails { EngineError } {
     let cmd = std.sys.command("rclone")
     for word in ["lsf", remote.clone(), "--recursive", "--files-only", "--format", "pst"] { std.sys.arg(mut cmd, word) }
     for word in RCLONE_QUICK { std.sys.arg(mut cmd, word) }
@@ -107,35 +226,144 @@ priv fn sync_remote(remote: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys
     cmd.stdout = .Capture
     cmd.stderr = .Capture
     let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
-    if out.status is .Code(3) { return "" }
+    if out.status is .Code(3) { return [] }
     if !(out.status is .Code(0)) { fail EngineError { text: SYNC_UNREACHED } }
-    sync_print([line.clone() for line in out.stdout.split("\n") if !line.is_empty()])
+    [line.clone() for line in out.stdout.split("\n") if !line.is_empty()]
 }
 
-priv fn sync_mark(state: LibraryState, meta: LibraryMeta) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
-    sync_keep(state, meta.id, SaveMark { local: sync_folder(meta.saves)?, remote: sync_remote(meta.remote)? })?
+priv fn sync_remote(remote: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    if !library_is_rclone(remote) { return sync_folder(remote)? }
+    sync_print(sync_rclone_lines(remote)?)
+}
+
+priv fn sync_remote_changed(remote: str) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    if !library_is_rclone(remote) { return sync_folder_changed(remote)? }
+    let newest = 0u64
+    for line in sync_rclone_lines(remote)? {
+        let parts = line.split(";")
+        if parts.len() < 2 { continue }
+        let when = sync_stamp(parts[parts.len() - 1].clone())
+        if when > newest { newest = when }
+    }
+    newest
+}
+
+priv fn sync_local_names(root: str) -> Vec<str> needs { std.sys.Fs } fails { EngineError } {
+    let out: Vec<str> = []
+    let present = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+    if !present { return out }
+    let root_st = std.sys.Fs.stat(root) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+    if !(root_st.kind is std.sys.FileKind.Dir) { return out }
+    let queue: Vec<SyncNameItem> = [SyncNameItem { path: root.clone(), rel: "", depth: 0 }]
+    let next: u64 = 0
+    let seen: u64 = 0
+    while next < queue.len() {
+        let here = queue[next].path.clone()
+        let rel = queue[next].rel.clone()
+        let depth = queue[next].depth
+        next += 1
+        if depth > 64 || queue.len() > 8192 || seen > 200000 { fail EngineError { text: "The save folder has too many files to copy safely." } }
+        let entries = std.sys.Fs.list(here) catch { std.sys.IoError { .. } => fail EngineError { text: SYNC_UNREACHED } }
+        for e in entries {
+            seen += 1
+            let path = std.path.join(here, e.name)
+            let child = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+            if e.kind is .Dir {
+                queue.push(SyncNameItem { path, rel: child, depth: depth + 1 })
+            } else {
+                out.push(child)
+            }
+        }
+    }
+    out
+}
+
+priv fn sync_remote_names(remote: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    if !library_is_rclone(remote) { return sync_local_names(remote)? }
+    let out: Vec<str> = []
+    for line in sync_rclone_lines(remote)? {
+        let parts = line.split(";")
+        if parts.len() < 2 { continue }
+        let name = parts[0].clone()
+        if name.starts_with("./") { out.push(name[2..name.len()].clone()) } else { out.push(name) }
+    }
+    out
+}
+
+priv fn sync_files_overlap(saves: str, remote: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let local = sync_local_names(saves)?
+    if local.is_empty() { return false }
+    let there = sync_remote_names(remote)?
+    for one in local { if there.contains(one) { return true } }
+    false
+}
+
+priv fn sync_mark(state: LibraryState, meta: LibraryMeta, before: str, wrote: bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let at = (std.num.max(std.sys.Clock.wall().ns, 0) / 1000000000).to_u64()
+    let local = sync_folder(meta.saves)?
+    let remote = sync_remote(meta.remote)?
+    sync_keep(state, meta.id, SaveMark { local, remote: remote.clone(), at })?
+    if !wrote { return }
+    let written = sync_local_names(meta.saves)?
+    let entries = library_load_meta(state)?
+    for other in entries {
+        if other.id == meta.id || other.remote != meta.remote { continue }
+        let known = sync_known(state, other)
+        if !sync_good(known) || known.remote != before { continue }
+        let names: Result<Vec<str>, EngineError> = try { sync_local_names(other.saves)? }
+        let has = match names {
+            .Ok(found) => found,
+            .Err(_) => continue,
+        }
+        let shared = false
+        for name in written { if has.contains(name) { shared = true } }
+        if shared { continue }
+        sync_keep(state, other.id, SaveMark { remote: remote.clone(), ..known })?
+    }
+}
+
+pub fn save_compare(id: str) -> SaveTimes needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
+    library_valid_id(id)?
+    let state = library_state_paths()?
+    let entries = library_load_meta(state)?
+    let .Some(meta) = library_find_meta(entries, id) else {
+        fail EngineError { text: "This game has no save settings yet." }
+    }
+    library_check_saves(state, meta)?
+    SaveTimes { local_changed: sync_folder_changed(meta.saves)?, backup_changed: sync_remote_changed(meta.remote)? }
 }
 
 priv fn sync_now(state: LibraryState, meta: LibraryMeta, moment: SyncMoment)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { EngineError } {
     let known = sync_known(state, meta)
-    let step = sync_step(known, sync_folder(meta.saves)?, sync_remote(meta.remote)?, moment)
+    let local = sync_folder(meta.saves)?
+    let remote = sync_remote(meta.remote)?
+    let step = sync_step(known, local, remote, moment)
     match step {
-        .Nothing => if !known.note.is_empty() { sync_keep(state, meta.id, SaveMark { note: "", ..known })? },
+        .Nothing => {
+            let stayed = moment == .After && !local.is_empty() && !remote.is_empty() && local == known.local && remote == known.remote
+            if stayed {
+                let at = (std.num.max(std.sys.Clock.wall().ns, 0) / 1000000000).to_u64()
+                sync_keep(state, meta.id, SaveMark { local, remote, at })?
+            } else if !known.note.is_empty() {
+                sync_keep(state, meta.id, SaveMark { note: "", ..known })?
+            }
+        },
         .Vanished => fail EngineError { text: SYNC_VANISHED },
         .Both => fail EngineError { text: SYNC_BOTH },
         .Push => {
             library_save_push(meta)?
-            sync_mark(state, meta)?
+            sync_mark(state, meta, remote.clone(), true)?
         },
         .Pull => {
             library_save_pull(state, meta)?
-            sync_mark(state, meta)?
+            sync_mark(state, meta, remote, false)?
         },
     }
 }
 
-fn sync_saves(id: str, moment: SyncMoment) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+fn sync_saves(id: str, moment: SyncMoment) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } {
     let _ = try {
         let state = library_state_paths()?
         let .Some(meta) = library_find_meta(library_load_meta(state)?, id) else { return }
@@ -144,7 +372,7 @@ fn sync_saves(id: str, moment: SyncMoment) needs { std.sys.Env, std.sys.Fs, std.
 }
 
 priv fn sync_loaded(state: LibraryState, meta: LibraryMeta, moment: SyncMoment)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } {
     if !meta.auto || meta.saves.is_empty() || meta.remote.is_empty() { return }
     let done: Result<(), EngineError> = try {
         library_check_saves(state, meta)?

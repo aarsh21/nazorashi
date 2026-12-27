@@ -95,6 +95,17 @@ priv fn rt_has_tool(report: RuntimeReport, name: str) -> bool {
     false
 }
 
+test "offered tools leave out emulators and proton without umu" {
+    let runners: Vec<RunnerInfo> = []
+    runners.push(RunnerInfo { name: "Wine", path: "/w", kind: "wine" })
+    runners.push(RunnerInfo { name: "Proton", path: "/p", kind: "proton" })
+    runners.push(RunnerInfo { name: "RetroArch", path: "/r", kind: "native" })
+    let without = runtime_offered(runners.clone(), false)
+    let with_umu = runtime_offered(runners.clone(), true)
+    assert without.len() == 1 && without[0].path == "/w"
+    assert with_umu.len() == 2 && with_umu[0].path == "/w" && with_umu[1].path == "/p"
+}
+
 test "runtime config text rejects malformed and unknown shapes" {
     let valid = rt_config_text("", true, false, true, false, false, false, false, "1", 4u64)
     let parsed = parse_runtime_config(valid)?
@@ -204,6 +215,31 @@ test "runtime CLI saves, validates and lists per-game runner settings" {
         assert rt_has_tool(report, "wine") && rt_has_tool(report, "winetricks") && rt_has_tool(report, "umu-run")
         assert rt_has_tool(report, "gamemoderun") && rt_has_tool(report, "mangohud") && rt_has_tool(report, "gamescope") && rt_has_tool(report, "taskset")
         assert report.log.ends_with(".log") && report.log.contains("/nozarashi/logs/")
+        assert report.auto is .Some(picked) && picked.path == proton && picked.kind == "proton"
+        let offered_wine = false
+        let offered_proton = false
+        for one in report.offered {
+            assert one.kind == "wine" || one.kind == "proton"
+            assert one.path != retroarch
+            if one.kind == "wine" { offered_wine = true }
+            if one.path == proton { offered_proton = true }
+        }
+        assert offered_wine && offered_proton && !report.missing
+
+        let wine_prefix = std.path.join(home, "prefix")
+        std.sys.Fs.make_dir_all(wine_prefix)?
+        std.sys.Fs.write(std.path.join(wine_prefix, "system.reg"), std.bytes.of_str(""))?
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-list", "rt-game"])?
+        let wine_made = std.json.decode<RuntimeReport>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert wine_made.auto is .Some(wine_pick) && wine_pick.kind == "wine"
+        let offered_wine_again = false
+        let offered_proton_again = false
+        for one in wine_made.offered {
+            if one.kind == "wine" { offered_wine_again = true }
+            if one.kind == "proton" { offered_proton_again = true }
+        }
+        assert offered_wine_again && offered_proton_again
 
         std.sys.Env.Test.set("DRI_PRIME", "1")
         rt_clear_stdio()
@@ -261,6 +297,11 @@ test "runtime CLI saves, validates and lists per-game runner settings" {
         assert runtime_cli(["runtime-save", "rt-game", rt_config_text(custom_wine, false, false, false, false, false, false, false, "", 0u64)])?
         let custom = std.json.decode<RuntimeConfig>(std.sys.Fs.read_text(config_path)?)?
         assert custom.runner == custom_wine
+        std.sys.Fs.remove(custom_wine)?
+        rt_clear_stdio()
+        assert runtime_cli(["runtime-list", "rt-game"])?
+        let gone = std.json.decode<RuntimeReport>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert gone.missing && gone.config.runner == custom_wine && gone.offered.len() >= 1u64
     }
 }
 

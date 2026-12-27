@@ -721,3 +721,30 @@ test "save suggestions do not use recent fallback through a Documents link but s
         assert ss_suggestion("quiet")? == [SaveSuggestion { path: named.clone(), changed: true }]
     }
 }
+
+test "save suggestions skip both spellings of the app's own data folder" {
+    let tmp_base = provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.SystemProcess, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("TMPDIR", tmp_base)
+        let td = std.r#test.TempDir.with_prefix("engine-save-appname")?
+        defer { td.close_quiet() }
+        let home = td.path()
+        let data = std.path.join(home, "data")
+        std.sys.Env.Test.set("HOME", home)
+        std.sys.Env.Test.set("XDG_DATA_HOME", data)
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", std.path.join(home, "config"))
+        let game_exe = std.path.join(home, "Games/Harbor Lights/HarborLights.exe")
+        ss_write(game_exe, "exe")?
+        let games: Vec<Game> = [ss_game("harbor", "Harbor Lights", game_exe, "", SS_PLAYED_SEC, "", "")]
+        ss_write(std.path.join(data, "nozarashi/library.json"), std.json.encode(games))?
+        for app_name in ["nozarashi", "nazorashi"] {
+            let hidden = std.path.join(data, app_name)
+            let fake = std.path.join(hidden, "Harbor Lights")
+            let file = std.path.join(fake, "save.sav")
+            ss_write(file, "x")?
+            ss_mtime(file, SS_LATE_NS)?
+            ss_dir(hidden)?
+        }
+        assert ss_suggestion("harbor")?.is_empty()
+    }
+}

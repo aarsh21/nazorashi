@@ -1,0 +1,568 @@
+namespace desk
+
+pub const PICKER_MOST: u64 = 200
+pub const PICKER_KEEP: u64 = 3000
+
+@derive(Copy, Eq)
+pub enum PickWhat { SaveFolder, BackupFolder, MoveFolder, Program, SetupFile }
+
+@derive(Eq)
+pub struct PickPlace {
+    pub name: str
+    pub path: str
+    pub kind: str
+}
+
+@derive(Eq)
+pub struct PickEntry {
+    pub name: str
+    pub path: str
+    pub dir: bool
+}
+
+pub struct PickerWant {
+    pub path: str
+    pub home: str
+    pub files: bool
+    pub extensions: Vec<str> = []
+    pub hidden: bool = false
+}
+
+pub struct PickerResult {
+    pub path: str
+    pub places: Vec<PickPlace> = []
+    pub entries: Vec<PickEntry> = []
+    pub total: u64 = 0
+    pub truncated: bool = false
+    pub error: str = ""
+}
+
+pub enum PickerMsg {
+    Place { path: str }
+    Enter { path: str }
+    Up
+    Choose { path: str }
+    Use
+    Hidden
+    Filter { text: str }
+    Again
+}
+
+pub struct PickerState {
+    pub serial: u64 = 0
+    pub what: PickWhat = .SaveFolder
+    pub title: str = ""
+    pub files: bool = false
+    pub extensions: Vec<str> = []
+    pub home: str = ""
+    pub root: str = ""
+    pub at: str = ""
+    pub places: Vec<PickPlace> = []
+    pub entries: Vec<PickEntry> = []
+    pub total: u64 = 0
+    pub truncated: bool = false
+    pub error: str = ""
+    pub loading: bool = false
+    pub hidden: bool = false
+    pub filter: str = ""
+    pub chosen: str = ""
+}
+
+pub fn picker_title(what: PickWhat, given: str) -> str {
+    if !given.is_empty() { return given.clone() }
+    match what {
+        .SaveFolder => "Where does the game keep its saves?",
+        .BackupFolder => "Where should the copies go?",
+        .MoveFolder => "Where should the game go?",
+        .Program => "Choose the program that starts it",
+        .SetupFile => "Choose a setup file",
+    }
+}
+
+pub fn picker_places(home: str, mounts: str) -> Vec<PickPlace> {
+    let out: Vec<PickPlace> = []
+    if !home.is_empty() {
+        out.push(PickPlace { name: "Home", path: home.clone(), kind: "home" })
+        out.push(PickPlace { name: "Downloads", path: std.path.join(home, "Downloads"), kind: "download" })
+    }
+    for raw_line in mounts.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        let parts = line.split(" ")
+        if parts.len() < 2 { continue }
+        let device = parts[0]
+        if !device.starts_with("/dev/") { continue }
+        let mount = parts[1].replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+        if !std.path.is_abs(mount) || mount == "/" { continue }
+        let wanted = mount.starts_with("/media/") || mount.starts_with("/run/media/") || mount.starts_with("/mnt/")
+        if !wanted { continue }
+        if mount == home || mount == std.path.join(home, "Downloads") { continue }
+        let known = false
+        for one in out { if one.path == mount { known = true } }
+        if known { continue }
+        let name = base_name(mount)
+        let shown = if name.is_empty() { mount.clone() } else { name }
+        out.push(PickPlace { name: shown, path: mount.clone(), kind: "drive" })
+    }
+    out
+}
+
+pub fn picker_matches(name: str, extensions: Vec<str>) -> bool {
+    if extensions.is_empty() { return true }
+    let low = fold(name)
+    for raw in extensions {
+        let ext = fold(raw.trim())
+        if ext.is_empty() { return true }
+        let dot = if ext.starts_with(".") { ext.clone() } else { ".$ext" }
+        if low.ends_with(dot) { return true }
+    }
+    false
+}
+
+pub fn picker_entries(path: str, files: bool, extensions: Vec<str>, hidden: bool) -> PickerResult needs { std.sys.Fs } {
+    let out = PickerResult { path: path.clone() }
+    let entries = std.sys.Fs.list(path) catch {
+        std.sys.IoError { kind, .. } => {
+            out.error = if kind is std.sys.IoKind.NotFound {
+                "This folder no longer exists."
+            } else if kind is std.sys.IoKind.Denied {
+                "This folder can't be opened because you don't have permission to see inside it."
+            } else {
+                "This folder can't be opened."
+            }
+            return out
+        },
+    }
+    let listed: Vec<PickEntry> = []
+    for entry in entries {
+        if !hidden && entry.name.starts_with(".") { continue }
+        let full = std.path.join(path, entry.name)
+        let is_dir = entry.kind is std.sys.FileKind.Dir
+        let is_file = entry.kind is std.sys.FileKind.File
+        if entry.kind is std.sys.FileKind.Symlink {
+            let st = std.sys.Fs.stat(full) catch { std.sys.IoError { .. } => continue }
+            is_dir = st.kind is std.sys.FileKind.Dir
+            if !is_dir && !(st.kind is std.sys.FileKind.File) { continue }
+        } else if !is_dir && !is_file {
+            continue
+        }
+        if !is_dir {
+            if !files { continue }
+            if !picker_matches(entry.name, extensions) { continue }
+        }
+        listed.push(PickEntry { name: entry.name.clone(), path: full, dir: is_dir })
+    }
+    listed.sort_by { a, b =>
+        let first: Ordering = match a.dir {
+            true => if b.dir { .Equal } else { .Less },
+            false => if b.dir { .Greater } else { .Equal },
+        }
+        if first is .Equal {
+            let by_fold = fold(a.name).cmp(fold(b.name))
+            if by_fold is .Equal { a.name.cmp(b.name) } else { by_fold }
+        } else { first }
+    }
+    let total = listed.len()
+    let kept: Vec<PickEntry> = []
+    let most = std.num.min(total, PICKER_KEEP)
+    for i in 0..most { kept.push(listed[i].clone()) }
+    out.entries = move kept
+    out.total = total
+    out.truncated = total > PICKER_KEEP
+    out
+}
+
+priv fn picker_has_dir(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind is std.sys.FileKind.Dir
+}
+
+pub fn picker_list(want: PickerWant) -> PickerResult needs { std.sys.Fs } {
+    let mounts = (try std.sys.Fs.read_text("/proc/mounts")).ok() ?? ""
+    let places = picker_places(want.home, mounts)
+    let kept_places: Vec<PickPlace> = []
+    for place in places {
+        if place.kind == "download" && !picker_has_dir(place.path) { continue }
+        kept_places.push(place.clone())
+    }
+    let path = if want.path.is_empty() { if want.home.is_empty() { "/" } else { want.home.clone() } } else { want.path.clone() }
+    let result = if !std.path.is_abs(path) || path.contains("\u{0}") {
+        PickerResult { path, error: "That folder path is not valid." }
+    } else {
+        picker_entries(path, want.files, want.extensions, want.hidden)
+    }
+    result.places = move kept_places
+    result
+}
+
+pub fn picker_shown(s: S) -> Vec<PickEntry> {
+    let out: Vec<PickEntry> = []
+    let query = fold(s.picker.filter.trim())
+    for entry in s.picker.entries.clone() {
+        if out.len() >= PICKER_MOST { break }
+        if !query.is_empty() && !fold(entry.name).contains(query) { continue }
+        out.push(entry.clone())
+    }
+    out
+}
+
+pub fn picker_match_total(s: S) -> u64 {
+    let query = fold(s.picker.filter.trim())
+    if query.is_empty() { return s.picker.total }
+    let n = 0
+    for entry in s.picker.entries { if fold(entry.name).contains(query) { n += 1 } }
+    n
+}
+
+pub fn picker_short(home: str, path: str) -> str {
+    if !home.is_empty() && path == home { return "" }
+    if !home.is_empty() && path.starts_with("$home/") { return "~${path[home.len()..path.len()]}" }
+    path.clone()
+}
+
+pub fn picker_place_id(i: u64) -> ui.Id {
+    dialog_id().child("pick").child("places").child("place-$i")
+}
+
+pub fn picker_back_id() -> ui.Id { dialog_id().child("pick").child("kids").child("head").child("back") }
+
+pub fn picker_hidden_id() -> ui.Id { dialog_id().child("pick").child("kids").child("head").child("hidden") }
+
+pub fn picker_filter_id() -> ui.Id { dialog_id().child("pick").child("kids").child("filter").child("entry").child("input") }
+
+pub fn picker_entry_id(i: u64) -> ui.Id { dialog_id().child("pick").child("kids").child("scroll").child("list").child("entry-$i") }
+
+pub fn picker_focus_ids(s: S) -> Vec<ui.Id> {
+    let out: Vec<ui.Id> = []
+    for i in 0..s.picker.places.len() { out.push(picker_place_id(i)) }
+    let can_up = s.picker.at != s.picker.root && !s.picker.at.is_empty() && s.picker.at != "/"
+    if can_up { out.push(picker_back_id()) }
+    out.push(picker_hidden_id())
+    if s.picker.total > 60 { out.push(picker_filter_id()) }
+    let shown = picker_shown(s)
+    for i in 0..shown.len() { out.push(picker_entry_id(i)) }
+    out.push(dialog_button_id("cancel"))
+    if !s.picker.files || !s.picker.chosen.is_empty() {
+        if s.picker.error.is_empty() && !s.picker.loading { out.push(dialog_button_id("use")) }
+    }
+    out
+}
+
+pub fn picker_start_id(s: S) -> ui.Id {
+    if !s.picker.places.is_empty() { picker_place_id(0) } else { dialog_button_id("cancel") }
+}
+
+fn picker_ask(mut s: S) {
+    let p = s.picker.clone()
+    s.picker.serial += 1
+    s.picker.loading = true
+    s.picker.error = ""
+    let want = PickerWant {
+        path: p.at.clone(),
+        home: p.home.clone(),
+        files: p.files,
+        extensions: p.extensions.clone(),
+        hidden: p.hidden,
+    }
+    let serial = s.picker.serial
+    s.ask(.Picker { serial, want })
+}
+
+pub fn folder_open(mut s: S, what: PickWhat, given_title: str, start: str, files: bool, extensions: Vec<str>) {
+    let home = s.install.home.clone()
+    let at = start.clone()
+    if at.is_empty() || !std.path.is_abs(at) { at = if home.is_empty() { "/" } else { home.clone() } }
+    let root = at.clone()
+    if !home.is_empty() && (at == home || at.starts_with("$home/")) { root = home.clone() }
+    let title = picker_title(what, given_title)
+    let initial_places: Vec<PickPlace> = []
+    if !home.is_empty() { initial_places.push(PickPlace { name: "Home", path: home.clone(), kind: "home" }) }
+    s.picker = PickerState {
+        serial: s.picker.serial,
+        what,
+        title,
+        files,
+        extensions: extensions.clone(),
+        home,
+        root,
+        at,
+        places: move initial_places,
+        loading: true,
+    }
+    let focus = picker_start_id(s)
+    let back = if !s.overlay.return_to.is_none() { s.overlay.return_to } else { s.focused }
+    let by_key = s.overlay.by_key || !s.focused.is_none()
+    s.overlay = OpenOverlay {
+        kind: .Dialog { dialog: .Picker },
+        at: 0,
+        return_to: back,
+        by_key,
+    }
+    s.tip = .None
+    s.aim = .Some(focus)
+    picker_ask(mut s)
+}
+
+pub fn picker_update(mut s: S, move msg: PickerMsg) -> Option<(PickWhat, str)> {
+    match move msg {
+        .Place { path } => {
+            s.picker.root = path.clone()
+            s.picker.at = path
+            s.picker.filter = ""
+            s.picker.chosen = ""
+            picker_ask(mut s)
+        },
+        .Enter { path } => {
+            s.picker.at = path
+            s.picker.filter = ""
+            s.picker.chosen = ""
+            picker_ask(mut s)
+        },
+        .Up => {
+            if s.picker.at == s.picker.root || s.picker.at.is_empty() || s.picker.at == "/" { return .None }
+            let parent = std.path.parent(s.picker.at) ?? s.picker.root.clone()
+            if parent != s.picker.root && !parent.starts_with("${s.picker.root}/") { parent = s.picker.root.clone() }
+            s.picker.at = parent
+            s.picker.filter = ""
+            s.picker.chosen = ""
+            picker_ask(mut s)
+        },
+        .Choose { path } => s.picker.chosen = path,
+        .Use => {
+            if !s.picker.error.is_empty() || s.picker.loading { return .None }
+            if s.picker.files {
+                if !s.picker.chosen.is_empty() { return .Some((s.picker.what, s.picker.chosen.clone())) }
+            } else if !s.picker.at.is_empty() {
+                return .Some((s.picker.what, s.picker.at.clone()))
+            }
+        },
+        .Hidden => {
+            s.picker.hidden = !s.picker.hidden
+            s.picker.chosen = ""
+            picker_ask(mut s)
+        },
+        .Filter { text } => s.picker.filter = move text,
+        .Again => picker_ask(mut s),
+    }
+    .None
+}
+
+pub fn picker_answer(mut s: S, serial: u64, move result: PickerResult) {
+    if !(s.overlay.kind is .Dialog { dialog: .Picker }) || serial != s.picker.serial { return }
+    s.picker.loading = false
+    if !result.places.is_empty() { s.picker.places = result.places }
+    if !result.error.is_empty() {
+        s.picker.error = result.error
+        s.picker.entries = []
+        s.picker.total = 0
+        s.picker.truncated = false
+        s.picker.chosen = ""
+        return
+    }
+    s.picker.at = result.path
+    s.picker.entries = result.entries
+    s.picker.total = result.total
+    s.picker.truncated = result.truncated
+    s.picker.error = ""
+    s.picker.chosen = ""
+}
+
+priv fn place_icon(kind: str) -> str {
+    if kind == "home" { ic_house() } else if kind == "download" { ic_download() } else { ic_hard_drive() }
+}
+
+pub fn picker_window(s: S, mut v: ui.View<Msg>, c: Ink) {
+    let p = s.picker
+    let title = if p.title.is_empty() { "Choose a folder" } else { p.title.clone() }
+    dialog_frame(s, mut v, c, title, 620.0) { mut v =>
+        v.spacer("top-gap", .Fixed(1.0), .Fixed(14.0))
+        let frame = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 10.0, clip_children: true })
+        v.row("pick", ui.Box { w: .Fill, h: .Fixed(300.0), style: frame }) { mut v =>
+            v.col("places", ui.Box { w: .Fixed(170.0), h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+                for i in 0..p.places.len() {
+                    let place = p.places[i]
+                    let on = place.path == p.root
+                    let place_id = v.scope_id().child("place-$i")
+                    let look = v.style(ui.Style {
+                        radius: 6.0, bg: .Some(if on { c.press } else { ui.Color.clear() }),
+                        hover_bg: .Some(if on { c.press } else { c.hover }), pressed_bg: .Some(c.press),
+                        border_w: 1.5, border: .Some(if c.still && place_id == c.focused { c.focus } else { ui.Color.clear() }),
+                        transition: turn(c),
+                    })
+                    let fg = if on { c.ink } else { c.soft }
+                    v.row("place-$i", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+                        v.on_click(.Picker { msg: .Place { path: place.path.clone() } })
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, place.name.clone())
+                        let icon = v.style(icon_look(c, 16.0, fg))
+                        v.text_box("icon", place_icon(place.kind), .Fixed(16.0), .Hug, icon)
+                        v.decorative()
+                        let said = v.style(fitting(place.name, ui.Style { font: ui.Font.sized(13.5, MEDIUM), color: .Some(fg) }))
+                        v.text_box("name", place.name, .Fill, .Fixed(18.0), said)
+                    }
+                }
+            }
+            let sep = v.style(ui.Style { bg: .Some(c.rule) })
+            v.rect("sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: sep })
+            v.col("kids", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+                let can_up = p.at != p.root && !p.at.is_empty() && p.at != "/"
+                v.row("head", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 6.0, align: .Center, pad: ui.Insets { left: if can_up { 0.0 } else { 8.0 }, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
+                    if can_up {
+                        icon_button(mut v, c, "back", ic_arrow_left(), "Back", .Quiet, .Regular, .Picker { msg: .Up })
+                    }
+                    let here = if p.at.is_empty() || p.at == p.home { "Home" } else { base_name(p.at) }
+                    let shown_here = if here.is_empty() { p.at.clone() } else { here }
+                    let said = v.style(fitting(shown_here, words(13.5, MEDIUM, c.ink)))
+                    v.text_box("here", shown_here, .Fill, .Fixed(18.0), said)
+                    let hidden_label = if p.hidden { "Hide hidden" } else { "Show hidden" }
+                    button(mut v, c, "hidden", hidden_label, .Quiet, .Regular, "", .Picker { msg: .Hidden })
+                }
+                if p.total > 60 {
+                    v.spacer("filter-top", .Fill, .Fixed(4.0))
+                    text_field(mut v, c, s, "filter", "Filter this folder", "Filter this folder", p.filter, ic_search(), REGULAR, .Fill, 32.0, |move text| .Picker { msg: .Filter { text: move text } })
+                    v.spacer("filter-bottom", .Fill, .Fixed(4.0))
+                }
+                v.scroll("scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("list", ui.Box { w: .Fill }) { mut v =>
+                        if p.loading && p.entries.is_empty() {
+                            let said = v.style(words(13.0, REGULAR, c.soft))
+                            v.col("waiting", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 12.0) }) { mut v =>
+                                v.text_box("text", "Opening this folder…", .Fill, .Hug, said)
+                            }
+                        } else if !p.error.is_empty() {
+                            let bad = v.style(fitting(p.error, words(13.0, REGULAR, c.bad)))
+                            v.col("trouble", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(8.0, 12.0), align: .Start }) { mut v =>
+                                v.text_box("text", p.error, .Fill, .Hug, bad)
+                                button(mut v, c, "again", "Try again", .Outlined, .Regular, "", .Picker { msg: .Again })
+                            }
+                        } else {
+                            let shown = picker_shown(s)
+                            if shown.is_empty() {
+                                let empty_text = if p.total > 0 {
+                                    "Nothing matches this filter."
+                                } else if p.files {
+                                    "No matching files in here."
+                                } else {
+                                    "No folders in here."
+                                }
+                                let said = v.style(words(13.0, REGULAR, c.soft))
+                                v.col("empty", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 12.0) }) { mut v =>
+                                    v.text_box("text", empty_text, .Fill, .Hug, said)
+                                }
+                            }
+                            for i in 0..shown.len() {
+                                let entry = shown[i]
+                                let chosen = !entry.dir && entry.path == p.chosen
+                                let entry_id = v.scope_id().child("entry-$i")
+                                let look = v.style(ui.Style {
+                                    radius: 6.0, bg: .Some(if chosen { c.press } else { ui.Color.clear() }),
+                                    hover_bg: .Some(if chosen { c.press } else { c.hover }), pressed_bg: .Some(c.press),
+                                    border_w: 1.5, border: .Some(if chosen { c.trace } else if c.still && entry_id == c.focused { c.focus } else { ui.Color.clear() }),
+                                    transition: turn(c),
+                                })
+                                let fg = c.ink
+                                v.row("entry-$i", ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+                                    v.on_click(if entry.dir {
+                                        .Picker { msg: .Enter { path: entry.path.clone() } }
+                                    } else {
+                                        .Picker { msg: .Choose { path: entry.path.clone() } }
+                                    })
+                                    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, entry.name.clone())
+                                    let icon = v.style(icon_look(c, 16.0, c.soft))
+                                    v.text_box("icon", if entry.dir { ic_folder() } else { ic_file() }, .Fixed(16.0), .Hug, icon)
+                                    v.decorative()
+                                    let said = v.style(fitting(entry.name, words(13.5, if entry.dir { MEDIUM } else { REGULAR }, fg)))
+                                    v.text_box("name", entry.name, .Fill, .Fixed(18.0), said)
+                                    if entry.dir {
+                                        let arrow = v.style(icon_look(c, 14.0, c.soft))
+                                        v.text_box("arrow", ic_chevron_right(), .Fixed(14.0), .Hug, arrow)
+                                        v.decorative()
+                                    }
+                                }
+                            }
+                            if picker_match_total(s) > PICKER_MOST {
+                                let said = v.style(words(12.0, REGULAR, c.soft))
+                                v.col("more", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+                                    v.text_box("text", "Showing the first ${PICKER_MOST} matches. Type a name to narrow the list.", .Fill, .Hug, said)
+                                }
+                            }
+                        }
+                    }
+                }
+                if p.truncated && p.filter.trim().is_empty() {
+                    let said = v.style(words(12.0, REGULAR, c.soft))
+                    v.col("cut", ui.Box { w: .Fill, pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                        v.text_box("text", "This folder has ${p.total} items. Type a name to find one further down.", .Fill, .Hug, said)
+                    }
+                }
+            }
+        }
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 20.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            let shown_path = if p.files && !p.chosen.is_empty() { picker_short(p.home, p.chosen.clone()) } else { picker_short(p.home, p.at.clone()) }
+            let path_style = v.style(words(12.0, REGULAR, c.soft))
+            v.text_box("path", shown_path, .Fill, .Hug, path_style)
+            button(mut v, c, "cancel", "Cancel", .Outlined, .Regular, "", .Overlay { msg: .Close })
+            if p.error.is_empty() && !p.loading {
+                if !p.files {
+                    button(mut v, c, "use", "Use this folder", .Main, .Regular, "", .Picker { msg: .Use })
+                } else if !p.chosen.is_empty() {
+                    button(mut v, c, "use", "Use this file", .Main, .Regular, "", .Picker { msg: .Use })
+                }
+            }
+        }
+    }
+}
+
+test "places put home and downloads first and add only real mounted drives" {
+    let mounts = "/dev/root / ext4 rw 0 0\n/dev/sda1 /media/me/Backup\\040drive vfat rw 0 0\nproc /proc proc rw 0 0\n/dev/sdb1 /mnt/Games ext4 rw 0 0\n/dev/sdc1 /media/me/Backup\\040drive ext4 rw 0 0\n"
+    let places = picker_places("/home/me", mounts)
+    assert places.len() == 4
+    assert places[0].name == "Home" && places[0].path == "/home/me" && places[0].kind == "home"
+    assert places[1].name == "Downloads" && places[1].path == "/home/me/Downloads" && places[1].kind == "download"
+    assert places[2].name == "Backup drive" && places[2].path == "/media/me/Backup drive" && places[2].kind == "drive"
+    assert places[3].name == "Games" && places[3].path == "/mnt/Games"
+}
+
+test "a file filter matches types without caring about case or a leading dot" {
+    assert picker_matches("Setup.EXE", ["exe", "sh"])
+    assert picker_matches("run.sh", [".SH"])
+    assert !picker_matches("readme.txt", ["exe", "sh"])
+    assert picker_matches("anything", [])
+}
+
+test "folders come first, hidden entries stay away and very full folders are cut safely" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/me/Downloads/Zeta")?
+        std.sys.Fs.make_dir_all("/home/me/Downloads/.secret")?
+        std.sys.Fs.make_dir_all("/proc")?
+        std.sys.write_text("/home/me/Downloads/Game.exe", "x")?
+        std.sys.write_text("/home/me/Downloads/readme.txt", "x")?
+        std.sys.write_text("/proc/mounts", "/dev/sda1 /media/me/USB vfat rw 0 0\n")?
+        let folder = picker_list(PickerWant { path: "/home/me/Downloads", home: "/home/me", files: true, extensions: ["exe"] })
+        assert folder.error.is_empty() && folder.entries.len() == 2
+        assert folder.entries[0].name == "Zeta" && folder.entries[0].dir
+        assert folder.entries[1].name == "Game.exe" && !folder.entries[1].dir
+        assert folder.places.len() == 3 && folder.places[2].name == "USB"
+        let dirs = picker_list(PickerWant { path: "/home/me/Downloads", home: "/home/me", files: false })
+        assert dirs.entries.len() == 1 && dirs.entries[0].name == "Zeta"
+        let hidden = picker_list(PickerWant { path: "/home/me/Downloads", home: "/home/me", files: false, hidden: true })
+        assert hidden.entries.len() == 2
+        let missing = picker_list(PickerWant { path: "/home/me/Nope", home: "/home/me", files: false })
+        assert !missing.error.is_empty() && missing.entries.is_empty()
+        std.sys.Fs.make_dir_all("/home/me/Empty")?
+        let empty = picker_entries("/home/me/Empty", false, [], false)
+        assert empty.error.is_empty() && empty.entries.is_empty() && empty.total == 0
+        std.sys.Fs.make_dir_all("/home/me/Many")?
+        for i in 0..(PICKER_KEEP + 5) {
+            let name = "f$i.txt"
+            std.sys.write_text("/home/me/Many/$name", "x")?
+        }
+        let many = picker_entries("/home/me/Many", true, ["txt"], false)
+        assert many.total == PICKER_KEEP + 5 && many.truncated && many.entries.len() == PICKER_KEEP
+        assert picker_short("/home/me", "/home/me").is_empty()
+        assert picker_short("/home/me", "/home/me/Documents") == "~/Documents"
+        std.sys.Fs.make_dir_all("/home/other")?
+        let plain = picker_list(PickerWant { path: "/home/other", home: "/home/other", files: false })
+        assert plain.places.len() == 2 && plain.places[0].name == "Home" && plain.places[1].name == "USB"
+    }
+}

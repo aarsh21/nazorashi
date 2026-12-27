@@ -85,11 +85,19 @@ plan folder "$dir"
 refuse "$token" 'save'
 plan none
 ln -s "$dir/saves" "$root/save-link"
-"$engine" library-save "$other" "$(jq -cn --arg path "$root/save-link" '{remote:$path}')"
+if "$engine" library-save "$other" "$(jq -cn --arg path "$root/save-link" '{remote:$path}')" >"$root/out" 2>"$root/err"; then exit 1; fi
+test ! -s "$root/out" && test -s "$root/err"
+meta="$HOME/.local/state/nozarashi/library-meta.json"
+jq --arg id "$other" --arg path "$root/save-link" 'map(if .id == $id then .saves = "" | .remote = $path else . end)' "$meta" >"$root/meta.json"
+cat "$root/meta.json" >"$meta"
 plan none
 test "$(cat "$dir/saves/slot")" = saved
 "$engine" remove "$other"
-"$engine" library-save "$main" "$(jq -cn --arg path "$dir/saves" '{remote:$path}')"
+if "$engine" library-save "$main" "$(jq -cn --arg path "$dir/saves" '{remote:$path}')" >"$root/out" 2>"$root/err"; then exit 1; fi
+test ! -s "$root/out" && test -s "$root/err"
+"$engine" library-save "$main" '{}'
+jq --arg id "$main" --arg path "$dir/saves" 'map(if .id == $id then .remote = $path else . end)' "$meta" >"$root/meta.json"
+cat "$root/meta.json" >"$meta"
 plan none
 "$engine" library-save "$main" '{}'
 plan folder "$dir"

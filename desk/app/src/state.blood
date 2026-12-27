@@ -20,7 +20,23 @@ pub enum Tab { Library, Downloads, Page, Install, Settings }
 pub enum MenuKind { Sort, PageMore, Limit, Runners }
 
 @derive(Copy, Eq)
-pub enum DialogKind { None, NewCollection, RemoveGame, SpeedLimit, ForgetDownload, HowTo }
+pub enum DialogKind {
+    None,
+    NewCollection,
+    RemoveGame,
+    EditGame,
+    Collections,
+    UninstallGame,
+    MoveGame,
+    RestoreSaves,
+    SaveConflict,
+    Log,
+    CloudRemote,
+    Picker,
+    SpeedLimit,
+    ForgetDownload,
+    HowTo,
+}
 
 @derive(Copy, Eq)
 pub enum OverlayKind { None, Menu { menu: MenuKind }, Dialog { dialog: DialogKind }, Sidebar }
@@ -85,6 +101,7 @@ pub enum Msg {
     Settings { msg: SetMsg }
     Downloads { msg: DownloadsMsg }
     Command { msg: CommandMsg }
+    Picker { msg: PickerMsg }
     OpenMenu { menu: MenuKind, trigger: ui.Id }
     OpenDialog { dialog: DialogKind, trigger: ui.Id }
     HowTo { key: str }
@@ -121,6 +138,7 @@ pub enum Req {
     FitStop { path: str, token: u64 }
     FitSave { text: str }
     Ratings { appids: Vec<str>, online: bool }
+    Picker { serial: u64, want: PickerWant }
     Calm
 }
 
@@ -134,6 +152,7 @@ pub enum Rep {
     FitProgress { token: u64, progress: FitProgress }
     FitDone { token: u64, code: u8, out: str, wrong: str }
     Ratings { online: bool, all: Vec<RatingNote> }
+    Picker { serial: u64, result: PickerResult }
     Calm { on: bool }
 }
 
@@ -237,6 +256,8 @@ pub struct S {
     pub out: Vec<Req> = []
     pub proton: ProtonState = ProtonState {}
     pub page: PageState = PageState {}
+    pub picker: PickerState = PickerState {}
+    pub clock: u64 = 0
     pub install: InstallState = InstallState {}
     pub fit: FitState = FitState {}
     pub downloads: DownloadsState = DownloadsState {}

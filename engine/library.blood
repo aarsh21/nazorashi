@@ -8,7 +8,12 @@ struct LibraryMeta {
     remote: str = ""
     auto: bool = false
     note: str = ""
+    backed_up: bool = false
+    backed_at: u64 = 0
 }
+
+const BACKUP_OVERLAP: str = "That backup folder is the same as or overlaps another game's backup folder. Choose a separate folder."
+const BACKUP_IN_GAME: str = "That backup folder is a game or its saves, or contains them. Choose a separate folder."
 
 const RCLONE_QUICK: [str; 8] = ["--ask-password=false", "--contimeout", "10s", "--timeout", "30s", "--retries", "2", "--low-level-retries=3"]
 
@@ -160,6 +165,222 @@ priv fn library_normalize_remote(raw: str) -> str needs { std.sys.Env } fails { 
     fail EngineError { text: "The save remote must be an absolute folder or an rclone destination." }
 }
 
+priv fn library_folder_name(title: str) -> str {
+    let out = ""
+    for c in title.chars() {
+        let bad = c < 32 || c == 127 || c == 47 || c == 92 || c == 58 || c == 42 || c == 63 || c == 34 || c == 60 || c == 62 || c == 124
+        out.push(if bad { "-" } else { std.text.from_scalar(c) })
+    }
+    let clean = out.trim().clone()
+    let start = 0u64
+    while start < clean.len() && clean.byte(start) == '.' { start += 1 }
+    let name = clean[start..clean.len()].trim().clone()
+    if name.is_empty() || name == "." || name == ".." { return "Game" }
+    if name.len() <= 80 { return name }
+    let cut = 80u64
+    while cut > 0 && !name.is_char_boundary(cut) { cut -= 1 }
+    let short = name[0..cut].trim().clone()
+    if short.is_empty() { "Game" } else { short }
+}
+
+priv fn library_remote_tail(remote: str) -> str {
+    if library_is_rclone(remote) {
+        let colon = remote.find(":") ?? 0
+        let body = remote[colon + 1..remote.len()].clone()
+        let end = body.len()
+        while end > 0 && body.byte(end - 1) == '/' { end -= 1 }
+        let start = end
+        while start > 0 && body.byte(start - 1) != '/' { start -= 1 }
+        return body[start..end].clone()
+    }
+    base_name(std.path.normalize(remote))
+}
+
+priv fn library_remote_join(base: str, name: str) -> str {
+    if library_is_rclone(base) {
+        let end = base.len()
+        while end > 0 && base.byte(end - 1) == '/' { end -= 1 }
+        let clean = base[0..end].clone()
+        if clean.ends_with(":") { return "$clean$name" }
+        return "$clean/$name"
+    }
+    std.path.join(std.path.normalize(base), name)
+}
+
+priv fn library_rclone_parts(raw: str) -> Option<(str, str)> {
+    if !library_is_rclone(raw) { return .None }
+    let colon = raw.find(":") ?? 0
+    let body = raw[colon + 1..raw.len()].clone()
+    let start = 0u64
+    while start < body.len() && body.byte(start) == '/' { start += 1 }
+    let end = body.len()
+    while end > start && body.byte(end - 1) == '/' { end -= 1 }
+    .Some((raw[0..colon].clone(), body[start..end].clone()))
+}
+
+priv fn library_rclone_within(a: str, b: str) -> bool {
+    let .Some((an, ap)) = library_rclone_parts(a) else { return false }
+    let .Some((bn, bp)) = library_rclone_parts(b) else { return false }
+    if an != bn { return false }
+    if bp.is_empty() { return true }
+    ap == bp || ap.starts_with("$bp/")
+}
+
+priv fn library_real_dir(raw: str) -> str needs { std.sys.Fs } {
+    if raw.is_empty() || has_nul(raw) || !std.path.is_abs(raw) { return "" }
+    let path = std.path.normalize(raw)
+    let ancestor = path.clone()
+    while ancestor != "/" && !(std.sys.Fs.exists(ancestor) ?? false) {
+        let up = parent_dir(ancestor)
+        if up == ancestor { break }
+        ancestor = up
+    }
+    let real = std.sys.Fs.resolve(ancestor) catch { std.sys.IoError { .. } => ancestor.clone() }
+    if real == ancestor { return path }
+    if path == ancestor { return real }
+    if ancestor == "/" { return std.path.join(real, path[1..path.len()].clone()) }
+    if path.starts_with("$ancestor/") { return std.path.join(real, path[ancestor.len() + 1..path.len()].clone()) }
+    path
+}
+
+priv fn library_remote_within(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a.is_empty() || b.is_empty() { return false }
+    let ar = library_is_rclone(a)
+    let br = library_is_rclone(b)
+    if ar || br {
+        if !(ar && br) { return false }
+        return library_rclone_within(a, b)
+    }
+    let ra = library_real_dir(a)
+    let rb = library_real_dir(b)
+    !ra.is_empty() && !rb.is_empty() && library_within(ra, rb)
+}
+
+priv fn library_remote_overlaps(a: str, b: str) -> bool needs { std.sys.Fs } {
+    library_remote_within(a, b) || library_remote_within(b, a)
+}
+
+priv fn library_backup_conflict(remote: str, entries: Vec<LibraryMeta>, id: str) -> bool needs { std.sys.Fs } {
+    for other in entries {
+        if other.id == id || other.remote.is_empty() { continue }
+        if library_remote_overlaps(remote, other.remote) { return true }
+    }
+    false
+}
+
+priv fn library_game_title_in(games: Vec<Game>, id: str) -> Option<str> {
+    for game in games { if game.id == id { return .Some(game.title.clone()) } }
+    .None
+}
+
+priv fn library_shared_game_folder(folder: str, games: Vec<Game>, home: str) -> bool {
+    if folder.is_empty() || folder == "/" { return true }
+    if !home.is_empty() && folder == home { return true }
+    let name = std.text.lower(base_name(folder))
+    for shared in ["downloads", "documents", "desktop", "games", "music", "pictures", "videos", "applications", "public", "shared"] {
+        if name == shared { return true }
+    }
+    let parent = parent_dir(folder)
+    if parent == "/" || parent == "/mnt" || parent == "/media" || parent == "/run/media" || parent == "/run" { return true }
+    let grand = parent_dir(parent)
+    if grand == "/media" || grand == "/run/media" { return true }
+    let count: u64 = 0
+    for game in games {
+        if game.path.trim().is_empty() { continue }
+        if library_within(game.path, folder) {
+            count += 1
+            if count > 1 { return true }
+        }
+    }
+    false
+}
+
+priv fn library_game_folder(g: Game, games: Vec<Game>, home: str) -> str {
+    if g.path.trim().is_empty() { return "" }
+    let folder = game_root(g)
+    if library_shared_game_folder(folder, games, home) { return "" }
+    if parent_dir(g.path) == folder {
+        let folder_name = std.text.lower(base_name(folder))
+        let title = std.text.lower(g.title.trim())
+        let stem = std.text.lower(stem_of(base_name(g.path)))
+        let matches_title = !title.is_empty() && folder_name.contains(title)
+        let matches_stem = !stem.is_empty() && folder_name.contains(stem)
+        if folder_name != title && folder_name != stem && !matches_title && !matches_stem { return "" }
+    }
+    folder
+}
+
+priv fn library_backup_in_games(candidate: str, entries: Vec<LibraryMeta>, games: Vec<Game>, own_saves: str) -> bool
+    needs { std.sys.Env, std.sys.Fs } {
+    if library_is_rclone(candidate) { return false }
+    if !own_saves.is_empty() && library_remote_overlaps(candidate, own_saves) { return true }
+    for meta in entries {
+        if !meta.saves.is_empty() && library_remote_overlaps(candidate, meta.saves) { return true }
+    }
+    let home = library_home()
+    for game in games {
+        let folder = library_game_folder(game, games, home)
+        if !folder.is_empty() && library_remote_overlaps(candidate, folder) { return true }
+    }
+    false
+}
+
+priv fn library_backup_inside_game(base: str, entries: Vec<LibraryMeta>, games: Vec<Game>, own_saves: str) -> bool
+    needs { std.sys.Env, std.sys.Fs } {
+    if library_is_rclone(base) { return false }
+    if !own_saves.is_empty() && library_remote_within(base, own_saves) { return true }
+    for meta in entries {
+        if !meta.saves.is_empty() && library_remote_within(base, meta.saves) { return true }
+    }
+    let home = library_home()
+    for game in games {
+        let folder = library_game_folder(game, games, home)
+        if !folder.is_empty() && library_remote_within(base, folder) { return true }
+    }
+    false
+}
+
+priv fn library_backup_remote(base: str, title: Option<str>, entries: Vec<LibraryMeta>, games: Vec<Game>, id: str, own_saves: str) -> str
+    needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let .Some(raw_title) = title else {
+        if library_backup_conflict(base, entries, id) { fail EngineError { text: BACKUP_OVERLAP } }
+        if library_backup_in_games(base, entries, games, own_saves) { fail EngineError { text: BACKUP_IN_GAME } }
+        return base.clone()
+    }
+    let name = library_folder_name(raw_title)
+    if std.text.eq_ignore_ascii_case(library_remote_tail(base), name) {
+        if library_backup_conflict(base, entries, id) { fail EngineError { text: BACKUP_OVERLAP } }
+        if library_backup_in_games(base, entries, games, own_saves) { fail EngineError { text: BACKUP_IN_GAME } }
+        return base.clone()
+    }
+    if library_backup_inside_game(base, entries, games, own_saves) { fail EngineError { text: BACKUP_IN_GAME } }
+    for other in entries.clone() {
+        if other.id == id || other.remote.is_empty() { continue }
+        if library_remote_within(base, other.remote) { fail EngineError { text: BACKUP_OVERLAP } }
+    }
+    for n in 1u64..100u64 {
+        let leaf = if n == 1u64 { "$name" } else { "$name-$n" }
+        let candidate = library_normalize_remote(library_remote_join(base, leaf))?
+        if !library_backup_conflict(candidate, entries, id) && !library_backup_in_games(candidate, entries, games, own_saves) {
+            return candidate
+        }
+    }
+    fail EngineError { text: "No free backup folder could be made for this game." }
+}
+
+test "backup folder names are safe and cloud folders stay under their own paths" {
+    assert library_folder_name("Hades") == "Hades"
+    assert library_folder_name("A/B: C\\?") == "A-B- C--"
+    assert library_folder_name("..") == "Game"
+    assert library_remote_tail("/home/me/Backups/Hades") == "Hades"
+    assert library_remote_tail("mydrive:games/Hades") == "Hades"
+    assert library_remote_join("/home/me/Backups", "Hades") == "/home/me/Backups/Hades"
+    assert library_remote_join("mydrive:games/", "Hades") == "mydrive:games/Hades"
+    assert library_rclone_within("mydrive:games/Hades", "mydrive:games")
+    assert !library_rclone_within("mydrive:games", "mydrive:games/Hades")
+    assert !library_rclone_within("other:games/Hades", "mydrive:games")
+}
+
 priv fn library_clean_meta(input: LibraryMeta) -> LibraryMeta needs { std.sys.Env } fails { EngineError } {
     let meta = input.clone()
     library_valid_id(meta.id)?
@@ -179,6 +400,8 @@ priv fn library_clean_meta(input: LibraryMeta) -> LibraryMeta needs { std.sys.En
     meta.saves = library_normalize_saves(meta.saves)?
     meta.remote = library_normalize_remote(meta.remote)?
     meta.note = ""
+    meta.backed_up = false
+    meta.backed_at = 0
     meta
 }
 
@@ -292,7 +515,29 @@ priv fn library_save_meta(id: str, raw_json: str) needs { std.sys.Env, std.sys.F
     let fd = library_lock_meta(state)?
     defer std.sys.Fs.close_quiet(move fd)
     let entries = library_load_meta(state)?
-    if library_find_meta(entries, id) is .Some(old) { if old.saves != clean.saves || old.remote != clean.remote { sync_forget(state, id) } }
+    let games = load_games(storage_paths()?)?
+    let old = library_find_meta(entries.clone(), id)
+    let changed_remote = match old {
+        .Some(before) => before.remote != clean.remote,
+        .None => !clean.remote.is_empty(),
+    }
+    let changed_saves = match old {
+        .Some(before) => before.saves != clean.saves,
+        .None => !clean.saves.is_empty(),
+    }
+    if changed_remote && !clean.remote.is_empty() {
+        let title = if clean.saves.is_empty() { Option<str>.None } else { library_game_title_in(games.clone(), id) }
+        clean.remote = library_backup_remote(clean.remote.clone(), title, entries.clone(), games.clone(), id, clean.saves.clone())?
+    } else if changed_saves && !clean.remote.is_empty() {
+        if library_backup_in_games(clean.remote.clone(), entries.clone(), games, clean.saves.clone()) {
+            fail EngineError { text: BACKUP_IN_GAME }
+        }
+    }
+    let moved_folder = match old {
+        .Some(before) => before.saves != clean.saves || before.remote != clean.remote,
+        .None => false,
+    }
+    if moved_folder { sync_forget(state, id) }
     let kept: Vec<LibraryMeta> = []
     let replaced = false
     for entry in entries {
@@ -470,7 +715,23 @@ priv fn library_backup_dir(state: LibraryState, id: str) -> str
     }
 }
 
-priv fn library_save_push(meta: LibraryMeta) needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
+priv fn library_names_hit_game_file(to_raw: str, names: Vec<str>, games: Vec<Game>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if names.is_empty() { return false }
+    let to = library_canonical_path(to_raw)
+    if to.is_empty() { return false }
+    for game in games {
+        for raw in [game.path.clone(), game.cover.clone(), game.hero.clone()] {
+            if raw.trim().is_empty() { continue }
+            let file = library_canonical_path(raw)
+            if file.is_empty() || file == to || !library_within(file, to) { continue }
+            let rel = file[to.len() + 1u64..file.len()].clone()
+            if names.contains(rel) { return true }
+        }
+    }
+    false
+}
+
+priv fn library_save_push(meta: LibraryMeta) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { EngineError } {
     let saves = library_canonical_path(meta.saves)
     if saves.is_empty() { fail EngineError { text: "The save folder path is not valid." } }
     let present = std.sys.Fs.exists(saves) catch {
@@ -490,6 +751,10 @@ priv fn library_save_push(meta: LibraryMeta) needs { std.sys.Fs, std.sys.Process
     if library_dirs_overlap(saves, remote) {
         fail EngineError { text: "The save folder and remote folder overlap." }
     }
+    let games = load_games(storage_paths()?)?
+    if library_names_hit_game_file(remote.clone(), sync_local_names(saves.clone())?, games) {
+        fail EngineError { text: "A copy would overwrite a game's files. Choose a separate folder." }
+    }
     let remote_present = std.sys.Fs.exists(remote) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save remote: ${kind.message()}" },
     }
@@ -505,7 +770,7 @@ priv fn library_save_push(meta: LibraryMeta) needs { std.sys.Fs, std.sys.Process
 }
 
 priv fn library_save_pull(state: LibraryState, meta: LibraryMeta)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
     let saves = library_canonical_path(meta.saves)
     if saves.is_empty() { fail EngineError { text: "The save folder path is not valid." } }
     let rclone = library_is_rclone(meta.remote)
@@ -523,6 +788,11 @@ priv fn library_save_pull(state: LibraryState, meta: LibraryMeta)
             std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save remote: ${kind.message()}" },
         }
         if !(rst.kind is std.sys.FileKind.Dir) { fail EngineError { text: "The save remote isn't a folder." } }
+    }
+    let remote_names = if rclone { sync_remote_names(meta.remote.clone())? } else { sync_local_names(remote_local.clone())? }
+    let games = load_games(storage_paths()?)?
+    if library_names_hit_game_file(saves.clone(), remote_names, games) {
+        fail EngineError { text: "A copy would overwrite a game's files. Choose a separate folder." }
     }
     let saves_present = std.sys.Fs.exists(saves) catch {
         std.sys.IoError { kind, .. } => fail EngineError { text: "Cannot check the save folder: ${kind.message()}" },
@@ -544,10 +814,28 @@ priv fn library_save_pull(state: LibraryState, meta: LibraryMeta)
     }
 }
 
-priv fn library_save_copy(id: str, mode: str)
+priv fn library_save_replace(state: LibraryState, meta: LibraryMeta) -> str
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { EngineError } {
-    if mode != "push" && mode != "pull" && mode != "sync" {
-        fail EngineError { text: "Usage: save-copy ID push|pull|sync" }
+    let rclone = library_is_rclone(meta.remote)
+    let before = sync_remote(meta.remote.clone())?
+    if !before.is_empty() {
+        let backup = library_backup_dir(state, meta.id)?
+        if rclone {
+            library_run_rclone(meta.remote.clone(), backup)?
+        } else {
+            let remote = library_canonical_path(meta.remote)
+            if remote.is_empty() { fail EngineError { text: "The save remote path is not valid." } }
+            library_copy_tree(remote, backup)?
+        }
+    }
+    library_save_push(meta)?
+    before
+}
+
+priv fn library_save_copy(id: str, mode: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock } fails { EngineError } {
+    if mode != "push" && mode != "pull" && mode != "sync" && mode != "replace" {
+        fail EngineError { text: "Usage: save-copy ID push|pull|sync|replace" }
     }
     library_valid_id(id)?
     let gate = acquire(storage_paths()?, "maintenance", .ExclusiveNonBlocking)?
@@ -557,14 +845,33 @@ priv fn library_save_copy(id: str, mode: str)
     let .Some(meta) = library_find_meta(entries, id) else {
         fail EngineError { text: "This game has no save settings yet." }
     }
-    library_check_saves(state, meta)?
+    library_check_saves(state, meta.clone())?
     if mode == "sync" {
         sync_loaded(state, meta, .After)
         return
     }
-    if mode == "push" { library_save_push(meta)? } else { library_save_pull(state, meta)? }
+    let before = if mode == "replace" {
+        library_save_replace(state, meta.clone())?
+    } else if mode == "push" {
+        let known = sync_known(state, meta.clone())
+        let remote_hash = sync_remote(meta.remote.clone()) catch {
+            EngineError { text } => if library_is_rclone(meta.remote.clone()) && std.sys.which("rclone", std.sys.WhichMode.BinaryOnly).is_none() { "" } else { fail EngineError { text } },
+        }
+        if !sync_push_allowed(known, remote_hash.clone()) {
+            let shared = false
+            for other in entries.clone() { if other.id != id && other.remote == meta.remote { shared = true } }
+            if !shared || sync_files_overlap(meta.saves.clone(), meta.remote.clone())? {
+                fail EngineError { text: BACKUP_CONFLICT }
+            }
+        }
+        library_save_push(meta.clone())?
+        remote_hash
+    } else {
+        library_save_pull(state, meta.clone())?
+        ""
+    }
     sync_forget(state, id)
-    let _ = try sync_mark(state, meta)
+    let _ = try sync_mark(state, meta, before, mode != "pull")
 }
 
 priv fn library_check_saves(state: LibraryState, meta: LibraryMeta) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
@@ -858,7 +1165,7 @@ priv fn library_shortcut(id: str)
 }
 
 pub fn library_cli(args: Vec<str>) -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { EngineError } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { EngineError } {
     if args.len() == 0u64 { return false }
     let cmd = args[0].clone()
     if cmd == "sources" {
@@ -872,7 +1179,13 @@ pub fn library_cli(args: Vec<str>) -> bool
         if args.len() != 1u64 { fail EngineError { text: "Usage: library-meta" } }
         let state = library_state_paths()?
         let entries = library_load_meta(state)?
-        for i in 0..entries.len() { entries[i].note = sync_known(state, entries[i]).note }
+        for i in 0..entries.len() {
+            let mark = sync_known(state, entries[i])
+            let good = !entries[i].saves.is_empty() && !entries[i].remote.is_empty() && sync_good(SaveMark { local: mark.local.clone(), remote: mark.remote.clone(), at: mark.at })
+            entries[i].backed_up = good
+            entries[i].backed_at = if good { mark.at } else { 0u64 }
+            entries[i].note = mark.note.clone()
+        }
         write_json(entries)?
         return true
     }
@@ -891,8 +1204,14 @@ pub fn library_cli(args: Vec<str>) -> bool
         return true
     }
     if cmd == "save-copy" {
-        if args.len() != 3u64 { fail EngineError { text: "Usage: save-copy ID push|pull|sync" } }
+        if args.len() != 3u64 { fail EngineError { text: "Usage: save-copy ID push|pull|sync|replace" } }
         library_save_copy(args[1], args[2])?
+        return true
+    }
+    if cmd == "save-compare" {
+        if args.len() != 2u64 { fail EngineError { text: "Usage: save-compare ID" } }
+        let times = save_compare(args[1].clone())?
+        write_json(times)?
         return true
     }
     if cmd == "shortcut" {

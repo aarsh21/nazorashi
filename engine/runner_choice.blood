@@ -70,17 +70,26 @@ priv fn preferred_runner(wanted: str, runners: Vec<RunnerInfo>) -> Option<Runner
     .Some(RunnerInfo { name: base_name(wanted), path: program, kind })
 }
 
-fn default_windows_runner(prefix: str) -> RunnerInfo needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
-    let runners = discover_runners()
-    let proton_allowed = find_tool("umu-run").is_some() && !prefix_made_by_wine(prefix)
-    if preferred_runner(load_settings(storage_paths()?).runner, runners) is .Some(info) {
-        if info.kind == "wine" || proton_allowed { return info }
+fn windows_proton_allowed(prefix: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    find_tool("umu-run").is_some() && !prefix_made_by_wine(prefix)
+}
+
+priv fn chosen_windows_runner(prefix: str, runners: Vec<RunnerInfo>) -> Option<RunnerInfo> needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let proton_allowed = windows_proton_allowed(prefix)
+    if preferred_runner(load_settings(storage_paths()?).runner, runners.clone()) is .Some(info) {
+        if info.kind == "wine" || (info.kind == "proton" && proton_allowed) { return .Some(info) }
     }
     if proton_allowed {
-        if newest_proton(runners) is .Some(info) { return info }
+        if newest_proton(runners.clone()) is .Some(info) { return .Some(info) }
     }
-    if find_wine() is .Some(path) { return RunnerInfo { name: "System Wine", path, kind: "wine" } }
-    for info in runners { if info.kind == "wine" { return info.clone() } }
+    if find_wine() is .Some(path) { return .Some(RunnerInfo { name: "System Wine", path, kind: "wine" }) }
+    for info in runners { if info.kind == "wine" { return .Some(info.clone()) } }
+    .None
+}
+
+fn default_windows_runner(prefix: str) -> RunnerInfo needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let runners = discover_runners()
+    if chosen_windows_runner(prefix, runners.clone())? is .Some(info) { return info }
     if !prefix_made_by_wine(prefix) && newest_proton(runners).is_some() { fail EngineError { text: NEED_UMU } }
     fail EngineError { text: "Wine is not installed. Install Wine or choose a compatible runner." }
 }

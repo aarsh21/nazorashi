@@ -96,18 +96,16 @@ pub fn sort_menu_items(s: S) -> Vec<MenuItem> {
 }
 
 pub fn page_menu_items(s: S) -> Vec<MenuItem> {
-    let running = s.game() is .Some(g) && s.is_running(g.id)
-    [
-        MenuItem { key: "edit", text: "Edit title and program", glyph: ic_pencil() },
-        MenuItem { key: "options", text: "Game settings", glyph: ic_sliders_horizontal() },
-        MenuItem { key: "collections", text: "Collections", glyph: ic_tag() },
-        MenuItem { key: "saves", text: "Save backups", glyph: ic_save(), disabled: running },
-        MenuItem { key: "log", text: "View log", glyph: ic_scroll_text() },
-        MenuItem { key: "pin", text: "Add to app menu", glyph: ic_pin() },
-        MenuItem { key: "folder", text: "Open folder", glyph: ic_folder() },
-        MenuItem { key: "remove", text: "Remove from library…", glyph: ic_circle_minus(), bad: true, gap: true },
-        MenuItem { key: "uninstall", text: "Uninstall…", glyph: ic_trash_2(), bad: true },
-    ]
+    let out: Vec<MenuItem> = []
+    let .Some(g) = s.game() else { return out }
+    let running = s.is_running(g.id)
+    out.push(MenuItem { key: "edit", text: "Edit title and program", glyph: ic_pencil() })
+    out.push(MenuItem { key: "folder", text: "Open game folder", glyph: ic_folder() })
+    out.push(MenuItem { key: "pin", text: "Add to app menu", glyph: ic_pin() })
+    if g.source != "Steam" { out.push(MenuItem { key: "move", text: "Move to another drive…", glyph: ic_folder_input(), disabled: running }) }
+    out.push(MenuItem { key: "remove", text: "Remove from library…", glyph: ic_circle_minus(), bad: true, gap: true })
+    out.push(MenuItem { key: "uninstall", text: "Uninstall…", glyph: ic_trash_2(), bad: true, disabled: running })
+    out
 }
 
 priv fn overlay_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
@@ -134,6 +132,15 @@ priv fn overlay_layer(s: S, mut v: ui.View<Msg>, c: Ink) {
         .Dialog { dialog } => match dialog {
             .None => {},
             .NewCollection => new_collection_dialog(s, mut v, c),
+            .EditGame => edit_dialog(s, mut v, c),
+            .Collections => collections_dialog(s, mut v, c),
+            .UninstallGame => uninstall_dialog(s, mut v, c),
+            .MoveGame => move_dialog(s, mut v, c),
+            .RestoreSaves => restore_dialog(s, mut v, c),
+            .SaveConflict => conflict_dialog(s, mut v, c),
+            .Log => log_dialog(s, mut v, c),
+            .CloudRemote => cloud_dialog(s, mut v, c),
+            .Picker => picker_window(s, mut v, c),
             .RemoveGame => {
                 let title = if s.game() is .Some(g) { "Remove ${g.title} from the library?" } else { "Remove this game from the library?" }
                 confirm_dialog(s, mut v, c, title, "No files are deleted. Its playtime and settings are forgotten.", "", "Cancel", "Remove from library", .Overlay { msg: .ConfirmRemove })
@@ -163,7 +170,7 @@ priv fn keys(s: S, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, shift: true }, .Big)
     v.key(.Char { ch: 'd' }, ctrl, .Favorite)
     if s.tab == .Library && !s.selected.is_empty() { v.key(.Char { ch: 'i' }, ctrl, .Open { id: s.selected.clone() }) }
-    if s.tab == .Page && s.page.manage.chore == .None {
+    if s.tab == .Page && s.page.tab == .Overview {
         v.key(.Left, ui.Mods {}, .Page { msg: .Turn { by: 0 - 1 } })
         v.key(.Right, ui.Mods {}, .Page { msg: .Turn { by: 1 } })
     }
@@ -330,6 +337,7 @@ priv fn take(mut s: S, mut r: ui.app.Runner<Win, Msg>, move rep: Rep) needs { ui
         .Ratings { online, all } => {
             s.take_ratings(online, move all)
         },
+        .Picker { serial, result } => picker_answer(mut s, serial, move result),
         .Calm { on } => {
             s.calm = on
             s.calm_known = true
@@ -549,6 +557,7 @@ priv fn window(dir: str, bell: i32, quick: std.sync.Channel<Req>, art: std.sync.
             fresh = true
         }
         if r.window(.Main) is .Some(info) { voice.step(mut s, mut r, info.w, info.h, info.focused) }
+        s.clock = s.now
         let hot = survey(mut r)
         if hot.held != s.held || hot.focused != s.focused {
             s.held = hot.held

@@ -65,7 +65,7 @@ test -x "$target/Far Shore/bin/game"
 grep -Fq "Icon=$target/Far Shore/cover.jpg" "$desktop"
 "$engine" library-meta | jq -e --arg path "$target/Far Shore/saves" '.[0].saves == $path and .[0].collections == ["Local"]' >/dev/null
 "$engine" save-copy "$id" push
-test "$(cat "$root/backups/slot")" = saved
+test "$(cat "$root/backups/Far Shore/slot")" = saved
 "$engine" remove "$id"
 test -e "$target/Far Shore/saves/slot"
 test ! -e "$desktop"

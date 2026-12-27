@@ -388,6 +388,7 @@ priv fn perform(dir: str, home: str, cache: str, curl: str, move req: Req, outbo
         .Shot { name, large, online } => shot(home, cache, curl, name, large, online),
         .WarmShots { key, names, large, online } => Rep.Warmed { key: move key, ok: warm_shots(home, cache, curl, names, large, online), online },
         .Ratings { appids, online } => ratings(cache, appids, online),
+        .Picker { serial, want } => Rep.Picker { serial, result: picker_list(want) },
         .Calm => Rep.Calm { on: desktop_says("enable-animations") == "false" },
         .Hunt { id, title, appid, want, online } => hunt_with(home, cache, curl, id, title, appid, want, online),
     }

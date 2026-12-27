@@ -82,3 +82,6 @@ pub fn ic_table_2() -> str { "\u{e2f9}" }
 pub fn ic_square() -> str { "\u{e167}" }
 pub fn ic_circle() -> str { "\u{e076}" }
 pub fn ic_log_out() -> str { "\u{e10e}" }
+pub fn ic_maximize() -> str { "\u{e112}" }
+pub fn ic_type() -> str { "\u{e198}" }
+pub fn ic_file_warning() -> str { "\u{e319}" }

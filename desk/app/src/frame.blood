@@ -281,13 +281,6 @@ priv fn library_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
     ], grid_on, |i| .ViewMode { name: if i == 0 { "grid" } else { "list" } })
 }
 
-priv fn page_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
-    let favorite = s.game() is .Some(g) && g.favorite
-    icon_button(mut v, c, "favorite", ic_star(), if favorite { "Remove from favorites" } else { "Add to favorites" }, .Quiet, .Regular, .Favorite, if favorite { .Some(c.trace) } else { .None })
-    let trigger = v.scope_id().child("more")
-    icon_button(mut v, c, "more", ic_ellipsis(), "More actions", .Quiet, .Regular, .OpenMenu { menu: .PageMore, trigger })
-}
-
 priv fn install_actions(s: S, mut v: ui.View<Msg>, c: Ink) {
     let at: u64 = match s.install.place { .Computer => 0, .Setup => 1, .FitGirl => 2 }
     segmented(mut v, c, "places", [
@@ -322,7 +315,7 @@ pub fn top_bar(s: S, mut v: ui.View<Msg>, c: Ink) {
                 match s.tab {
                     .Library => library_actions(s, mut v, c),
                     .Downloads => downloads_actions(s, mut v, c),
-                    .Page => page_actions(s, mut v, c),
+                    .Page => {},
                     .Install => install_actions(s, mut v, c),
                     .Settings => {},
                 }

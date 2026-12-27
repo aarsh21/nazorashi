@@ -134,7 +134,7 @@ pub fn key_hint(mut v: ui.View<Msg>, c: Ink, key: str, text: str) {
 pub fn badge(mut v: ui.View<Msg>, c: Ink, key: str, text: str, kind: BadgeKind) {
     let look = v.style(ui.Style { border_w: 1.0, border: .Some(c.rule), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
     let said = v.style(ui.Style { font: ui.Font.aligned(12.0, MEDIUM, .Center), color: .Some(if kind is .Bad { c.bad } else { c.ink }) })
-    v.row(key, ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, style: look }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(22.0), gap: 6.0, align: .Center, style: look }) { mut v =>
         if kind is .Platform || kind is .Native {
             let color = if kind is .Platform { tier_color(.Platinum, c.dark) } else { native_color(c.dark) }
             let dot = v.style(ui.Style { bg: .Some(color), corners: .Circle })
@@ -246,19 +246,19 @@ pub fn group_row(mut v: ui.View<Msg>, c: Ink, key: str, first: bool, body: |mut 
 
 enum RowMark { Switch, Radio, Check }
 
-pub fn switch_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str = "") {
-    marker_row(mut v, c, key, title, note, on, first, move msg, glyph, REGULAR, .Switch)
+pub fn switch_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str = "", note_face: u8 = REGULAR, lead: f32 = 0.0) {
+    marker_row(mut v, c, key, title, note, on, first, move msg, glyph, note_face, .Switch, lead)
 }
 
-pub fn choice_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str = "", face: u8 = REGULAR) {
-    marker_row(mut v, c, key, title, note, on, first, move msg, glyph, face, .Radio)
+pub fn choice_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str = "", face: u8 = REGULAR, lead: f32 = 0.0) {
+    marker_row(mut v, c, key, title, note, on, first, move msg, glyph, face, .Radio, lead)
 }
 
 pub fn check_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg) {
-    marker_row(mut v, c, key, title, note, on, first, move msg, "", REGULAR, .Check)
+    marker_row(mut v, c, key, title, note, on, first, move msg, "", REGULAR, .Check, 0.0)
 }
 
-priv fn marker_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str, face: u8, mark: RowMark) {
+priv fn marker_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str, on: bool, first: bool, move msg: Msg, glyph: str, face: u8, mark: RowMark, lead: f32) {
     group_row(mut v, c, key, first) { mut v =>
         v.on_click(msg.clone())
         match mark {
@@ -271,6 +271,8 @@ priv fn marker_row(mut v: ui.View<Msg>, c: Ink, key: str, title: str, note: str,
             let icon = v.style(icon_look(c, 18.0, if on { c.ink } else { c.soft }))
             v.text_box("icon", glyph, .Fixed(18.0), .Hug, icon)
             v.decorative()
+        } else if lead > 0.0 {
+            v.spacer("lead", .Fixed(lead), .Fixed(1.0))
         }
         v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             let name = v.style(fitting(title, words(13.5, MEDIUM, c.ink)))
@@ -297,13 +299,32 @@ pub fn stat_strip(mut v: ui.View<Msg>, c: Ink, key: str, stats: [Stat]) {
                 v.rect("sep-$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: sep })
             }
             let one = stats[i]
+            let tip_key = "stat-${key}-${i}"
+            let tip_text = one.tip.clone()
             v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col("cell", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 1.0 }) { mut v =>
+                v.col("cell", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 2.0 }) { mut v =>
                     let label_style = v.style(words(12.0, REGULAR, c.soft))
-                    v.text_box("label", one.label, .Fill, .Hug, label_style)
+                    v.text_box("label", one.label, .Fill, .Fixed(17.0), label_style)
                     let value_style = v.style(if one.mono { words(12.5, MONO, c.ink) } else { words(13.5, MEDIUM, c.ink) })
-                    v.text_box("value", one.value, .Fill, .Hug, value_style)
+                    v.row("value-row", ui.Box { h: .Fixed(22.0), gap: 7.0, align: .Center }) { mut v =>
+                        if one.mark is .Some(color) {
+                            let dot = v.style(ui.Style { bg: .Some(color), corners: .Circle })
+                            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: dot })
+                        }
+                        v.text_box("value", one.value, .Fill, .Hug, value_style)
+                    }
                 }
+            }
+            if !tip_text.is_empty() {
+                v.on_input(|move e| {
+                    let at = e.rect
+                    match e.kind {
+                        .Move => ui.Reply.Send(.Tip { event: TipEvent { key: tip_key.clone(), text: tip_text.clone(), at, show: true, by_key: false } }),
+                        .Focus => ui.Reply.Send(.Tip { event: TipEvent { key: tip_key.clone(), text: tip_text.clone(), at, show: true, by_key: true } }),
+                        .Leave | .Blur => ui.Reply.Send(.Tip { event: TipEvent { key: tip_key.clone(), text: tip_text.clone(), at, show: false, by_key: false } }),
+                        _ => .Pass,
+                    }
+                })
             }
         }
     }

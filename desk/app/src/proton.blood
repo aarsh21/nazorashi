@@ -215,17 +215,49 @@ pub fn S.best_first(s: S) -> Vec<u64> {
     out
 }
 
-pub fn standing_name(standing: Standing) -> str {
+pub fn rating_words(standing: Standing) -> str {
     match standing {
-        .Native => "Native",
-        .Known { verdict: .Rated { tier, .. } } => tier_name(tier),
-        .Known { verdict: .Pending { .. } } => "Pending",
-        .Known { verdict: .Missing } => "No rating",
-        _ => "",
+        .Native => "Made for Linux",
+        .Known { verdict: .Rated { tier, .. } } => match tier {
+            .Platinum => "Runs perfectly",
+            .Gold => "Runs well",
+            .Silver => "Minor problems",
+            .Bronze => "Often crashes",
+            .Borked => "Doesn't run",
+        },
+        .Known { verdict: .Pending { .. } } => "Not rated yet",
+        .Known { verdict: .Missing } => "Not rated",
+        .Known { verdict: .Failed } => "Rating unavailable",
+        .Waiting => "Checking rating",
+        .Hidden => "",
     }
 }
 
-pub fn standing_text(standing: Standing) -> str {
+pub fn rating_tip(standing: Standing) -> str {
+    match standing {
+        .Native => "Made for Linux",
+        .Known { verdict: .Rated { tier, .. } } => "${tier_name(tier)} on ProtonDB",
+        .Known { verdict: .Pending { .. } } => "Too few reports on ProtonDB",
+        .Known { verdict: .Missing } => "No reports on ProtonDB",
+        .Known { verdict: .Failed } => "ProtonDB rating unavailable",
+        .Waiting => "Checking ProtonDB",
+        .Hidden => "",
+    }
+}
+
+pub fn rating_color(standing: Standing, dark: bool) -> Option<ui.Color> {
+    match standing {
+        .Native => .Some(native_color(dark)),
+        .Known { verdict: .Rated { tier, .. } } => .Some(tier_color(tier, dark)),
+        _ => .None,
+    }
+}
+
+pub fn standing_name(standing: Standing) -> str {
+    rating_words(standing)
+}
+
+priv fn standing_text(standing: Standing) -> str {
     match standing {
         .Hidden => "",
         .Native => "Runs on Linux without Proton",
@@ -245,13 +277,21 @@ pub fn standing_text(standing: Standing) -> str {
 priv fn report_count(n: u64) -> str { if n == 1 { "1 ProtonDB report" } else { "${grouped(n)} ProtonDB reports" } }
 
 pub fn standing_mark(standing: Standing, mut v: ui.View<Msg>, dark: bool, size: f32) {
-    let color = match standing {
-        .Native => native_color(dark),
-        .Known { verdict: .Rated { tier, .. } } => tier_color(tier, dark),
-        _ => return,
-    }
+    let .Some(color) = rating_color(standing, dark) else { return }
     let look = v.style(ui.Style { bg: .Some(color), corners: .Circle })
     v.rect("mark", ui.Box { w: .Fixed(size), h: .Fixed(size), style: look })
+}
+
+test "ratings read as plain words for the library and a game page" {
+    assert rating_words(.Native) == "Made for Linux"
+    assert rating_words(.Known { verdict: .Rated { tier: .Platinum, trending: .None, confidence: "", total: 3 } }) == "Runs perfectly"
+    assert rating_words(.Known { verdict: .Rated { tier: .Gold, trending: .None, confidence: "", total: 3 } }) == "Runs well"
+    assert rating_words(.Known { verdict: .Rated { tier: .Silver, trending: .None, confidence: "", total: 3 } }) == "Minor problems"
+    assert rating_words(.Known { verdict: .Rated { tier: .Bronze, trending: .None, confidence: "", total: 3 } }) == "Often crashes"
+    assert rating_words(.Known { verdict: .Rated { tier: .Borked, trending: .None, confidence: "", total: 3 } }) == "Doesn't run"
+    assert rating_tip(.Known { verdict: .Rated { tier: .Platinum, trending: .None, confidence: "", total: 3 } }) == "Platinum on ProtonDB"
+    assert rating_tip(.Native) == "Made for Linux" && rating_tip(.Hidden) == ""
+    assert standing_name(.Native) == "Made for Linux"
 }
 
 test "ratings keep the tier, reports, confidence and trend" {
