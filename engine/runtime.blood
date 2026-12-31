@@ -593,14 +593,15 @@ priv fn runtime_offered(runners: Vec<RunnerInfo>, umu: bool) -> Vec<RunnerInfo> 
 priv fn runtime_runner_missing(wanted: str, runners: Vec<RunnerInfo>) -> bool needs { std.sys.Env, std.sys.Fs } {
     if wanted.is_empty() { return false }
     if std.text.eq_ignore_ascii_case(wanted, "system") { return find_wine().is_none() }
-    if std.path.is_abs(wanted) {
+    let selected = select_runner(wanted, runners)
+    if std.path.is_abs(wanted) && selected.is_none() {
         let kind = custom_runner_kind(wanted)
         if kind == "proton" {
             return !is_directory(wanted) && proton_program_in(parent_dir(wanted)).is_empty() && executable_path(wanted).is_empty()
         }
         return executable_path(wanted).is_empty()
     }
-    match select_runner(wanted, runners) {
+    match selected {
         .None => true,
         .Some(info) => info.kind != "wine" && info.kind != "proton",
     }
@@ -901,8 +902,8 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
         if info.kind == "proton" { return umu_command(info.path, target, prefix, dir)? }
         return direct_wine_command(info.path, prefix, target, dir)?
     }
-    let runners = discover_runners()
-    if std.path.is_abs(config.runner) {
+    let selected = select_runner(config.runner, discover_runners())
+    if std.path.is_abs(config.runner) && selected.is_none() {
         let kind = custom_runner_kind(config.runner)
         if kind == "proton" {
             if !is_directory(config.runner) && proton_program_in(parent_dir(config.runner)).is_empty() && executable_path(config.runner).is_empty() {
@@ -918,7 +919,7 @@ priv fn windows_base_command(target: str, config: RuntimeConfig, dir: str, prefi
         }
         return direct_wine_command(program, prefix, target, dir)?
     }
-    let .Some(info) = select_runner(config.runner, runners) else {
+    let .Some(info) = selected else {
         fail EngineError { text: "The selected runner \"${config.runner}\" was not found. Choose another runner or install it again." }
     }
     if info.kind == "proton" {
