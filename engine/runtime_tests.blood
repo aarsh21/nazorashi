@@ -466,18 +466,33 @@ test "runtime commands keep Wine, launch wrapper ordering and custom runners" {
         let proton_prefix_path = env_get(proton_env, "PROTONPATH") ?? ""
         assert proton_prefix_path == parent_dir(proton)
 
-        std.sys.Env.Test.set("PATH", std.path.join(home, "emptybin"))
-        std.sys.Fs.make_dir_all(std.path.join(home, "emptybin"))?
-        let no_umu = try {
-            let _ = game_launch(game, dir, prefix)?.command
-            ""
-        } catch {
-            EngineError { text } => text,
+        let config = load_runtime_config(game.id)?
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all(parent_dir(proton))?
+            std.sys.Fs.write(proton, [1u8])?
+            let no_umu = try {
+                let _ = launch_from_config(game, dir, prefix, config)?
+                ""
+            } catch {
+                EngineError { text } => text,
+            }
+            assert no_umu.contains("Proton needs umu-launcher")
         }
-        assert no_umu.contains("Proton needs umu-launcher")
-        std.sys.Env.Test.set("PATH", bin)
+
+        for rel in ["files/bin/wine", "wine"] {
+            let root = std.path.join(home, ".local/share/Steam/compatibilitytools.d/GE-Fallback")
+            let path = std.path.join(root, rel)
+            std.sys.Fs.make_dir_all(parent_dir(path))?
+            rt_write_exec(path, "#!/bin/sh\nexit 0\n")?
+            assert runtime_cli(["runtime-save", "rt-win", rt_config_text(path, false, false, false, false, false, false, false, "", 0u64)])?
+            let picked = game_launch(game, dir, prefix)?
+            assert picked.runner == umu
+            assert (picked.command.env ?? []).contains("PROTONPATH=$root")
+            std.sys.Fs.remove(path)?
+        }
 
         assert runtime_cli(["runtime-save", "rt-win", rt_config_text("", false, false, false, false, false, false, false, "", 0u64)])?
+        std.sys.Fs.make_dir_all(std.path.join(home, "emptybin"))?
         std.sys.Env.Test.set("PATH", std.path.join(home, "emptybin"))
         let no_wine = try {
             let _ = game_launch(game, dir, prefix)?.command
